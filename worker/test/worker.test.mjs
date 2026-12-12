@@ -706,3 +706,41 @@ test("tts provider failure surfaces status; page shows voice diagnostic", async 
   assert.ok(script.includes("now-lastVoice>750"), "0.75s silence window");
   assert.ok(!script.includes("catch{return null}"), "TTS errors never swallowed silently");
 });
+
+test("gemini live spike: test page, token endpoint auth, mint via secret", async () => {
+  const e = env();
+  const page = await worker.fetch(req("/remote/live-test"), e);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.ok(html.includes("BidiGenerateContentConstrained"), "ephemeral token websocket endpoint");
+  assert.ok(html.includes("audio/pcm;rate=16000"), "mic PCM 16kHz");
+  assert.ok(!html.includes("GEMINI_API_KEY"), "real key never in page");
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script));
+  const unauth = await worker.fetch(req("/remote/live-token", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+  }), e);
+  assert.equal(unauth.status, 401, "no code and no owner token means no live token");
+  const noKey = await worker.fetch(req("/remote/live-token", {
+    method: "POST", headers: owner, body: "{}",
+  }), e);
+  assert.equal(noKey.status, 503, "missing Worker secret is reported, not hidden");
+  e.GEMINI_API_KEY = "test-secret-not-real";
+  const realFetch = globalThis.fetch;
+  let seenUrl = "", seenKey = "";
+  globalThis.fetch = async (url, opts) => {
+    seenUrl = String(url); seenKey = opts.headers["x-goog-api-key"];
+    return new Response(JSON.stringify({ name: "auth_tokens/test-token" }), { status: 200 });
+  };
+  try {
+    const ok = await worker.fetch(req("/remote/live-token", {
+      method: "POST", headers: owner, body: JSON.stringify({ model: "gemini-3.8-live" }),
+    }), e);
+    assert.equal(ok.status, 200);
+    const d = await ok.json();
+    assert.equal(d.token, "auth_tokens/test-token");
+    assert.equal(d.model, "gemini-3.8-live");
+    assert.ok(seenUrl.endsWith("/v1beta/auth_tokens"));
+    assert.equal(seenKey, "test-secret-not-real", "key goes only to Google mint endpoint");
+  } finally { globalThis.fetch = realFetch; }
+});
