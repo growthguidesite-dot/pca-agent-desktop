@@ -490,6 +490,9 @@ let queueId=null,timer=null,spokenQueueId=null;
 let callOn=false,callStream=null,callBusy=false,callCtx=null;
 let persona={id:"dost",name:"Hannah awaaz",rate:1.1,pitch:1.02,ack:"Theek hai yaar, kar raha hoon."};
 let speechSeq=0,ws=null,wsRetry=1000,turn={},audioEl=null,audioUnlocked=false,volume=1,pcOnline=null;
+/* voiceGen: Stop/End-call increments it; any transcription or command
+   captured under an older generation is discarded, never queued. */
+let voiceGen=0,echoGuardUntil=0;
 const $=(id)=>document.getElementById(id);
 const STATES={idle:"Ready",listening:"Sun raha hoon",thinking:"Soch raha hoon",speaking:"Bol raha hoon",error:"Masla hai"};
 let heardTimer=null;
@@ -511,7 +514,10 @@ function splitSentences(text){
  for(let part of parts){part=part.trim();while(part.length>180){let cut=part.lastIndexOf(" ",180);if(cut<80)cut=180;out.push(part.slice(0,cut).trim());part=part.slice(cut).trim()}
   if(!part)continue;
   if(out.length&&out[out.length-1].length+1+part.length<=180)out[out.length-1]+=" "+part;else out.push(part)}
- return out;
+ /* Pehla chunk chhota: pehli awaaz jaldi shuru ho, baaki peeche
+    parallel fetch hotay rehte hain. */
+ if(out.length&&out[0].length>90){let cut=out[0].lastIndexOf(" ",90);if(cut<40)cut=90;out.splice(0,1,out[0].slice(0,cut).trim(),out[0].slice(cut).trim())}
+ return out.filter(Boolean);
 }
 /* One reusable audio element, unlocked inside the first user tap.
    Mobile browsers block playback that is not tied to a gesture, and a
@@ -530,11 +536,13 @@ async function unlockAudio(){
  }catch{/* a later tap can still unlock */}
 }
 function stopSpeech(){
- speechSeq++;
+ speechSeq++;echoGuardUntil=Date.now()+600;
  if(audioEl){try{audioEl.pause()}catch{}}
  if("speechSynthesis" in window)speechSynthesis.cancel();
  if(document.body.dataset.state==="speaking")setState(callOn?"listening":"idle");
 }
+function cancelPendingVoice(){voiceGen++;stopSpeech();if(queueId)spokenQueueId=queueId}
+function isGratitude(t){return /^(thank(s| you)( so much| yaar| dost)?|shukriya( yaar)?|bohat shukriya|thanks yaar)[.!]*$/i.test(String(t||"").trim())}
 async function speak(text){
  const seq=++speechSeq;const sentences=splitSentences(text);if(!sentences.length)return true;
  setState("speaking");
@@ -544,17 +552,21 @@ async function speak(text){
    const item=await next;
    if(i+1<sentences.length)next=fetchSentence(sentences[i+1]);
    if(seq!==speechSeq)return false;
-   if(item&&item.blob){if(await playBlob(item.blob,seq))spoke=true}
+   if(item&&item.blob){if(await playBlob(item.blob,seq))spoke=true;
+     /* Audio file aa gayi lekin play nahi hui (autoplay/decode):
+        khamoshi ki jagah browser awaaz bolo. */
+     else if(seq===speechSeq&&await speakBrowser(sentences[i],seq))spoke=true}
    else if(await speakBrowser(sentences[i],seq))spoke=true;
  }
- if(seq===speechSeq)setState(callOn?"listening":"idle",spoke?undefined:"Awaaz nahi chal saki \\u2014 jawab upar likha hai. Volume aur silent mode check karo.");
+ if(seq===speechSeq){echoGuardUntil=Date.now()+900;setState(callOn?"listening":"idle",spoke?undefined:"Awaaz nahi chal saki \\u2014 jawab upar likha hai. Volume aur silent mode check karo.")}
  if(seq===speechSeq&&!spoke)setState("error","Awaaz nahi chal saki \\u2014 jawab upar likha hai. Volume aur silent mode check karo.");
  return spoke;
 }
 async function fetchSentence(text){
  try{
   if(!turn.tts_start)mark("tts_start");
-  const r=await fetch("/remote/tts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,text,persona:persona.id})});
+  const ctl=new AbortController();const killer=setTimeout(()=>ctl.abort(),12000);
+  const r=await fetch("/remote/tts",{method:"POST",signal:ctl.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,text,persona:persona.id})}).finally(()=>clearTimeout(killer));
   if(!r.ok)throw new Error("tts "+r.status);
   const ms=Number(r.headers.get("x-pc-agent-tts-ms")||0);if(ms){turn.server_tts_ms=ms;renderLatency()}
   const blob=await r.blob();if(!blob.size)throw new Error("empty tts");
@@ -585,7 +597,9 @@ function speakBrowser(text,seq){
   const u=new SpeechSynthesisUtterance(text);u.lang="en-US";u.rate=persona.rate||1;u.pitch=persona.pitch||1;u.volume=volume;
   const v=pickVoice();if(v)u.voice=v;
   let done=false;const finish=(ok)=>{if(done)return;done=true;resolve(ok&&seq===speechSeq)};
-  u.onstart=()=>{if(!turn.playback_start)mark("playback_start")};
+  let started=false;
+  u.onstart=()=>{started=true;if(!turn.playback_start)mark("playback_start")};
+  setTimeout(()=>{if(!started)finish(false)},2500);
   u.onend=()=>finish(true);u.onerror=()=>finish(false);
   speechSynthesis.speak(u);
   /* Chrome can stall long utterances; resume nudges it along. */
@@ -630,13 +644,13 @@ async function openMic(){
  return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false,channelCount:1}});
 }
 /* Hold to talk */
-let media=null,micChunks=[],recStart=0,micHeld=false,micStarting=false;
+let media=null,micChunks=[],recStart=0,micHeld=false,micStarting=false,holdCancel=false;
 async function startHold(){
  if(micStarting||media)return;micStarting=true;stopSpeech();await unlockAudio();
  try{
   const stream=await openMic();
   if(!micHeld){stream.getTracks().forEach(t=>t.stop());return}
-  micChunks=[];recStart=Date.now();
+  micChunks=[];recStart=Date.now();holdCancel=false;
   const types=["audio/webm;codecs=opus","audio/webm","audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/ogg;codecs=opus"];
   const mimeType=types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||"";
   media=mimeType?new MediaRecorder(stream,{mimeType,audioBitsPerSecond:64000}):new MediaRecorder(stream);
@@ -645,6 +659,7 @@ async function startHold(){
    stream.getTracks().forEach(t=>t.stop());
    const heldMs=Date.now()-recStart,type=media.mimeType||mimeType||"audio/webm";
    const blob=new Blob(micChunks,{type});media=null;
+   if(holdCancel){holdCancel=false;$("mic").classList.remove("rec");$("micLabel").textContent="Hold karke bolo";return}
    $("mic").classList.remove("rec");$("micLabel").textContent="Hold karke bolo";
    if(heldMs<600||blob.size<1200){setState(callOn?"listening":"idle","Bohat chhoti recording thi. Button dabaye rakho aur phir bolo.");return}
    turn={};mark("mic_end");mark("upload_start");setState("thinking","Sun liya, samajh raha hoon\\u2026");
@@ -658,22 +673,22 @@ async function startHold(){
  }catch(err){setState("error",micError(err))}
  micStarting=false;
 }
-function endHold(){
- micHeld=false;
+function endHold(discard){
+ micHeld=false;if(discard&&media)holdCancel=true;
  if(media&&media.state!=="inactive")media.stop();
  else{$("mic").classList.remove("rec");$("micLabel").textContent="Hold karke bolo"}
 }
 $("mic").addEventListener("pointerdown",e=>{e.preventDefault();try{$("mic").setPointerCapture(e.pointerId)}catch{}micHeld=true;startHold()});
-$("mic").addEventListener("pointerup",endHold);
-$("mic").addEventListener("pointercancel",endHold);
+$("mic").addEventListener("pointerup",()=>endHold(false));
+$("mic").addEventListener("pointercancel",()=>endHold(true));
 $("send").addEventListener("click",async()=>{
  await unlockAudio();closeSheets();
  const command=$("cmd").value.trim();if(!command){$("status").textContent="Pehle command likho ya bolo.";return}
  turn={};mark("stt_done");setState("thinking","PC ko bhej raha hoon\\u2026");
  try{await queueCommand(command)}catch(err){setState("error",err.message);return}
- if(timer)clearInterval(timer);timer=setInterval(poll,10000);poll();
+ if(timer)clearInterval(timer);timer=setInterval(poll,3000);poll();
 });
-$("stop").addEventListener("click",()=>{stopSpeech();if(timer)clearInterval(timer);$("status").textContent="Rok diya. PC apni queue sambhalega.";setState(callOn?"listening":"idle")});
+$("stop").addEventListener("click",async()=>{cancelPendingVoice();if(timer)clearInterval(timer);if(queueId){try{await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId})})}catch{}}$("status").textContent="Rok diya \u2014 pending awaaz aur kaam dono cancel.";setState(callOn?"listening":"idle")});
 async function queueCommand(command){
  $("status").textContent="Bhej raha hoon\\u2026";
  const d=await api("/remote/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,command,persona:persona.id})});
@@ -719,13 +734,14 @@ async function poll(){
  if(finished&&document.body.dataset.state==="thinking")setState(callOn?"listening":"idle");
  return finished;
 }
-async function sendCommand(command){
+async function sendCommand(command,gen){
+ if(gen!==undefined&&(gen!==voiceGen||!callOn))return;
  await queueCommand(command);setState("thinking","PC kaam kar raha hai\\u2026");
- while(callOn){if(await poll())return;await new Promise(r=>setTimeout(r,2000))}
+ while(callOn&&(gen===undefined||gen===voiceGen)){if(await poll())return;await new Promise(r=>setTimeout(r,800))}
 }
-async function transcribeBlob(blob,type,seconds){
+async function transcribeBlob(blob,type,seconds,mode){
  const ext=type.includes("mp4")?"m4a":type.includes("ogg")?"ogg":type.includes("wav")?"wav":"webm";
- const fd=new FormData();fd.append("code",CODE);fd.append("audio",blob,"audio."+ext);fd.append("seconds",String(Math.max(0.1,seconds)));
+ const fd=new FormData();fd.append("code",CODE);fd.append("audio",blob,"audio."+ext);fd.append("seconds",String(Math.max(0.1,seconds)));fd.append("mode",mode||"");
  const d=await api("/remote/stt",{method:"POST",body:fd});
  if(d.timings&&d.timings.stt_ms){turn.server_stt_ms=d.timings.stt_ms;renderLatency()}
  if(d.quota)$("quota").textContent="Quota aaj \\u2014 Brain: "+d.quota.brain_requests+" / "+d.quota.brain_limit+" (baaki "+d.quota.brain_remaining+"), voice: "+d.quota.voice_seconds+"s";
@@ -754,61 +770,103 @@ async function callLoop(){
  const ctx=new(window.AudioContext||window.webkitAudioContext)();callCtx=ctx;await ctx.resume();
  const source=ctx.createMediaStreamSource(callStream),processor=ctx.createScriptProcessor(4096,1,1);
  const silent=ctx.createGain();silent.gain.value=0;source.connect(processor);processor.connect(silent);silent.connect(ctx.destination);
- let ring=[],ringSamples=0,speaking=false,speechSamples=[],lastVoice=0,speechStarted=0,noise=.004,bargeFrames=0;
+ let ring=[],ringSamples=0,speaking=false,speechSamples=[],lastVoice=0,speechStarted=0,noise=.004,bargeFrames=0,triggerFrames=0,voicedMs=0,seenGen=voiceGen;
  processor.onaudioprocess=async(e)=>{
-  if(!callOn)return;
-  const input=e.inputBuffer.getChannelData(0),now=Date.now();
+  if(!callOn||document.body.dataset.mode!=="call")return;
+  if(seenGen!==voiceGen){seenGen=voiceGen;speaking=false;speechSamples=[];ring=[];ringSamples=0;voicedMs=0;triggerFrames=0;bargeFrames=0}
+  const input=e.inputBuffer.getChannelData(0),now=Date.now(),frameMs=input.length/ctx.sampleRate*1000;
   let sum=0,peak=0;for(const x of input){sum+=x*x;const a=Math.abs(x);if(a>peak)peak=a}
   const rms=Math.sqrt(sum/input.length);
   $("levelBar").style.width=Math.min(100,Math.round(rms*420))+"%";
   const agentSpeaking=document.body.dataset.state==="speaking";
-  const threshold=Math.max(agentSpeaking?.028:.008,noise*(agentSpeaking?4:2.2));
+  /* Speaker ki awaaz mic tak wapas aati hai (echo). Agent bol raha ho
+     to sirf boht tez aur musalsal awaaz barge-in hai, warna agent
+     apni hi awaaz sun kar khud ko rok deta tha aur awaaz ghayab
+     ho jati thi. Rokne ke liye Stop/interrupt button hamesha hai. */
+  const threshold=agentSpeaking?Math.max(.10,noise*12):Math.max(.01,noise*2.6);
   if(!speaking){
    ring.push(new Float32Array(input));ringSamples+=input.length;
    while(ringSamples>ctx.sampleRate*.45&&ring.length>1){ringSamples-=ring[0].length;ring.shift()}
    if(rms<threshold&&!agentSpeaking)noise=noise*.97+rms*.03;
-   if(rms>threshold){
-    if(agentSpeaking){bargeFrames++;if(bargeFrames<3)return;stopSpeech()}
-    bargeFrames=0;speaking=true;speechStarted=now;lastVoice=now;speechSamples=ring.slice();ring=[];ringSamples=0;
+   if(rms>threshold&&now>=echoGuardUntil){
+    triggerFrames++;
+    if(agentSpeaking){bargeFrames++;if(bargeFrames<12)return;stopSpeech()}
+    if(triggerFrames<3)return;
+    bargeFrames=0;triggerFrames=0;speaking=true;speechStarted=now;lastVoice=now;voicedMs=3*frameMs;
+    /* Barge-in: drop the pre-roll, it holds the agent's own voice. */
+    speechSamples=agentSpeaking?[]:ring.slice();ring=[];ringSamples=0;
     setState("listening","Bolo, sun raha hoon\\u2026");
-   }else bargeFrames=0;
+   }else{bargeFrames=0;triggerFrames=0}
    return;
   }
   speechSamples.push(new Float32Array(input));
-  if(rms>threshold*.8)lastVoice=now;
+  if(rms>threshold*.8){lastVoice=now;voicedMs+=frameMs}
   const done=now-lastVoice>1100&&now-speechStarted>700;
   const tooLong=now-speechStarted>30000;
   if(!done&&!tooLong)return;
   speaking=false;
   const chunks=speechSamples;speechSamples=[];ring=[];ringSamples=0;
+  /* Mostly-silence segment (a click, a cough, echo tail): never send
+     it to Whisper, that is where "Thank you" hallucinations come from. */
+  if(voicedMs<350){voicedMs=0;return}
+  voicedMs=0;
   if(callBusy)return;callBusy=true;turn={};mark("mic_end");
+  const gen=voiceGen;
   try{
    let total=0;for(const c of chunks)total+=c.length;
    const merged=new Float32Array(total);let off=0;for(const c of chunks){merged.set(c,off);off+=c.length}
    const pcm=downsample(merged,ctx.sampleRate,16000),blob=encodeWav(pcm,16000),seconds=pcm.length/16000;
    mark("upload_start");setState("thinking","Samajh raha hoon\\u2026");
-   const d=await transcribeBlob(blob,"audio/wav",seconds);mark("stt_done");
-   if(!d.ok)setState("error","Transcribe nahi hua: "+(d.error||"error")+" \\u2014 dobara bolo.");
-   else if((d.text||"").trim()){
+   const d=await transcribeBlob(blob,"audio/wav",seconds,"call");mark("stt_done");
+   if(gen!==voiceGen||!callOn){/* Stop/End during transcription: discard, queue nothing */}
+   else if(!d.ok)setState("error","Transcribe nahi hua: "+(d.error||"error")+" \\u2014 dobara bolo.");
+   else if(d.suspect||!(d.text||"").trim()){
+    /* Silence/noise hallucination: stay listening, send nothing. */
+    setState("listening","Bolo, sun raha hoon\\u2026");
+   }
+   else if(isGratitude(d.text)){
+    /* Real thanks: dost jawab, PC par koi action nahi. */
+    $("cmd").value=d.text.trim();await speak("Koi baat nahi yaar, hamesha hazir hoon.");
+    if(callOn)setState("listening","Bolo, sun raha hoon\\u2026");
+   }
+   else{
     const text=d.text.trim();$("cmd").value=text;setState("thinking","Suna: "+text);
-    await sendCommand(text);
-    if(callOn&&document.body.dataset.state!=="error")setState("listening","Bolo, sun raha hoon\\u2026");
-   }else setState("listening","Kuch suna nahi \\u2014 dobara bolo, main sun raha hoon.");
+    await sendCommand(text,gen);
+    if(callOn&&gen===voiceGen&&document.body.dataset.state!=="error")setState("listening","Bolo, sun raha hoon\\u2026");
+   }
   }catch(err){setState("error","Call error: "+err.message)}
   callBusy=false;
  };
- while(callOn)await new Promise(r=>setTimeout(r,400));
+ while(callOn&&document.body.dataset.mode==="call")await new Promise(r=>setTimeout(r,400));
  $("levelBar").style.width="0%";
  try{processor.disconnect();source.disconnect();await ctx.close()}catch{}
  if(callCtx===ctx)callCtx=null;
 }
+/* Call asal mein band: pending awaaz/command cancel (voiceGen),
+   mic tracks stop, audio context band. Chat section mein ya page
+   background mein jaate hi yehi chalta hai, background listening
+   bilkul nahi. PC par chal raha kaam nahi rukta, woh chat mein
+   nazar aayega; rokna ho to Stop hai. */
+function endCall(msg){
+ const wasOn=callOn||!!callStream;
+ cancelPendingVoice();callOn=false;callBusy=false;
+ if(callStream){callStream.getTracks().forEach(t=>t.stop());callStream=null}
+ if(callCtx){const c=callCtx;callCtx=null;try{c.close()}catch{}}
+ $("levelBar").style.width="0%";
+ $("callLabel").textContent="Start call";$("call").classList.remove("on");
+ if(wasOn)setState("idle",msg||"Call khatam, mic band hai.");
+ return wasOn;
+}
+function stopChatRecording(discard){
+ if(chatRec&&chatRec.state!=="inactive"){if(discard)chatRecCancel=true;chatRec.stop()}
+}
 $("call").addEventListener("click",async()=>{
  await unlockAudio();
- if(callOn){
-  callOn=false;stopSpeech();
-  if(callStream)callStream.getTracks().forEach(t=>t.stop());
-  $("callLabel").textContent="Start call";$("call").classList.remove("on");setState("idle","Call khatam. Dobara start kar sakte ho.");return;
- }
+ if(callOn){endCall("Call khatam, mic band hai. Dobara start kar sakte ho.");return}
+ /* Volume slider scroll karte hue 0 ho gaya ho to call par awaaz
+    ghayab lagti hai. Call shuru karna sunne ki niyat hai, is liye
+    volume wapas 100% kar do aur saaf bata do. */
+ if(volume<0.05){volume=1;$("volume").value=100;$("volumeVal").textContent="100%";try{localStorage.setItem("pcAgentVolume","100")}catch{}}
  try{
   setState("thinking","Mic khol raha hoon\\u2026");
   callStream=await openMic();
@@ -817,13 +875,13 @@ $("call").addEventListener("click",async()=>{
   $("conn").textContent="Mic ready"+(settings.echoCancellation?" \\u00B7 echo cancel on":"")+(settings.noiseSuppression?" \\u00B7 noise cancel on":"")+". Live connection "+(ws&&ws.readyState===1?"on hai.":"jor raha hai\\u2026");
   setState("listening","Call on hai \\u2014 bolo, main sun raha hoon.");
   callLoop();
-  speak("Hello, I am listening.");
+  speak("Haan yaar, sun raha hoon.");
  }catch(err){
   callOn=false;$("callLabel").textContent="Start call";$("call").classList.remove("on");
   setState("error",micError(err));
  }
 });
-$("interrupt").addEventListener("click",()=>{stopSpeech();setState(callOn?"listening":"idle","Rok diya \\u2014 bolo, main sun raha hoon.")});
+$("interrupt").addEventListener("click",()=>{cancelPendingVoice();setState(callOn?"listening":"idle","Rok diya \\u2014 bolo, main sun raha hoon.")});
 $("upload").addEventListener("click",async()=>{
  const f=$("file").files[0];if(!f){$("filestatus").textContent="Pehle file choose karo.";return}
  if(f.size>2*1024*1024){$("filestatus").textContent="File 2 MB se chhoti rakho.";return}
@@ -848,14 +906,14 @@ async function loadDownloads(){const d=await api("/remote/files");if(!d.ok)retur
 try{const savedVol=localStorage.getItem("pcAgentVolume");if(savedVol!==null){$("volume").value=savedVol;volume=Number(savedVol)/100;$("volumeVal").textContent=savedVol+"%"}}catch{}
 $("volume").addEventListener("input",()=>{volume=Number($("volume").value)/100;$("volumeVal").textContent=$("volume").value+"%";if(audioEl)audioEl.volume=volume;try{localStorage.setItem("pcAgentVolume",$("volume").value)}catch{}});
 $("file").addEventListener("change",()=>{const f=$("file").files[0];$("fileName").textContent=f?f.name:"File choose karo (2 MB tak)"});
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&callCtx&&callCtx.state==="suspended")callCtx.resume().catch(()=>{})});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){endCall("Page background mein gaya, call aur mic band kar diye.");stopChatRecording(true);endHold(true)}});
 function closeSheets(){document.querySelectorAll(".sheet.open").forEach(s=>{if(s.id!=="approval")s.classList.remove("open")});if(!$("approval").classList.contains("open"))$("scrim").classList.remove("open")}
 function openSheet(id){closeSheets();$(id).classList.add("open");$("scrim").classList.add("open")}
 $("kbBtn").addEventListener("click",()=>{unlockAudio();openSheet("cmdSheet");setTimeout(()=>$("cmd").focus(),350)});
 $("settingsBtn").addEventListener("click",()=>openSheet("settingsSheet"));
 $("scrim").addEventListener("click",closeSheets);
 /* ---- v4 Chat mode (Call mode above is the orb screen) ---- */
-let chatMsgs=[],chatQueueId=null,chatSuppress=false,attachFile=null,chatRec=null,chatRecChunks=[],downloadsBaseline=null;
+let chatMsgs=[],chatQueueId=null,chatSuppress=false,attachFile=null,chatRec=null,chatRecChunks=[],downloadsBaseline=null,chatRecCancel=false;
 const NL=String.fromCharCode(10);
 function saveChat(){try{localStorage.setItem("pcAgentChatV1",JSON.stringify(chatMsgs.slice(-60)))}catch{}}
 function loadChat(){try{chatMsgs=JSON.parse(localStorage.getItem("pcAgentChatV1")||"[]")}catch{chatMsgs=[]}if(!Array.isArray(chatMsgs))chatMsgs=[]}
@@ -927,11 +985,19 @@ function syncChat(d,q,t,rep){
  if(finished)chatQueueId=null;
 }
 function setMode(mode){
+ /* Mic sirf call section mein sunta hai. Chat par aate hi call khud
+    band, mic tracks stop, pending awaaz cancel. Call par jaate hi
+    chat wala mic band. Chat mein mic sirf button dabane par khulta
+    hai aur recording khatam hotay hi tracks stop ho jate hain. */
+ if(mode==="chat"){endCall("Chat par aa gaye, call band kar di aur mic off hai.");endHold(true)}
+ if(mode==="call")stopChatRecording(true);
  document.body.dataset.mode=mode;
  $("modeChat").classList.toggle("on",mode==="chat");
  $("modeCall").classList.toggle("on",mode==="call");
  try{localStorage.setItem("pcAgentMode",mode)}catch{}
- if(mode==="chat"){const log=$("chatLog");log.scrollTop=log.scrollHeight}
+ if(mode==="chat"){const log=$("chatLog");log.scrollTop=log.scrollHeight;
+  if(queueId){if(timer)clearInterval(timer);timer=setInterval(poll,1500);poll()}}
+ if(mode==="call"&&!callOn)setState("idle","Start call dabao, phir bolo.");
 }
 $("modeChat").addEventListener("click",()=>setMode("chat"));
 $("modeCall").addEventListener("click",()=>{unlockAudio();setMode("call")});
@@ -957,7 +1023,7 @@ async function sendChat(){
    addChatMsg("agent","File PC ko bhej di. PC app Downloads/PC Agent Inbox mein save karegi.")}
   if(text){chatSuppress=true;try{await queueCommand(text)}finally{chatSuppress=false}
    chatQueueId=queueId;agentMsgFor(queueId);
-   if(timer)clearInterval(timer);timer=setInterval(poll,3000);poll()}
+   if(timer)clearInterval(timer);timer=setInterval(poll,1500);poll()}
   else $("chatStop").classList.remove("show");
  }catch(err){addChatMsg("agent","Masla: "+err.message);$("chatStop").classList.remove("show")}
 }
@@ -976,10 +1042,10 @@ $("screenBtn").addEventListener("click",async()=>{
  try{await queueCommand("__pc_agent_screen__")}catch(err){addChatMsg("agent","Masla: "+err.message);$("chatStop").classList.remove("show");return}
  finally{chatSuppress=false}
  chatQueueId=queueId;const m=agentMsgFor(queueId);m.text="Screen le raha hoon...";saveChat();renderChat();
- if(timer)clearInterval(timer);timer=setInterval(poll,3000);poll();
+ if(timer)clearInterval(timer);timer=setInterval(poll,1500);poll();
 });
 $("chatStop").addEventListener("click",async()=>{
- stopSpeech();
+ cancelPendingVoice();
  if(queueId){try{await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId})})}catch{}}
  if(timer)clearInterval(timer);
  $("chatStop").classList.remove("show");
@@ -990,7 +1056,7 @@ $("chatMic").addEventListener("click",async()=>{
  await unlockAudio();
  if(chatRec&&chatRec.state!=="inactive"){chatRec.stop();return}
  try{
-  const stream=await openMic();chatRecChunks=[];const started=Date.now();
+  const stream=await openMic();chatRecChunks=[];chatRecCancel=false;const started=Date.now();
   const types=["audio/webm;codecs=opus","audio/webm","audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/ogg;codecs=opus"];
   const mimeType=types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||"";
   chatRec=mimeType?new MediaRecorder(stream,{mimeType,audioBitsPerSecond:64000}):new MediaRecorder(stream);
@@ -999,12 +1065,14 @@ $("chatMic").addEventListener("click",async()=>{
    stream.getTracks().forEach(t=>t.stop());$("chatMic").classList.remove("rec");
    const type=chatRec.mimeType||mimeType||"audio/webm";
    const blob=new Blob(chatRecChunks,{type});chatRec=null;
+   if(chatRecCancel){chatRecCancel=false;return}
    if(blob.size<1200){addChatMsg("agent","Kuch suna nahi. Mic dabao, bolo, phir dobara dabao.");return}
    const d=await transcribeBlob(blob,type,(Date.now()-started)/1000);
    if(d.ok&&(d.text||"").trim()){$("chatInput").value=d.text.trim();$("chatInput").dispatchEvent(new Event("input"));$("chatInput").focus()}
    else addChatMsg("agent",d.ok?"Kuch suna nahi, dobara bolo.":"Transcribe nahi hua: "+(d.error||"error"));
   };
   chatRec.start(250);$("chatMic").classList.add("rec");
+  setTimeout(()=>{if(chatRec&&chatRec.state!=="inactive")chatRec.stop()},60000);
  }catch(err){addChatMsg("agent",micError(err))}
 });
 loadChat();renderChat();
@@ -1431,6 +1499,7 @@ var index_default = {
       out.append("model", "whisper-large-v3-turbo");
       out.append("prompt", "PC Agent command. English and Roman Urdu mixed speech. Common words: open, close, VS Code, Chrome, file, folder, screenshot, volume, stop, ruk jao, kholo, band karo, batao, search, download, settings, memory, skill.");
       out.append("response_format", "verbose_json");
+      out.append("temperature", "0");
       const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
         method: "POST", signal: AbortSignal.timeout(60000),
         headers: { Authorization: "Bearer " + apiKey },
@@ -1444,7 +1513,29 @@ var index_default = {
         return json({ ok: false, error: `Speech service answered ${res.status}.` }, 502);
       }
       const data = await res.json();
-      return json({ ok: true, text: data.text || "", language: data.language || null, seconds, timings: { stt_ms: Date.now() - sttStarted, server_at: Date.now() }, quota: await getQuota(env) });
+      // Whisper hallucinates stock phrases ("Thank you", "Thanks for
+      // watching") on silence/noise. In call mode (hands-free, nobody
+      // reviews the text before it becomes a command) drop those when
+      // the segment confidence says nobody really spoke. Clear speech
+      // keeps its text, so a real "thank you" still gets a dost reply
+      // on the phone without any PC action. Hold/chat mic text is
+      // shown to the owner before sending, so it is never filtered.
+      const segs = Array.isArray(data.segments) ? data.segments : [];
+      const noSpeech = segs.length ? Math.max(...segs.map((x) => Number(x.no_speech_prob) || 0)) : null;
+      const avgLog = segs.length ? segs.reduce((a, x) => a + (Number(x.avg_logprob) || 0), 0) / segs.length : null;
+      let text = String(data.text || "").trim();
+      let suspect = false;
+      if (form.get("mode") === "call") {
+        const norm = text.toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+        const stock = new Set(["thank you", "thanks", "thank you so much", "shukriya", "you", "bye", "bye bye", "the end", "subscribe"]);
+        const alwaysStock = new Set(["thanks for watching", "thank you for watching", "thank you so much for watching", "please subscribe", "subscribe to my channel"]);
+        if (!norm) suspect = true;
+        else if (alwaysStock.has(norm)) suspect = true;
+        else if (segs.length && segs.every((x) => (Number(x.no_speech_prob) || 0) > 0.6)) suspect = true;
+        else if (stock.has(norm) && (noSpeech === null || noSpeech > 0.35 || (avgLog !== null && avgLog < -0.9))) suspect = true;
+        if (suspect) text = "";
+      }
+      return json({ ok: true, text, suspect, language: data.language || null, seconds, timings: { stt_ms: Date.now() - sttStarted, server_at: Date.now() }, quota: await getQuota(env) });
     }
     if (request.method === "POST" && path === "/remote/tts") {
       const started = Date.now();
@@ -1457,7 +1548,7 @@ var index_default = {
       if (await rateLimited(env, "tts:" + check.session.id, 60, 60 * 1e3)) return json({ ok: false, error: "too many voice requests" }, 429);
       await bumpQuota(env, "voice_requests", 1);
       if (!env.GROQ_API_KEY) return json({ ok: false, error: "tts_unavailable", fallback: "browser", persona: personaPublic(persona) }, 503);
-      const res = await fetch("https://api.groq.com/openai/v1/audio/speech", { signal: AbortSignal.timeout(30000),
+      const res = await fetch("https://api.groq.com/openai/v1/audio/speech", { signal: AbortSignal.timeout(15000),
         method: "POST",
         headers: { Authorization: "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json" },
         body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav", sample_rate: 24000 })
@@ -1861,7 +1952,7 @@ var index_default = {
       const persona = await getPersona(env, body.persona);
       const text = String(body.text || "").trim().slice(0, 190);
       if (!text) return json({ ok: false, error: "text is required" }, 400);
-      const res = await fetch("https://api.groq.com/openai/v1/audio/speech", { signal: AbortSignal.timeout(30000), method: "POST", headers: { Authorization: "Bearer " + (env.GROQ_API_KEY || ""), "Content-Type": "application/json" }, body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav", sample_rate: 24000 }) });
+      const res = await fetch("https://api.groq.com/openai/v1/audio/speech", { signal: AbortSignal.timeout(15000), method: "POST", headers: { Authorization: "Bearer " + (env.GROQ_API_KEY || ""), "Content-Type": "application/json" }, body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav", sample_rate: 24000 }) });
       if (!res.ok) return json({ ok: false, error: "tts_unavailable", fallback: "windows-speech" }, 502);
       return new Response(res.body, { headers: { "content-type": "audio/wav", "cache-control": "no-store" } });
     }

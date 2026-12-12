@@ -503,3 +503,115 @@ test("persona is voice choice only; default dost voice, dost ack", async () => {
   assert.ok(!html.includes("Calm Jarvis"));
   assert.ok(!html.includes("Voice character"));
 });
+
+test("call STT drops silence hallucinations, keeps clear speech and real thanks", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  let whisper = null;
+  const sentForms = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    sentForms.push(opts.body);
+    return Response.json(whisper);
+  };
+  const stt = async (mode) => {
+    const fd = new FormData();
+    fd.append("code", pair.code);
+    fd.append("audio", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" }), "audio.wav");
+    fd.append("seconds", "2");
+    fd.append("mode", mode);
+    const r = await worker.fetch(req("/remote/stt", { method: "POST", body: fd }), e);
+    assert.equal(r.status, 200);
+    return r.json();
+  };
+  const seg = (noSpeech, avgLog) => [{ no_speech_prob: noSpeech, avg_logprob: avgLog }];
+  try {
+    // Silence/noise hallucination: stock phrase + nobody spoke.
+    whisper = { text: "Thank you.", segments: seg(0.9, -1.2) };
+    let d = await stt("call");
+    assert.equal(d.suspect, true); assert.equal(d.text, "");
+    // Real, clear "thank you": kept, phone answers as dost, no PC action.
+    whisper = { text: "Thank you.", segments: seg(0.05, -0.2) };
+    d = await stt("call");
+    assert.equal(d.suspect, false); assert.equal(d.text, "Thank you.");
+    // YouTube stock phrase is never a PC command in call mode.
+    whisper = { text: "Thanks for watching!", segments: seg(0.05, -0.2) };
+    d = await stt("call");
+    assert.equal(d.suspect, true); assert.equal(d.text, "");
+    // Any text where every segment says no speech: dropped.
+    whisper = { text: "Chrome kholo", segments: seg(0.95, -1.5) };
+    d = await stt("call");
+    assert.equal(d.suspect, true); assert.equal(d.text, "");
+    // Clear real command: kept.
+    whisper = { text: "Chrome kholo", segments: seg(0.04, -0.3) };
+    d = await stt("call");
+    assert.equal(d.suspect, false); assert.equal(d.text, "Chrome kholo");
+    // Hold/chat mic: owner reviews text before sending, never filtered.
+    whisper = { text: "Thank you.", segments: seg(0.9, -1.2) };
+    d = await stt("hold");
+    assert.equal(d.suspect, false); assert.equal(d.text, "Thank you.");
+    // Temperature 0 sent to Whisper to cut hallucinations.
+    assert.equal(sentForms[0].get("temperature"), "0");
+    assert.equal(sentForms[0].get("response_format"), "verbose_json");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("remote page: Stop/End cancel pending voice, VAD gates silence, gratitude stays local", async () => {
+  const e = env();
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script));
+  // Generation guard: Stop/End during transcription queues nothing.
+  assert.ok(script.includes("function cancelPendingVoice()"), "cancel helper");
+  assert.ok(script.includes("gen!==voiceGen||!callOn"), "in-flight STT discarded after Stop/End");
+  assert.ok(script.includes("seenGen!==voiceGen"), "in-progress segment discarded after Stop");
+  assert.ok(script.includes('await sendCommand(text,gen)'), "command carries generation");
+  // Call-mode Stop really stops the queued task, not just speech.
+  const stopHandler = script.slice(script.indexOf('$("stop").addEventListener'));
+  assert.ok(stopHandler.slice(0, 400).includes("/remote/stop"), "call Stop hits /remote/stop");
+  assert.ok(stopHandler.slice(0, 400).includes("cancelPendingVoice"), "call Stop cancels pending");
+  // Silence gate: mostly-silence segments never reach Whisper.
+  assert.ok(script.includes("voicedMs<350"), "voiced-duration gate");
+  assert.ok(script.includes("triggerFrames<3"), "sustained-speech trigger, not one frame");
+  assert.ok(script.includes("echoGuardUntil"), "agent-voice echo guard after TTS");
+  assert.ok(script.includes('transcribeBlob(blob,"audio/wav",seconds,"call")'), "call mode flagged for server filter");
+  assert.ok(script.includes("d.suspect"), "suspect transcript sends nothing");
+  // Real thanks: local dost reply, no queueCommand on that path.
+  assert.ok(script.includes("isGratitude(d.text)"), "gratitude handled locally");
+  assert.ok(script.includes("Koi baat nahi yaar"), "dost thanks reply");
+});
+
+test("remote page: chat mode ends call + mic off, no background listening, voice cannot self-interrupt", async () => {
+  const e = env();
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script));
+  // Mode switch really ends the call, it does not just change the screen.
+  const setMode = script.slice(script.indexOf("function setMode(mode)"));
+  assert.ok(setMode.slice(0, 900).includes('if(mode==="chat"){endCall('), "chat switch ends call");
+  assert.ok(setMode.slice(0, 900).includes('if(mode==="call")stopChatRecording(true)'), "call switch stops chat mic");
+  // endCall: pending voice cancelled, mic tracks stopped, ctx closed.
+  const endCall = script.slice(script.indexOf("function endCall(msg)"));
+  assert.ok(endCall.slice(0, 700).includes("cancelPendingVoice()"), "endCall cancels pending voice");
+  assert.ok(endCall.slice(0, 700).includes("callStream.getTracks().forEach(t=>t.stop())"), "mic tracks stopped");
+  assert.ok(endCall.slice(0, 700).includes("callStream=null"), "stream released");
+  assert.ok(endCall.slice(0, 700).includes("c.close()"), "audio context closed");
+  // Defense in depth: VAD loop itself refuses to listen outside call mode.
+  assert.ok(script.includes('if(!callOn||document.body.dataset.mode!=="call")return'), "VAD gated to call mode");
+  // Page background -> mic off.
+  assert.ok(script.includes("if(document.hidden){endCall("), "hidden page ends call");
+  // Chat mic only on explicit tap, discard on switch, 60s auto-stop.
+  assert.ok(script.includes("chatRecCancel"), "chat recording discard flag");
+  assert.ok(script.includes("},60000)"), "chat mic auto-stop");
+  // Agent cannot barge-in on its own echo: high sustained threshold.
+  assert.ok(script.includes("Math.max(.10,noise*12)"), "echo-proof barge threshold");
+  assert.ok(script.includes("bargeFrames<12"), "sustained barge-in only");
+  // Playback failure falls back to browser voice instead of silence.
+  assert.ok(script.includes("else if(seq===speechSeq&&await speakBrowser(sentences[i],seq))spoke=true"), "play failure -> browser fallback");
+  // Volume accidentally 0 (slider drag while scrolling) rescued on call start.
+  assert.ok(script.includes("if(volume<0.05){volume=1;"), "volume rescue");
+  // Faster turns: small first TTS chunk, 800ms call poll, TTS timeouts.
+  assert.ok(script.includes("out[0].length>90"), "small first TTS chunk");
+  assert.ok(script.includes("setTimeout(r,800)"), "800ms reply poll in call");
+  assert.ok(script.includes("ctl.abort(),12000"), "client TTS timeout");
+});
