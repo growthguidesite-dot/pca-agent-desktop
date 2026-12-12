@@ -896,16 +896,30 @@ class Handler(BaseHTTPRequestHandler):
             return self._fail(exc)
 
 
+class _BridgeServer(ThreadingHTTPServer):
+    # ThreadingHTTPServer sets allow_reuse_address=1. On Windows
+    # SO_REUSEADDR lets a second process bind a port that is already
+    # listening, so a busy fixed port would silently be shared instead
+    # of raising OSError and falling back to a free port.
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(
+                socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def make_server(port=None):
     """Bind loopback; a busy fixed port falls back to a free port."""
     requested = PORT if port is None else port
     try:
-        server = ThreadingHTTPServer((HOST, requested), Handler)
+        server = _BridgeServer((HOST, requested), Handler)
     except OSError:
         if requested == 0:
             raise
-        server = ThreadingHTTPServer((HOST, 0), Handler)
-    server.daemon_threads = True
+        server = _BridgeServer((HOST, 0), Handler)
     return server
 
 
