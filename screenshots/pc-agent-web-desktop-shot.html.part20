@@ -1,0 +1,1122 @@
+lbtn.oncall{opacity:.4; pointer-events:none}
+  .callbar{
+    display:none; flex:none; align-items:center; gap:11px; padding:12px 14px;
+    border-bottom:1px solid rgba(255,59,92,.4); background:rgba(255,59,92,.06);
+  }
+  .callbar.show{display:flex; animation:slidein .3s ease}
+  .call-mic{width:38px; height:38px; border-radius:50%; background:rgba(255,59,92,.16); display:grid; place-items:center; color:var(--red); flex:none; animation:pulse 1.4s infinite}
+  .call-mic svg{width:19px; height:19px}
+  .call-info{flex:1; min-width:0}
+  .call-info b{display:block; font-size:15.5px; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .call-info .mono{font-size:12px; color:var(--faint)}
+  .btn-endcall{
+    height:44px; padding:0 16px; border-radius:999px; background:var(--red); color:#fff;
+    font-weight:700; font-size:15px; letter-spacing:.03em; display:flex; align-items:center; gap:8px;
+    box-shadow:0 0 14px rgba(255,59,92,.35); flex:none;
+  }
+  .btn-endcall svg{width:17px; height:17px; transform:rotate(135deg)}
+
+  /* ---------- orb ---------- */
+  .orbwrap{position:relative; width:300px; height:300px; margin-top:8px; display:grid; place-items:center; flex:none}
+  .particles{position:absolute; inset:0; animation:spin 26s linear infinite}
+  .particles i{position:absolute; border-radius:50%; background:var(--cyan); box-shadow:0 0 8px var(--cyan)}
+  .particles i:nth-child(1){width:5px;height:5px;top:6%;left:52%}
+  .particles i:nth-child(2){width:3px;height:3px;top:22%;left:88%;background:var(--violet);box-shadow:0 0 8px var(--violet)}
+  .particles i:nth-child(3){width:4px;height:4px;top:64%;left:96%}
+  .particles i:nth-child(4){width:3px;height:3px;top:92%;left:60%;background:#7ff3ff;box-shadow:0 0 8px #7ff3ff}
+  .particles i:nth-child(5){width:4px;height:4px;top:80%;left:14%}
+  .particles i:nth-child(6){width:3px;height:3px;top:38%;left:2%;background:var(--violet);box-shadow:0 0 8px var(--violet)}
+  .particles i:nth-child(7){width:2px;height:2px;top:12%;left:20%}
+  .particles i:nth-child(8){width:2px;height:2px;top:96%;left:30%;background:var(--violet);box-shadow:0 0 6px var(--violet)}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .ring{position:absolute; border-radius:50%; border:1px solid rgba(0,229,255,.22)}
+  .ring.r1{inset:26px}
+  .ring.r2{inset:52px; border-style:dashed; border-color:rgba(0,229,255,.14); animation:spin 40s linear infinite reverse}
+  .ring.r3{inset:8px; border-color:rgba(167,139,250,.12)}
+  .orb{
+    position:relative; width:168px; height:168px; border-radius:50%;
+    background:
+      radial-gradient(circle at 38% 32%, rgba(255,255,255,.5), rgba(255,255,255,0) 34%),
+      radial-gradient(circle at 50% 55%, #a5f6ff 0%, #22d3ee 34%, #0369a1 68%, #082f49 100%);
+    box-shadow:0 0 44px rgba(0,229,255,.45), inset 0 0 34px rgba(255,255,255,.28), inset 0 -18px 34px rgba(3,40,70,.55);
+    animation:breathe 3.6s ease-in-out infinite; overflow:hidden;
+  }
+  .orb::before{ /* energy flowing out from the core */
+    content:""; position:absolute; inset:-30%;
+    background:conic-gradient(from 0deg, transparent 0 62%, rgba(255,255,255,.5) 74%, transparent 88%);
+    animation:flow 3.4s linear infinite;
+  }
+  .orb::after{ /* inner rising glow */
+    content:""; position:absolute; inset:0;
+    background:radial-gradient(circle at 50% 88%, rgba(255,255,255,.55), transparent 55%);
+    animation:rise 2.6s ease-in-out infinite alternate;
+  }
+  @keyframes flow{to{transform:rotate(360deg)}}
+  @keyframes rise{from{opacity:.35; transform:translateY(8px)}to{opacity:.9; transform:translateY(-4px)}}
+  .orbwrap[data-state="thinking"] .orb{
+    background:
+      radial-gradient(circle at 38% 32%, rgba(255,255,255,.5), rgba(255,255,255,0) 34%),
+      radial-gradient(circle at 50% 55%, #e9d5ff 0%, var(--violet) 36%, #5b21b6 70%, #2e1065 100%);
+    box-shadow:0 0 44px rgba(167,139,250,.5), inset 0 0 34px rgba(255,255,255,.25), inset 0 -18px 34px rgba(46,16,101,.6);
+  }
+  .orbwrap[data-state="thinking"] .ring{border-color:rgba(167,139,250,.3)}
+  .orbwrap[data-state="approval"] .orb{
+    background:
+      radial-gradient(circle at 38% 32%, rgba(255,255,255,.5), rgba(255,255,255,0) 34%),
+      radial-gradient(circle at 50% 55%, #fef3c7 0%, var(--amber) 38%, #b45309 72%, #451a03 100%);
+    box-shadow:0 0 44px rgba(255,183,3,.45), inset 0 0 34px rgba(255,255,255,.25), inset 0 -18px 34px rgba(69,26,3,.6);
+    animation:none;
+  }
+  .orbwrap[data-state="approval"] .particles{animation-play-state:paused}
+  .orbwrap[data-state="done"] .orb{
+    background:
+      radial-gradient(circle at 38% 32%, rgba(255,255,255,.5), rgba(255,255,255,0) 34%),
+      radial-gradient(circle at 50% 55%, #bbf7d0 0%, var(--green) 38%, #047857 72%, #022c22 100%);
+    box-shadow:0 0 44px rgba(46,230,168,.45), inset 0 0 34px rgba(255,255,255,.25), inset 0 -18px 34px rgba(2,44,34,.6);
+  }
+  .orbstate{margin-top:4px; font-size:15px; font-weight:600; letter-spacing:.14em; color:var(--dim); text-transform:uppercase; min-height:22px}
+  .orbstate b{color:var(--cyan); font-weight:600}
+  .orbwrap[data-state="thinking"] ~ .orbstate b{color:var(--violet)}
+  .orbwrap[data-state="approval"] ~ .orbstate b{color:var(--amber)}
+  .orbwrap[data-state="done"] ~ .orbstate b{color:var(--green)}
+
+  /* ---------- system lenses — large, one colour each, red past its danger limit.
+     All colour, ring and glow are clipped strictly INSIDE the circle:
+     the dial is a true circle (border-radius + clip-path + overflow hidden)
+     and the value ring carries NO drop-shadow filter — that filter's
+     rectangular filter region was what bled colour outside the ring and
+     drew a square halo with visible corners. The only glow is an inner
+     tint/shadow painted inside the clipped disc, so nothing — colour or
+     glow — can ever appear outside the circle or as a square box. ---------- */
+  .syslabel{margin-top:auto; padding-top:26px; font-size:13px; letter-spacing:.3em; color:var(--faint); font-weight:600}
+  .lenses{display:flex; gap:28px; margin-top:18px; flex-wrap:wrap; justify-content:center}
+  .lens{--lc:var(--cyan); display:flex; flex-direction:column; align-items:center; gap:8px; width:128px}
+  .lens-ram{--lc:var(--violet)}
+  .lens-disk{--lc:var(--amber)}
+  .lens-up{--lc:var(--green)}
+  .lens.danger{--lc:var(--red)}
+  .lens .dial{
+    position:relative; width:112px; height:112px; flex:none;
+    border-radius:50%; overflow:hidden; clip-path:circle(50% at 50% 50%);
+    background:var(--panel);
+    isolation:isolate;
+  }
+  .lens .dial::before{ /* soft colour tint, painted inside the disc only */
+    content:""; position:absolute; inset:0; border-radius:50%;
+    background:var(--lc); opacity:.07; pointer-events:none; z-index:0;
+    transition:background .4s;
+  }
+  .lens .dial::after{ /* inner glow hugging the inside of the ring — clipped by the circular dial, never outside it */
+    content:""; position:absolute; inset:0; border-radius:50%;
+    box-shadow:inset 0 0 20px 2px var(--lc);
+    opacity:.16; pointer-events:none; z-index:2;
+    transition:box-shadow .4s;
+  }
+  .lens svg.ring-svg{
+    position:relative; z-index:1; display:block;
+    width:112px; height:112px; transform:rotate(-90deg);
+    border-radius:50%; overflow:hidden;
+  }
+  .lens .track{fill:none; stroke:#16223F; stroke-width:5}
+  .lens .val{fill:none; stroke:var(--lc); stroke-width:5; stroke-linecap:round; transition:stroke-dashoffset .8s, stroke .4s}
+  .lens .num{position:absolute; inset:0; z-index:3; display:grid; place-items:center; font-family:"Share Tech Mono",monospace; font-size:21px; color:var(--lc); transition:color .4s}
+  .lens .num.small{font-size:15px; letter-spacing:-.02em}
+  .lens .cap{font-size:14px; letter-spacing:.18em; color:var(--dim); font-weight:600}
+
+  /* ---------- command box — single line: [mic] [text] [send] ---------- */
+  .cmdbox{
+    margin-top:26px; width:min(620px,100%); background:var(--panel);
+    border:1px solid var(--line); border-radius:14px; padding:8px 10px;
+    display:flex; flex-direction:column; transition:border-color .2s, box-shadow .2s;
+  }
+  .cmdbox:focus-within{border-color:rgba(0,229,255,.55); box-shadow:0 0 18px rgba(0,229,255,.14)}
+  .cmdrow{display:flex; align-items:center; gap:8px}
+  .cmdbox textarea{
+    flex:1; min-width:0; resize:none; background:none; border:none; outline:none; color:var(--text);
+    font-family:inherit; font-size:16px; line-height:1.35; max-height:96px; padding:7px 2px;
+    align-self:center;
+  }
+  .cmdbox textarea::placeholder{color:var(--faint)}
+  /* Mic and Send: identical compact size, same line, perfectly level */
+  .micbtn,.sendbtn{
+    width:38px; height:38px; min-width:38px; min-height:38px; padding:0;
+    border-radius:50%; display:grid; place-items:center; flex:none; align-self:center;
+  }
+  .micbtn{color:var(--cyan); border:1px solid var(--line); background:var(--panel2)}
+  .micbtn svg{width:17px; height:17px; filter:drop-shadow(0 0 5px rgba(0,229,255,.8))}
+  .micbtn.live{color:#fff;background:#be123c;border-color:var(--red); animation:pulse 1.2s infinite}
+  .sendbtn{
+    background:linear-gradient(135deg,#0284c7,#06b6d4); color:#fff;
+    box-shadow:0 0 10px rgba(0,229,255,.28);
+  }
+  .sendbtn svg{width:17px; height:17px; transform:translateX(1px)}
+  .sendbtn:active{transform:scale(.94)}
+  .sendbtn:hover,.micbtn:hover{filter:brightness(1.12)}
+
+  /* ---------- activity: small inline background-process lines ---------- */
+  .activity{width:100%; margin-top:2px; display:flex; flex-direction:column; gap:7px; animation:slidein .3s ease}
+  .activity[hidden]{display:none}
+  .act-head{display:flex; align-items:center; gap:10px; font-size:15.5px; font-weight:600; color:var(--dim); min-height:22px}
+  .act-head .act-ic{width:16px; height:16px; display:grid; place-items:center; flex:none}
+  .act-head .act-ic svg{width:15px; height:15px}
+  .act-head .ok{color:var(--green); filter:drop-shadow(0 0 5px rgba(46,230,168,.8))}
+  .act-head .bad{color:var(--red)}
+  .act-head.done{color:var(--text)}
+  .act-spin{width:13px; height:13px; border-radius:50%; border:2px solid var(--violet); border-top-color:transparent; animation:spin .7s linear infinite; box-shadow:0 0 7px rgba(167,139,250,.55); flex:none}
+  .act-dot{width:9px; height:9px; border-radius:50%; background:var(--amber); box-shadow:0 0 8px var(--amber); animation:pulse 1.2s infinite; flex:none}
+  .act-elapsed{margin-left:auto; font-size:12px; color:var(--faint)}
+  .act-plan{font-size:12.5px; letter-spacing:.06em; color:var(--faint); padding-left:26px}
+  .act-plan b{color:var(--cyan); font-weight:400}
+  .act-steps{list-style:none; margin:0; padding:0 0 0 26px; display:flex; flex-direction:column; gap:3px}
+  .act-step{display:flex; align-items:center; gap:8px; font-size:14px; color:var(--faint)}
+  .act-step svg{width:13px; height:13px; color:var(--green); flex:none; filter:drop-shadow(0 0 4px rgba(46,230,168,.7))}
+  .act-step.stop{color:var(--red)}
+  .act-step.stop svg{color:var(--red); filter:none}
+  .act-step .st-time{margin-left:auto; font-family:"Share Tech Mono",monospace; font-size:11.5px; color:var(--faint)}
+  .act-report{margin:2px 0 0; padding-left:26px; font-size:15px; color:var(--dim); line-height:1.5}
+  .act-report:empty{display:none}
+  /* When a task is finished, ONLY the answer stays — all background
+     processing lines (head / plan / per-step) are removed from view. */
+  .activity.finished .act-head,
+  .activity.finished .act-plan,
+  .activity.finished .act-steps{display:none !important}
+  .activity.finished .act-report{padding-left:0; font-size:15.5px; color:var(--text); margin-top:6px}
+
+  /* approval card */
+  .approval{
+    margin-top:16px; border:1px solid var(--amber); border-radius:14px; padding:16px;
+    background:rgba(255,183,3,.06); box-shadow:0 0 18px rgba(255,183,3,.14);
+    display:none;
+  }
+  .approval.show{display:block; animation:slidein .3s ease}
+  @keyframes slidein{from{opacity:0; transform:translateY(8px)}to{opacity:1; transform:none}}
+  .approval .a-head{display:flex; align-items:center; gap:9px; color:var(--amber); font-weight:700; letter-spacing:.14em; font-size:14px}
+  .approval .a-head svg{width:19px;height:19px;filter:drop-shadow(0 0 6px rgba(255,183,3,.8))}
+  .approval p{margin:10px 0 16px; font-size:16px; line-height:1.45}
+  .approval .a-btns{display:flex; justify-content:space-between; gap:12px}
+  .btn-reject{
+    height:44px; padding:0 20px; border-radius:11px; border:1px solid var(--red); color:var(--red);
+    font-size:16px; font-weight:700; letter-spacing:.04em; display:flex; align-items:center; gap:8px;
+  }
+  .btn-reject svg{width:17px;height:17px}
+  .btn-approve{
+    height:44px; padding:0 20px; border-radius:11px; background:linear-gradient(90deg,#d97706,var(--amber)); color:#1a1000;
+    font-size:16px; font-weight:700; letter-spacing:.04em; display:flex; align-items:center; gap:8px;
+    box-shadow:0 0 14px rgba(255,183,3,.35);
+  }
+  .btn-approve svg{width:17px;height:17px}
+
+  .stopped{
+    display:none; align-items:center; gap:12px; padding:13px 14px; border-radius:12px;
+    border:1px solid rgba(255,59,92,.5); background:rgba(255,59,92,.06); color:var(--red); font-weight:600;
+  }
+  .stopped.show{display:flex}
+
+  /* ---------- settings view ---------- */
+  .view{display:none; flex:1; min-height:0}
+  .view.on{display:flex}
+  .settings{display:flex; flex:1; min-height:0; width:100%}
+  .subnav{
+    width:216px; flex:none; border-right:1px solid var(--line); background:var(--panel);
+    padding:18px 12px; display:flex; flex-direction:column; gap:4px; overflow-y:auto;
+  }
+  .subbtn{
+    display:flex; align-items:center; gap:11px; height:48px; padding:0 14px; border-radius:11px;
+    color:var(--dim); font-size:16px; font-weight:600; letter-spacing:.03em; text-align:left; width:100%;
+  }
+  .subbtn svg{width:19px;height:19px}
+  .subbtn:hover{color:var(--text)}
+  .subbtn.on{color:var(--cyan); background:rgba(0,229,255,.08)}
+  .subbtn.on svg{filter:drop-shadow(0 0 6px rgba(0,229,255,.85))}
+  .subbtn.danger{color:#ff8296}
+  .subbtn.danger.on{color:var(--red); background:rgba(255,59,92,.08)}
+  .subbtn.danger.on svg{filter:drop-shadow(0 0 6px rgba(255,59,92,.85))}
+  .setbody{flex:1; overflow-y:auto; padding:26px 30px 40px; min-width:0}
+  .setsec{display:none; max-width:640px}
+  .setsec.on{display:block; animation:slidein .25s ease}
+  .setsec h2{margin:0 0 6px; font-size:24px; letter-spacing:.04em}
+  .setsec .sub{color:var(--dim); font-size:15.5px; margin:0 0 22px; line-height:1.5}
+  .srow{
+    display:flex; align-items:center; gap:14px; padding:14px 16px; border:1px solid var(--line);
+    border-radius:13px; background:var(--panel); margin-bottom:10px;
+  }
+  .srow .grow{flex:1; min-width:0}
+  .srow b{display:block; font-size:16.5px; letter-spacing:.02em}
+  .srow small{color:var(--faint); font-size:13.5px}
+  .srow > svg{width:20px;height:20px;color:var(--cyan)}
+  .switch{position:relative; width:52px; height:30px; flex:none; border-radius:999px; background:#16223F; border:1px solid var(--line); transition:.2s; min-width:52px; min-height:30px; padding:0}
+  .switch::after{content:""; position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%; background:var(--dim); transition:.2s}
+  .switch[aria-checked="true"]{background:rgba(0,229,255,.18); border-color:var(--cyan)}
+  .switch[aria-checked="true"]::after{left:25px; background:var(--cyan); box-shadow:0 0 9px rgba(0,229,255,.9)}
+  select.sel{
+    background:var(--panel2); color:var(--text); border:1px solid var(--line); border-radius:10px;
+    height:44px; padding:0 12px; font-family:inherit; font-size:15.5px; font-weight:600; max-width:200px;
+  }
+  .qrbox{display:flex; gap:22px; flex-wrap:wrap; align-items:flex-start}
+  .qr{
+    width:168px; height:168px; border-radius:14px; background:#E9F1FF; padding:12px; flex:none;
+    display:grid; place-items:center; box-shadow:0 0 20px rgba(0,229,255,.18);
+  }
+  .qr svg{width:100%; height:100%}
+  .paircode{font-family:"Share Tech Mono",monospace; font-size:30px; letter-spacing:.22em; color:var(--cyan); text-shadow:0 0 12px rgba(0,229,255,.6)}
+  .btn-ghost{
+    height:44px; padding:0 18px; border-radius:11px; border:1px solid var(--line); color:var(--text);
+    font-size:15.5px; font-weight:600; display:inline-flex; align-items:center; gap:8px;
+  }
+  .btn-ghost svg{width:17px;height:17px}
+  .btn-ghost:hover{border-color:var(--cyan); color:var(--cyan)}
+  .dangerzone{border:1px solid rgba(255,59,92,.55); border-radius:14px; padding:18px; background:rgba(255,59,92,.04)}
+  .dangerzone h3{margin:0 0 4px; color:var(--red); font-size:18px; letter-spacing:.05em}
+  .dangerzone p{color:var(--dim); margin:0 0 16px; font-size:15px; line-height:1.5}
+  .btn-danger{
+    height:44px; padding:0 18px; border-radius:11px; background:var(--red); color:#fff;
+    font-size:15.5px; font-weight:700; display:inline-flex; align-items:center; gap:8px; margin-right:10px;
+    box-shadow:0 0 14px rgba(255,59,92,.3);
+  }
+  .btn-danger svg{width:17px;height:17px}
+  .btn-danger.ghosty{background:none; border:1px solid var(--red); color:var(--red); box-shadow:none}
+  .memitem{display:flex; align-items:center; gap:12px; padding:12px 16px; border:1px solid var(--line); border-radius:12px; background:var(--panel); margin-bottom:9px; font-size:16px}
+  .memitem .grow{flex:1}
+  .memitem .del{width:44px;height:44px;display:grid;place-items:center;color:var(--faint);border-radius:10px}
+  .memitem .del:hover{color:var(--red)}
+  .memitem .del svg{width:18px;height:18px}
+
+  .toast{
+    position:fixed; left:50%; bottom:calc(24px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+    transform:translateX(-50%) translateY(20px); background:var(--panel2); border:1px solid var(--cyan);
+    color:var(--text); padding:12px 20px; border-radius:12px; font-size:15.5px; font-weight:600;
+    opacity:0; pointer-events:none; transition:.3s; z-index:50; box-shadow:0 0 20px rgba(0,229,255,.25);
+    display:flex; gap:9px; align-items:center; max-width:92vw;
+  }
+  .toast.show{opacity:1; transform:translateX(-50%)}
+  .toast svg{width:18px;height:18px;color:var(--green)}
+
+  @media (max-width:1080px){
+    .content{flex-direction:column; overflow-y:auto}
+    .centre{overflow:visible}
+    .side{width:100%; border-left:none; border-top:1px solid var(--line)}
+    .chatlog{max-height:440px}
+  }
+  @media (max-width:640px){
+    :root{--rail:60px}
+    .railbtn{width:46px;height:46px}
+    .railbtn.on::before{left:-7px}
+    .quota .qbar{display:none}
+    .orbwrap{width:250px;height:250px}
+    .orb{width:138px;height:138px}
+    .lenses{gap:12px}
+    .settings{flex-direction:column}
+    .subnav{width:100%; flex-direction:row; flex-wrap:wrap; border-right:none; border-bottom:1px solid var(--line); padding:10px}
+    .subbtn{width:auto}
+    .setbody{padding:20px 16px 36px}
+    .topbar .status span.lbl{display:none}
+    .callbtn{width:44px; padding:0; justify-content:center}
+    .callbtn .calltxt{display:none}
+    .topbar{gap:8px; padding:0 10px}
+    .quota{padding:6px 9px; gap:7px}
+  }
+  @media (prefers-reduced-motion: reduce){
+    .particles,.ring.r2,.orb,.orb::before,.orb::after,.raildot{animation:none !important}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ======= LEFT RAIL — icons only ======= -->
+  <nav class="rail" aria-label="Main">
+    <div class="raildot" aria-hidden="true"></div>
+    <button class="railbtn on" data-view="home" aria-label="Home" title="Home">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M9.5 19.5v-5h5v5"/></svg>
+    </button>
+    <button class="railbtn" data-view="settings" data-sec="memory" aria-label="Memory" title="Memory">
+      <svg class="ic" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v6c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-6"/><path d="M4.5 11.5v6c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-6"/></svg>
+    </button>
+    <div class="spacer"></div>
+    <button class="railbtn" data-view="settings" data-sec="general" aria-label="Settings" title="Settings">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </nav>
+
+  <div class="maincol">
+
+    <!-- ======= TOP BAR ======= -->
+    <header class="topbar">
+      <div class="status"><span class="livedot"></span><span class="lbl">ONLINE</span></div>
+      <div class="grow"></div>
+      <div class="quota" title="Brain quota today">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 3a7 7 0 0 1 7 7c0 2.4-1.2 4.2-2.6 5.4-.9.8-1.4 1.8-1.4 3.1H9c0-1.3-.5-2.3-1.4-3.1C6.2 14.2 5 12.4 5 10a7 7 0 0 1 7-7Z"/><path d="M9.5 21h5"/></svg>
+        <div class="qbar"><div class="qfill" id="qfill"></div></div>
+        <span class="mono"><span id="qused">742</span><span> / 1000</span></span>
+      </div>
+      <button class="callbtn" id="btnCall" aria-label="Start voice call" title="Voice call">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+        <span class="calltxt">Call</span>
+      </button>
+      <button class="iconbtn" id="btnModel" aria-label="Model" title="Model">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/></svg>
+      </button>
+      <button class="iconbtn" id="btnPhone" aria-label="Phone remote" title="Phone remote">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.8 18.6h2.4"/></svg>
+      </button>
+      <button class="iconbtn" id="btnMute" aria-label="Sound on or off" title="Sound">
+        <svg class="ic" viewBox="0 0 24 24" id="sndOn"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.8a7.6 7.6 0 0 1 0 10.4"/></svg>
+        <svg class="ic" viewBox="0 0 24 24" id="sndOff" style="display:none"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></svg>
+      </button>
+    </header>
+
+    <!-- ======= HOME VIEW ======= -->
+    <div class="view on" id="view-home">
+      <div class="content">
+        <section class="centre">
+          <div class="orbwrap" id="orbwrap" data-state="idle">
+            <div class="particles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="ring r3"></div><div class="ring r1"></div><div class="ring r2"></div>
+            <div class="orb" role="img" aria-label="Agent core"></div>
+          </div>
+          <div class="orbstate" id="orbstate"><b>Ready</b></div>
+
+          <div class="syslabel">S Y S T E M</div>
+          <div class="lenses" id="lenses">
+            <div class="lens lens-cpu">
+              <div class="dial">
+                <svg class="ring-svg" viewBox="0 0 64 64"><circle class="track" cx="32" cy="32" r="27"/><circle class="val" data-lens="cpu" cx="32" cy="32" r="27" stroke-dasharray="169.6" stroke-dashoffset="110"/></svg>
+                <span class="num" data-num="cpu">35%</span>
+              </div><span class="cap">CPU</span>
+            </div>
+            <div class="lens lens-ram">
+              <div class="dial">
+                <svg class="ring-svg" viewBox="0 0 64 64"><circle class="track" cx="32" cy="32" r="27"/><circle class="val" data-lens="ram" cx="32" cy="32" r="27" stroke-dasharray="169.6" stroke-dashoffset="75"/></svg>
+                <span class="num" data-num="ram">56%</span>
+              </div><span class="cap">RAM</span>
+            </div>
+            <div class="lens lens-disk">
+              <div class="dial">
+                <svg class="ring-svg" viewBox="0 0 64 64"><circle class="track" cx="32" cy="32" r="27"/><circle class="val" data-lens="disk" cx="32" cy="32" r="27" stroke-dasharray="169.6" stroke-dashoffset="54"/></svg>
+                <span class="num" data-num="disk">68%</span>
+              </div><span class="cap">DISK</span>
+            </div>
+            <div class="lens lens-up">
+              <div class="dial">
+                <svg class="ring-svg" viewBox="0 0 64 64"><circle class="track" cx="32" cy="32" r="27"/><circle class="val" data-lens="up" cx="32" cy="32" r="27" stroke-dasharray="169.6" stroke-dashoffset="42"/></svg>
+                <span class="num small" id="uptime">4:12:00</span>
+              </div><span class="cap">UPTIME</span>
+            </div>
+          </div>
+
+        </section>
+
+        <!-- ======= RIGHT: SIDE CHAT BAR ======= -->
+        <aside class="side" id="sidechat">
+          <div class="chathead">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8.3 11.2h.01M12 11.2h.01M15.7 11.2h.01"/></svg>
+            CHAT
+            <span class="livedot" aria-hidden="true"></span>
+          </div>
+
+          <div class="chat-actions">
+            <button class="btn-newchat" id="btnNewChat" type="button" aria-label="New Chat" title="New Chat">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <button class="btn-clearchat" id="btnClearChat" type="button" aria-label="Clear chat" title="Clear chat only — memory stays">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6V4h5v2M6.5 6.5l1 13h9l1-13"/></svg>
+            </button>
+          </div>
+
+          <div class="callbar" id="callbar">
+            <span class="call-mic"><svg class="ic" viewBox="0 0 24 24"><rect x="9" y="2.8" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.8 21h6.4"/></svg></span>
+            <div class="call-info">
+              <b id="callStatus">Listening…</b>
+              <span class="mono">ON CALL · <span id="callTimer">00:00</span> · MIC ON</span>
+            </div>
+            <button class="btn-endcall" id="btnEndCall">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+              End Call
+            </button>
+          </div>
+
+          <div class="chatlog" id="chatlog">
+            <div class="chatempty" id="chatempty">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
+              <span>Type a command below. While a task runs, its steps show here as small live lines — only this chat, in this fixed space.</span>
+            </div>
+
+            <div class="activity" id="activity" hidden>
+              <div class="msg user" id="usermsg" hidden><div class="bubble" id="userbubble"></div></div>
+              <div class="act-head" id="actHead">
+                <span class="act-ic" id="actIcon"><span class="act-spin"></span></span>
+                <span id="actLabel">Thinking…</span>
+                <span class="act-elapsed mono" id="actElapsed"></span>
+              </div>
+              <div class="act-plan mono" id="actPlan"></div>
+              <ul class="act-steps" id="actSteps"></ul>
+              <div class="approval" id="approval" role="alertdialog" aria-label="Approval needed">
+                <div class="a-head">
+                  <svg class="ic" viewBox="0 0 24 24"><path d="M12 3.5 2.8 20h18.4L12 3.5Z"/><path d="M12 10v4.4M12 17.2v.3"/></svg>
+                  APPROVAL
+                </div>
+                <p id="approvalText">This step needs your OK before it runs.</p>
+                <div class="a-btns">
+                  <button class="btn-reject" id="btnReject">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+                    Reject
+                  </button>
+                  <button class="btn-approve" id="btnApprove">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg>
+                    Approve
+                  </button>
+                </div>
+              </div>
+              <p class="act-report" id="reportBody"></p>
+              <div class="stopped" id="stopped">
+                <svg class="ic" viewBox="0 0 24 24" style="width:20px;height:20px"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg>
+                Stopped — approval rejected. Nothing was changed.
+              </div>
+            </div>
+          </div>
+
+          <form class="cmdbox" id="cmdform">
+            <div class="cmdrow">
+              <button type="button" class="micbtn" id="micbtn" aria-label="Voice command" title="Voice">
+                <svg class="ic" viewBox="0 0 24 24"><rect x="9" y="2.8" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.8 21h6.4"/></svg>
+              </button>
+              <textarea id="cmdinput" rows="1" placeholder="Type a command…" aria-label="Command"></textarea>
+              <button type="submit" class="sendbtn" aria-label="Send" title="Send">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M21 3 10.2 13.8M21 3l-6.8 18-3.4-7.2L3.6 10.4 21 3Z"/></svg>
+              </button>
+            </div>
+          </form>
+        </aside>
+      </div>
+    </div>
+
+    <!-- ======= SETTINGS VIEW (inside the app) ======= -->
+    <div class="view" id="view-settings">
+      <div class="settings">
+        <nav class="subnav" aria-label="Settings sections">
+          <button class="subbtn on" data-sec="general">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            General
+          </button>
+          <button class="subbtn" data-sec="voice">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.8a7.6 7.6 0 0 1 0 10.4"/></svg>
+            Voice
+          </button>
+          <button class="subbtn" data-sec="remote">
+            <svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.8 18.6h2.4"/></svg>
+            Remote Phone
+          </button>
+          <button class="subbtn" data-sec="memory">
+            <svg class="ic" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v6c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-6"/><path d="M4.5 11.5v6c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-6"/></svg>
+            Memory
+          </button>
+          <button class="subbtn danger" data-sec="danger">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M12 3.5 2.8 20h18.4L12 3.5Z"/><path d="M12 10v4.4M12 17.2v.3"/></svg>
+            Danger Zone
+          </button>
+        </nav>
+
+        <div class="setbody">
+          <section class="setsec on" id="sec-general">
+            <h2>General</h2>
+            <p class="sub">Connection and everyday behaviour of the agent.</p>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+              <div class="grow"><b>Worker connected</b><small id="workerStatus">checking…</small></div>
+              <button class="switch" role="switch" aria-checked="true" aria-label="Worker connected"></button>
+            </div>
+            <div class="srow">
+              <div class="grow"><b>Worker URL</b><small>Office address</small></div>
+              <input id="setWorkerUrl" type="url" style="min-width:280px" aria-label="Worker URL" />
+            </div>
+            <div class="srow">
+              <div class="grow"><b>Owner token</b><small id="tokenStatus">not set</small></div>
+              <input id="setOwnerToken" type="password" autocomplete="off" placeholder="Paste to save" aria-label="Owner token" />
+              <button class="btn-ghost" id="btnSaveSettings" type="button">Save</button>
+            </div>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/></svg>
+              <div class="grow"><b>Brain model</b><small>Groq · free tier</small></div>
+              <select class="sel" aria-label="Brain model"><option>Llama 3.3 70B</option><option>Llama 3.1 8B</option></select>
+            </div>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M5 4.5v15M5 4.5h13l-2.5 4L18 12.5H5"/></svg>
+              <div class="grow"><b>Start with Windows</b><small>Opens in the tray, ready for orders</small></div>
+              <button class="switch" role="switch" aria-checked="true" aria-label="Start with Windows"></button>
+            </div>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+              <div class="grow"><b>Keep PC awake</b><small>While plugged in, the laptop never sleeps</small></div>
+              <button class="switch" role="switch" aria-checked="true" aria-label="Keep PC awake"></button>
+            </div>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h10M4 17.5h13"/></svg>
+              <div class="grow"><b>Text size</b><small>Interface font size</small></div>
+              <select class="sel" aria-label="Text size"><option>Medium</option><option>Large</option><option>Small</option></select>
+            </div>
+          </section>
+
+          <section class="setsec" id="sec-voice">
+            <h2>Voice</h2>
+            <p class="sub">English only, for commands and spoken replies.</p>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="9" y="2.8" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+              <div class="grow"><b>Voice commands</b><small>Mic listens only when you tap it</small></div>
+              <button class="switch" role="switch" aria-checked="true" aria-label="Voice commands"></button>
+            </div>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6"/></svg>
+              <div class="grow"><b>Spoken replies</b><small>Agent reads its report out loud</small></div>
+              <button class="switch" role="switch" aria-checked="false" aria-label="Spoken replies"></button>
+            </div>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M5 20.5c.8-3.6 3.6-5.4 7-5.4s6.2 1.8 7 5.4"/></svg>
+              <div class="grow"><b>Voice</b><small>Reply voice</small></div>
+              <select class="sel" aria-label="Voice choice"><option>Default</option><option>Calm</option><option>Bright</option></select>
+            </div>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M13 3 4.5 13.5H11L9.8 21 18.5 10H12L13 3Z"/></svg>
+              <div class="grow"><b>Speed</b><small>How fast replies are spoken</small></div>
+              <select class="sel" aria-label="Voice speed"><option>Normal</option><option>Slow</option><option>Fast</option></select>
+            </div>
+          </section>
+
+          <section class="setsec" id="sec-remote">
+            <h2>Remote Phone</h2>
+            <p class="sub">Scan with your phone, then speak or type commands from anywhere in the house. The pairing code is short-lived — your token is never in the QR or the link.</p>
+            <div class="qrbox">
+              <div class="qr" id="qrbox" aria-label="Pairing QR code">
+                <svg viewBox="0 0 100 100" aria-hidden="true">
+                  <rect width="100" height="100" fill="#E9F1FF"/>
+                  <g fill="#0B1020">
+                    <rect x="6" y="6" width="24" height="24"/><rect x="70" y="6" width="24" height="24"/><rect x="6" y="70" width="24" height="24"/>
+                    <rect x="12" y="12" width="12" height="12" fill="#E9F1FF"/><rect x="76" y="12" width="12" height="12" fill="#E9F1FF"/><rect x="12" y="76" width="12" height="12" fill="#E9F1FF"/>
+                    <rect x="40" y="8" width="6" height="6"/><rect x="52" y="14" width="6" height="6"/><rect x="42" y="24" width="6" height="6"/>
+                    <rect x="8" y="42" width="6" height="6"/><rect x="20" y="50" width="6" height="6"/><rect x="34" y="42" width="6" height="6"/>
+                    <rect x="46" y="46" width="8" height="8"/><rect x="62" y="40" width="6" height="6"/><rect x="80" y="46" width="6" height="6"/>
+                    <rect x="88" y="58" width="6" height="6"/><rect x="70" y="64" width="6" height="6"/><rect x="44" y="62" width="6" height="6"/>
+                    <rect x="58" y="74" width="6" height="6"/><rect x="76" y="82" width="6" height="6"/><rect x="40" y="86" width="6" height="6"/>
+                    <rect x="86" y="86" width="8" height="8"/><rect x="14" y="60" width="6" height="6"/>
+                  </g>
+                </svg>
+              </div>
+              <div>
+                <small style="color:var(--faint); letter-spacing:.2em; font-weight:600">PAIRING CODE</small>
+                <div class="paircode" id="paircode">— — —</div>
+                <p style="color:var(--dim); font-size:15px; margin:10px 0 16px">Expires in <span class="mono" id="pairtimer">09:41</span> · phone polls status every few seconds, steps show live on both screens.</p>
+                <button class="btn-ghost" id="btnNewCode">
+                  <svg class="ic" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3.5V8h-4.5"/></svg>
+                  New code
+                </button>
+                <button class="btn-ghost" id="btnRevoke" style="border-color:rgba(255,59,92,.5); color:#ff8296">
+                  <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg>
+                  Revoke phone
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section class="setsec" id="sec-memory">
+            <h2>Memory</h2>
+            <p class="sub">What the agent has learned about you. Learning is memory — facts it keeps, not training.</p>
+            <div id="memlist">
+              <div class="memitem"><span class="grow">Laptop stays awake on charger — Sleep set to Never</span><button class="del" aria-label="Delete memory"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6V4h5v2M6.5 6.5l1 13h9l1-13"/></svg></button></div>
+              <div class="memitem"><span class="grow">Prefers icon-first screens with very little text</span><button class="del" aria-label="Delete memory"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6V4h5v2M6.5 6.5l1 13h9l1-13"/></svg></button></div>
+              <div class="memitem"><span class="grow">Ask before delete, send, pay or post — always</span><button class="del" aria-label="Delete memory"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6V4h5v2M6.5 6.5l1 13h9l1-13"/></svg></button></div>
+              <div class="memitem"><span class="grow">Commands run one by one, in order — never in parallel</span><button class="del" aria-label="Delete memory"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6V4h5v2M6.5 6.5l1 13h9l1-13"/></svg></button></div>
+            </div>
+          </section>
+
+          <section class="setsec" id="sec-danger">
+            <h2>Danger Zone</h2>
+            <p class="sub">These cannot be undone. The agent always asks first — a spoken “yes” never counts as approval.</p>
+            <div class="dangerzone">
+              <h3>Erase everything</h3>
+              <p>Wipes all memory and command history from both databases. Settings and the app itself stay in place.</p>
+              <button class="btn-danger" id="btnWipe">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6V4h5v2M6.5 6.5l1 13h9l1-13"/></svg>
+                Erase memory
+              </button>
+              <button class="btn-danger ghosty" id="btnReset">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3.5V8h-4.5"/></svg>
+                Reset settings
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(s, c){ return (c||document).querySelector(s); };
+  var $$ = function(s, c){ return Array.prototype.slice.call((c||document).querySelectorAll(s)); };
+
+  /* ---------- toast ---------- */
+  var toastEl = $("#toast"), toastT = null;
+  function toast(msg){
+    toastEl.innerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg>' + msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastT);
+    toastT = setTimeout(function(){ toastEl.classList.remove("show"); }, 2600);
+  }
+
+  /* ---------- view switching ---------- */
+  function showView(name){
+    $$(".view").forEach(function(v){ v.classList.remove("on"); });
+    $("#view-" + name).classList.add("on");
+  }
+  function railActive(btn){
+    $$(".railbtn").forEach(function(b){ b.classList.toggle("on", b === btn); });
+  }
+  function showSection(sec){
+    $$(".subbtn").forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-sec") === sec); });
+    $$(".setsec").forEach(function(s){ s.classList.toggle("on", s.id === "sec-" + sec); });
+  }
+  $$(".railbtn").forEach(function(b){
+    b.addEventListener("click", function(){
+      var v = b.getAttribute("data-view"), sec = b.getAttribute("data-sec"), sc = b.getAttribute("data-scroll");
+      railActive(b);
+      showView(v);
+      if (sec) showSection(sec);
+      if (sc){
+        var target = $("#sidechat");
+        if (target) setTimeout(function(){ target.scrollIntoView({behavior:"smooth", block:"start"}); }, 60);
+      }
+    });
+  });
+  $$(".subbtn").forEach(function(b){
+    b.addEventListener("click", function(){ showSection(b.getAttribute("data-sec")); });
+  });
+
+  /* ---------- switches ---------- */
+  $$(".switch").forEach(function(sw){
+    sw.addEventListener("click", function(){
+      sw.setAttribute("aria-checked", sw.getAttribute("aria-checked") === "true" ? "false" : "true");
+    });
+  });
+
+  /* ---------- top bar buttons ---------- */
+  var muted = false;
+  $("#btnMute").addEventListener("click", function(){
+    muted = !muted;
+    $("#sndOn").style.display = muted ? "none" : "";
+    $("#sndOff").style.display = muted ? "" : "none";
+    this.classList.toggle("off", muted);
+    toast(muted ? "Sound off" : "Sound on");
+  });
+  $("#btnModel").addEventListener("click", function(){ toast("Brain: Llama 3.3 70B · Groq free"); });
+  var phoneBtn = $("#btnPhone");
+  phoneBtn.addEventListener("click", function(){
+    showView("settings"); showSection("remote");
+    railActive(document.querySelector('.railbtn[data-sec="general"]'));
+    phoneBtn.classList.add("linked");
+  });
+
+  /* ---------- live system lenses, refreshed every second ----------
+     Desktop app: these readings come live from the PC it is installed on
+     (psutil: cpu_percent, virtual_memory, disk_usage, boot_time for uptime),
+     refreshed on the same 1-second tick. This preview simulates that tick —
+     no value is fixed: CPU/RAM drift each second, disk drifts slowly,
+     and uptime counts up second by second. */
+  var CIRC = 169.6;
+  var sys = { cpu: 35, ram: 56, disk: 68 };
+  /* Danger limits: the moment a reading passes its limit, ONLY that
+     lens itself turns red (ring, number and its inner glow — all clipped
+     inside the circle) and returns to its own colour when the reading
+     drops back. No limit/danger text is shown under any lens.
+     CPU red over 80%, RAM over 85%, DISK over 90%, UPTIME over 24 hours. */
+  var LIMITS = { cpu: 80, ram: 85, disk: 90 };
+  function setLens(key, pct){
+    var ring = document.querySelector('[data-lens="' + key + '"]');
+    var num = document.querySelector('[data-num="' + key + '"]');
+    if (ring) ring.style.strokeDashoffset = (CIRC * (1 - pct / 100)).toFixed(1);
+    if (num) num.textContent = pct + "%";
+    var lens = ring ? ring.closest(".lens") : null;
+    if (lens && LIMITS[key] != null) lens.classList.toggle("danger", pct > LIMITS[key]);
+  }
+  var upSec = 4 * 3600 + 12 * 60;
+  function fmtUp(s){
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+    return h + ":" + String(m).padStart(2, "0") + ":" + String(ss).padStart(2, "0");
+  }
+  $("#uptime").textContent = fmtUp(upSec);
+  var upLens = document.querySelector('[data-lens="up"]').closest(".lens");
+  setInterval(function(){
+    sys.cpu = Math.max(12, Math.min(97, sys.cpu + Math.round((Math.random() - 0.5) * 10)));
+    if (Math.random() < 0.06) sys.cpu = 82 + Math.round(Math.random() * 14); /* occasional load spike — crosses the 80% danger limit */
+    sys.ram = Math.max(40, Math.min(94, sys.ram + Math.round((Math.random() - 0.5) * 4)));
+    if (Math.random() < 0.12){
+      sys.disk = Math.max(64, Math.min(96, sys.disk + (Math.random() < 0.5 ? -1 : 1)));
+      setLens("disk", sys.disk);
+    }
+    setLens("cpu", sys.cpu); setLens("ram", sys.ram);
+    upSec++;
+    $("#uptime").textContent = fmtUp(upSec);
+    if (upLens) upLens.classList.toggle("danger", upSec >= 24 * 3600); /* uptime danger limit: 24 hours without a restart */
+  }, 1000);
+
+  /* ---------- demo task engine ---------- */
+  var TASKS = {
+    chrome:    { plan: "Open Chrome and check the start page", steps: ["Open Chrome", "Load start page", "Read page title", "Verify it loaded"], doing: ["Opening Chrome…", "Loading start page…", "Reading page title…", "Verifying it loaded…"], approveAt: 1, approveText: "Opening a web page in Chrome. Run this step?", report: "Chrome is open and the start page has loaded. The page title was read back and matches — Chrome is ready to use." },
+    downloads: { plan: "Tidy the Downloads folder", steps: ["Scan Downloads folder", "Group files by type", "Move installers aside", "Verify folder"], doing: ["Checking downloads…", "Grouping files by type…", "Moving installers aside…", "Verifying folder…"], approveAt: 2, approveText: "Moving files inside Downloads. Run this step?", report: "Downloads folder is tidied. Files were grouped by type and the installers were moved aside — the folder was checked again afterwards and is in order." },
+    health:    { plan: "Run a full system health check", steps: ["Read CPU and memory", "Check disk space", "Check battery and temperature", "Verify all readings"], doing: ["Reading CPU and memory…", "Checking disk space…", "Checking battery and temperature…", "Verifying readings…"], approveAt: -1, approveText: "", report: "System health check complete. CPU and memory, disk space, battery and temperature were all read — every reading is within its normal range and nothing needs attention." },
+    note:      { plan: "Create a note on the desktop", steps: ["Create note file", "Write the text", "Save the file", "Verify it exists"], doing: ["Creating note file…", "Writing the text…", "Saving the file…", "Verifying it exists…"], approveAt: 2, approveText: "Saving a new file on the desktop. Run this step?", report: "Your note is on the desktop. The file was created, the text was written and saved, and the file is there on the desktop ready to open." },
+    custom:    { plan: "Run your command", steps: ["Understand the command", "Prepare the steps", "Do the work", "Verify the result"], doing: ["Understanding the command…", "Preparing the steps…", "Doing the work…", "Verifying the result…"], approveAt: 2, approveText: "This step changes something on the PC. Run it?", report: "Your command is complete. The plan was followed step by step and the result was checked — the work you asked for is done." }
+  };
+  var orbwrap = $("#orbwrap"), orbstate = $("#orbstate");
+  var chatlog = $("#chatlog"), chatempty = $("#chatempty"), recentList = $("#recentList");
+  var activity = $("#activity"), actHead = $("#actHead"), actIcon = $("#actIcon"), actLabel = $("#actLabel"), actElapsed = $("#actElapsed"), actPlan = $("#actPlan"), actSteps = $("#actSteps");
+  var usermsg = $("#usermsg"), userbubble = $("#userbubble");
+  var approval = $("#approval"), approvalText = $("#approvalText");
+  var reportBody = $("#reportBody"), stopped = $("#stopped");
+  var running = false, timers = [], approveResolve = null, used = 742, curLabel = "";
+
+  var ACT_SPIN = '<span class="act-spin"></span>';
+  var ACT_DOT = '<span class="act-dot"></span>';
+  var ACT_OK = '<svg class="ic ok" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg>';
+  var ACT_BAD = '<svg class="ic bad" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+  function setAct(mode, label){
+    actIcon.innerHTML = mode === "done" ? ACT_OK : mode === "stop" ? ACT_BAD : mode === "approval" ? ACT_DOT : ACT_SPIN;
+    actLabel.textContent = label;
+    actHead.classList.toggle("done", mode === "done");
+  }
+  function scrollChat(){ if (chatlog) chatlog.scrollTop = chatlog.scrollHeight; }
+  function addRecent(text, ok){
+    if (!recentList) return; /* Recent/History list was removed — finished tasks no longer build a history panel */
+    var now = new Date();
+    var hh = String(now.getHours()).padStart(2, "0"), mm = String(now.getMinutes()).padStart(2, "0");
+    var item = document.createElement("button");
+    item.type = "button";
+    item.className = "recent-item";
+    item.innerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/></svg>' +
+      '<span class="r-txt"></span><span class="r-meta' + (ok ? " ok" : "") + '">' + (ok ? "Done" : "Stopped") + " · " + hh + ":" + mm + "</span>";
+    item.querySelector(".r-txt").textContent = text;
+    recentList.insertBefore(item, recentList.firstChild);
+    /* ChatGPT-style history: no dropdown, no 4-item cap — the list just
+       keeps growing and you scroll the chat panel to reveal older chats
+       below. A generous safety cap only prevents an endless DOM. */
+    while (recentList.children.length > 40) recentList.removeChild(recentList.lastChild);
+  }
+
+  function setOrb(state, label){
+    orbwrap.setAttribute("data-state", state);
+    orbstate.innerHTML = "<b>" + label + "</b>";
+  }
+  function clearTimers(){ timers.forEach(clearTimeout); timers = []; }
+  function later(fn, ms){ timers.push(setTimeout(fn, ms)); }
+
+  function waitApproval(text){
+    return new Promise(function(res){
+      approveResolve = res;
+      approvalText.textContent = text;
+      approval.classList.add("show");
+      setOrb("approval", "Waiting for approval");
+      setAct("approval", "Waiting for your approval…");
+      scrollChat();
+    });
+  }
+  $("#btnApprove").addEventListener("click", function(){
+    approval.classList.remove("show");
+    if (approveResolve){ approveResolve(true); approveResolve = null; }
+  });
+  $("#btnReject").addEventListener("click", function(){
+    approval.classList.remove("show");
+    if (approveResolve){ approveResolve(false); approveResolve = null; }
+  });
+
+  function runTask(key, customText){
+    if (running) return;
+    var task = TASKS[key] || TASKS.custom;
+    running = true;
+    clearTimers();
+    approval.classList.remove("show");
+    stopped.classList.remove("show");
+    reportBody.textContent = "";
+    actElapsed.textContent = "";
+    $$(".chip").forEach(function(c){ c.disabled = true; });
+
+    curLabel = customText ? customText : task.plan;
+    chatempty.style.display = "none";
+    activity.hidden = false;
+    activity.classList.remove("finished");
+    usermsg.hidden = false;
+    userbubble.textContent = curLabel;
+    actPlan.innerHTML = "<b>PLAN</b> · " + escapeHtml(task.plan);
+    var html = "";
+    task.steps.forEach(function(s, i){ html += '<li class="act-step" data-i="' + i + '" style="display:none"><svg class="ic" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg><span>' + s + '</span><span class="st-time"></span></li>'; });
+    actSteps.innerHTML = html;
+    var stepEls = $$(".act-step", actSteps);
+    setAct("run", "Thinking…");
+    setOrb("thinking", "Thinking");
+    scrollChat();
+    used += 1; $("#qused").textContent = used; $("#qfill").style.width = (used / 10) + "%";
+
+    var t0 = Date.now();
+    function finish(ok){
+      running = false;
+      $$(".chip").forEach(function(c){ c.disabled = false; });
+      var secs = ((Date.now() - t0) / 1000).toFixed(1);
+      actElapsed.textContent = secs + "s";
+      addRecent(curLabel, ok);
+      if (ok){
+        /* Final answer — this is the ONLY thing that stays under the
+           user's message once work ends. It states the task's actual
+           result / completed plan in words, as a proper reply. */
+        reportBody.textContent = (key === "custom" && customText)
+          ? "Done — \u201C" + customText + "\u201D is complete. " + task.report
+          : task.report;
+        setOrb("done", "Done");
+        later(function(){ setOrb("idle", "Ready"); }, 3200);
+      } else {
+        setOrb("idle", "Ready");
+        reportBody.textContent = "Task stopped at your word. Completed steps were left as they were.";
+        stopped.classList.add("show");
+      }
+      /* Answer has arrived — remove ALL background processing lines
+         (Thinking head, PLAN line, Run / per-step lines, Verify line).
+         Under the user's message, only the final answer set above
+         (reportBody) remains visible. Processing is visible ONLY
+         while work is running. */
+      activity.classList.add("finished");
+      scrollChat();
+    }
+    function runStep(i){
+      if (i >= stepEls.length){ finish(true); return; }
+      var el = stepEls[i];
+      setAct("run", task.doing[i]);
+      setOrb("thinking", task.steps[i]);
+      var dur = 850 + Math.random() * 500;
+      later(function(){
+        function complete(){
+          el.style.display = "";
+          el.querySelector(".st-time").textContent = (dur / 1000).toFixed(1) + "s";
+          scrollChat();
+          runStep(i + 1);
+        }
+        if (i === task.approveAt){
+          waitApproval(task.approveText).then(function(ok){
+            if (!ok){
+              el.style.display = "";
+              el.classList.add("stop");
+              el.querySelector("svg").outerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+              finish(false);
+              return;
+            }
+            setAct("run", task.doing[i]);
+            setOrb("thinking", task.steps[i]);
+            later(complete, 500);
+          });
+        } else {
+          complete();
+        }
+      }, dur);
+    }
+    later(function(){ runStep(0); }, 500);
+  }
+  function escapeHtml(s){
+    return s.replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; });
+  }
+
+  $$(".chip").forEach(function(c){
+    c.addEventListener("click", function(){ runTask(c.getAttribute("data-task")); });
+  });
+  $("#cmdform").addEventListener("submit", function(e){
+    e.preventDefault();
+    var v = $("#cmdinput").value.trim();
+    if (!v) return;
+    $("#cmdinput").value = "";
+    runTask("custom", v);
+  });
+
+  /* ---------- New Chat (+) & Clear Chat ----------
+     New Chat: starts a fresh conversation — current chat view clears,
+     history (Recent) stays, memory stays.
+     Clear Chat: wipes the chat view AND the Recent/Today list only.
+     Memory is NEVER touched by either button — #memlist in Settings
+     is left exactly as it was. */
+  function resetChatView(){
+    clearTimers();
+    approval.classList.remove("show");
+    stopped.classList.remove("show");
+    reportBody.textContent = "";
+    actSteps.innerHTML = "";
+    actPlan.textContent = "";
+    actElapsed.textContent = "";
+    activity.classList.remove("finished");
+    activity.hidden = true;
+    usermsg.hidden = true;
+    userbubble.textContent = "";
+    chatempty.style.display = "";
+    var inp = $("#cmdinput"); if (inp) inp.value = "";
+    if (!running) setOrb("idle", "Ready");
+    if (chatlog) chatlog.scrollTop = 0;
+  }
+  var btnNewChat = $("#btnNewChat");
+  if (btnNewChat) btnNewChat.addEventListener("click", function(){
+    if (running){ toast("Wait — a task is still running"); return; }
+    resetChatView();
+    toast("New chat started — history & memory kept");
+    var inp2 = $("#cmdinput"); if (inp2) inp2.focus();
+  });
+  var btnClearChat = $("#btnClearChat");
+  if (btnClearChat) btnClearChat.addEventListener("click", function(){
+    if (running){ toast("Wait — a task is still running"); return; }
+    resetChatView();
+    if (recentList) recentList.innerHTML = "";
+    var recentBox = $("#recent");
+    if (recentBox) recentBox.style.display = "none";
+    /* Deliberately NOT touching memory: Settings → Memory (#memlist) stays intact. */
+    toast("Chat cleared — memory is NOT cleared");
+  });
+  /* Clicking a Recent item re-opens its title in the composer (history is browsable by scrolling, ChatGPT-style). */
+  if (recentList) recentList.addEventListener("click", function(e){
+    var item = e.target.closest ? e.target.closest(".recent-item") : null;
+    if (!item) return;
+    var t = item.querySelector(".r-txt");
+    if (t && !running){
+      var inp3 = $("#cmdinput"); if (inp3){ inp3.value = t.textContent.trim(); inp3.focus(); }
+    }
+  });
+  /* When a new task is added after Clear, show the Recent box again */
+  var _origAddRecent = addRecent;
+  addRecent = function(text, ok){
+    var rb = $("#recent"); if (rb) rb.style.display = "";
+    _origAddRecent(text, ok);
+  };
+
+  /* ---------- mic (visual demo) ---------- */
+  var mic = $("#micbtn"), listening = false;
+  mic.addEventListener("click", function(){
+    listening = !listening;
+    mic.classList.toggle("live", listening);
+    if (listening){
+      setOrb("thinking", "Listening");
+      setTimeout(function(){
+        if (listening){
+          listening = false; mic.classList.remove("live");
+          $("#cmdinput").value = "Open Chrome";
+          setOrb("idle", "Ready");
+          toast("Heard: Open Chrome — press Send");
+        }
+      }, 2200);
+    } else {
+      setOrb("idle", "Ready");
+    }
+  });
+
+  /* ---------- voice call ----------
+     Starts ONLY when the user taps Call — no wake word, no background
+     listening. While on call the agent keeps listening, runs what it
+     hears, and speaks its reply on the same call, until the user taps
+     End Call. (Preview simulates the hearing loop; the desktop app wires
+     the real mic + speech in the same loop.) */
+  var btnCall = $("#btnCall"), callbar = $("#callbar"), callStatus = $("#callStatus"), callTimer = $("#callTimer");
+  var callOn = false, callTimers = [], callTick = null, callWait = null, callSec = 0, callIdx = 0;
+  var CALL_LINES = [
+    { heard: "Check my system health", task: "health" },
+    { heard: "Open Chrome", task: "chrome" },
+    { heard: "Tidy my downloads", task: "downloads" }
+  ];
+  function callLater(fn, ms){ callTimers.push(setTimeout(fn, ms)); }
+  function speak(text){
+    if (muted) return;
+    try {
+      if ("speechSynthesis" in window){
+        window.speechSynthesis.cancel();
+        var u = new SpeechSynthesisUtterance(text);
+        u.lang = "en-US"; u.rate = 1.03;
+        window.speechSynthesis.speak(u);
+      }
+    } catch(e){}
+  }
+  function callListen(){
+    if (!callOn) return;
+    callStatus.textContent = "Listening…";
+    callLater(function(){
+      if (!callOn) return;
+      var line = CALL_LINES[callIdx % CALL_LINES.length]; callIdx++;
+      callStatus.textContent = "Heard: “" + line.heard + "”";
+      speak("Okay. " + line.heard + ".");
+      callLater(function(){
+        if (!callOn) return;
+        if (!running) runTask(line.task);
+        callStatus.textContent = "Working on it…";
+        callWait = setInterval(function(){
+          if (!callOn){ clearInterval(callWait); callWait = null; return; }
+          if (!running){
+            clearInterval(callWait); callWait = null;
+            speak(TASKS[line.task].plan + " — done.");
+            callLater(callListen, 1400);
+          }
+        }, 600);
+      }, 1500);
+    }, 3400);
+  }
+  btnCall.addEventListener("click", function(){
+    if (callOn) return;
+    callOn = true;
+    callSec = 0;
+    callTimer.textContent = "00:00";
+    callbar.classList.add("show");
+    btnCall.classList.add("oncall");
+    callStatus.textContent = "Listening…";
+    setOrb("thinking", "On call");
+    speak("Call started. I am listening.");
+    callTick = setInterval(function(){
+      callSec++;
+      callTimer.textContent = String(Math.floor(callSec / 60)).padStart(2, "0") + ":" + String(callSec % 60).padStart(2, "0");
+    }, 1000);
+    callLater(callListen, 600);
+    toast("Call started — mic is on");
+  });
+  $("#btnEndCall").addEventListener("click", function(){
+    if (!callOn) return;
+    callOn = false;
+    callTimers.forEach(clearTimeout); callTimers = [];
+    if (callTick){ clearInterval(callTick); callTick = null; }
+    if (callWait){ clearInterval(callWait); callWait = null; }
+    try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch(e){}
+    callbar.classList.remove("show");
+    btnCall.classList.remove("oncall");
+    if (!running) setOrb("idle", "Ready");
+    toast("Call ended — mic is off");
+  });
+
+  /* ---------- remote pairing ---------- */
+  var pairSecs = 581;
+  setInterval(function(){
+    pairSecs = pairSecs > 0 ? pairSecs - 1 : 599;
+    $("#pairtimer").textContent = String(Math.floor(pairSecs / 60)).padStart(2, "0") + ":" + String(pairSecs % 60).padStart(2, "0");
+  }, 1000);
+  $("#btnNewCode").addEventListener("click", function(){
+    var code = String(Math.floor(100 + Math.random() * 900)) + " " + String(Math.floor(100 + Math.random() * 900));
+    $("#paircode").textContent = code;
+    pairSecs = 599;
+    toast("New pairing code ready");
+  });
+  $("#btnRevoke").addEventListener("click", function(){
+    phoneBtn.classList.remove("linked");
+    toast("Phone access revoked");
+  });
+
+  /* ---------- memory + danger (preview only) ---------- */
+  $$("#memlist .del").forEach(function(d){
+    d.addEventListener("click", function(){
+      d.closest(".memitem").remove();
+      toast("Memory deleted");
+    });
+  });
+  $("#btnWipe").addEventListener("click", function(){ toast("Preview only — nothing was erased"); });
+  $("#btnReset").addEventListener("click", function(){ toast("Preview only — settings unchanged"); });
+})();
+</script>
+<!-- bridge.js omitted for standalone screenshot render: demo values shown, layout identical -->
+</body>
+</html>
