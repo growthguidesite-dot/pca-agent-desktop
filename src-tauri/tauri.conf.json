@@ -45,6 +45,7 @@
     }
   },
   "identifier": "com.abdulqudoos.pcagent",
+  "mainBinaryName": "PC Agent",
   "productName": "PC Agent",
   "version": "0.1.0"
 }

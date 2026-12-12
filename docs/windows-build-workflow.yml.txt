@@ -100,12 +100,26 @@ jobs:
           $settingsDir = Join-Path $env:APPDATA "PC Agent"
           New-Item -ItemType Directory -Force $settingsDir | Out-Null
           '{"voice_replies":true}' | Out-File -Encoding utf8 (Join-Path $settingsDir "settings.json")
-          Start-Process $installer -ArgumentList "/S" -Wait
-          $installDir = Join-Path $env:LOCALAPPDATA "PC Agent"
-          $app = Join-Path $installDir "PC Agent.exe"
-          $sidecar = Join-Path $installDir "pc-agent-backend.exe"
-          if (-not (Test-Path $app)) { throw "installed app missing: $app" }
-          if (-not (Test-Path $sidecar)) { throw "installed sidecar missing: $sidecar" }
+          $install = Start-Process $installer -ArgumentList "/S" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "installer exited with code $($install.ExitCode)" }
+          # Discover the install directory from the sidecar instead of
+          # guessing it: Tauri's NSIS layout and the main binary name
+          # (mainBinaryName in tauri.conf.json) can both change.
+          $sidecarFile = Get-ChildItem $env:LOCALAPPDATA -Recurse -Depth 3 -Filter "pc-agent-backend.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $sidecarFile) {
+            Get-ChildItem $env:LOCALAPPDATA -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+            throw "installed sidecar missing under $env:LOCALAPPDATA"
+          }
+          $installDir = $sidecarFile.DirectoryName
+          $sidecar = $sidecarFile.FullName
+          $appFile = Get-ChildItem $installDir -Filter "*.exe" | Where-Object { $_.Name -notin @("pc-agent-backend.exe", "uninstall.exe") } | Select-Object -First 1
+          if (-not $appFile) {
+            Get-ChildItem $installDir | Select-Object -ExpandProperty Name
+            throw "installed app missing in $installDir"
+          }
+          $app = $appFile.FullName
+          Write-Host "installed app: $app"
+          Write-Host "installed sidecar: $sidecar"
           $proc = Start-Process $app -PassThru
           Start-Sleep -Seconds 12
           $sidecarProc = Get-Process -Name "pc-agent-backend" -ErrorAction SilentlyContinue
