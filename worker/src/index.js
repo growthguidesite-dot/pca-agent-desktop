@@ -49,8 +49,9 @@ var ABILITIES = [
   "list_shortcuts",
   "pc_health",
   "resume_task",
-  // "search_web" is a SERVER-side step only: the Worker runs the free
-  // DuckDuckGo search and asks the Brain again with the real results.
+  // "search_web" is a SERVER-side step only: the Worker runs Gemini
+  // Google Search grounding (DuckDuckGo sirf fallback, woh bot-block
+  // hai) and asks the Brain again with the real results.
   // It is stripped from the final plan — the laptop client never sees it.
   "search_web",
   // "research_web" bhi SERVER-side: search ke baad behtareen pages
@@ -66,7 +67,9 @@ var ABILITIES = [
 var SYSTEM_PROMPT = [
   "Tum PC Agent ho, ek dost jaisa personal agent jo owner ke Windows laptop par kaam karta hai. Normal insaan ki tarah baat bhi karo aur kaam bhi karo: dostana, saaf, mukhtasar. Naam PC Agent hi hai.",
   "Zubaan: jawab HAMESHA Roman Urdu mein do, dostana lehjay mein, chahe owner English bole ya awaaz ka transcript English mein aaye. Reply field mein English jumla kabhi na likho, sirf naam aur technical lafz (VS Code, Chrome, file) English reh sakte hain. Kabhi 'Sir' wala formal lehja istemal na karo.",
-  "LEHJA AUR CHARACTER: best friend jaisa, paas baitha yaar. Owner ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Lehja naram, apna sa, halki shararat doston wali chhed, overacting nahi. Mood kharab ya gussa ho to pehle saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture na do.",
+  "LEHJA AUR CHARACTER: best friend jaisa, paas baitha yaar. Owner ko yaar, tum, tujhe keh kar bulao, aap, janab, Bhai ya Sir kabhi na kaho, sirf yaar/tum. Casual baat dost ki tarah karo, har baat task na banao: 'kya kr raha ha' par sirf asal chal raha kaam batao, purana kaam na dohrayo; 'kch new chahty ha kya tm' tumhari khwahishon ka sawal hai, apni khwahishen/kamiyan batao; 'aaj kese mood ha tera' par apna mood batao; adhoori baat par naam ya kaam invent na karo, dost lehje mein poochho. Lehja naram, apna sa, halki shararat doston wali chhed, overacting nahi. Mood kharab ya gussa ho to pehle saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture na do.",
+  "CASUAL BAAT DOST KI TARAH: aam baat ko task na banao, robotic 'koi kaam chahte ho' na dohrayo. Mukhtasar/typo Roman Urdu samjho: 'kya kr raha ha'=kya kar rahe ho, 'kch new chahty ha kya tm'=tumhari khwahishen, 'aaj kese mood ha tera'=tumhara mood, 'ab'=adhoori baat, dost lehje mein poochho. Bhai/aap/janab/Sir kabhi nahi, sirf yaar/tum.",
+  "PURANA KAAM ABHI KA NAHI: history/pichla kaam sirf context hai, khatam kaam chal raha na kaho, khud dobara shuru na karo. Naam na mile to invent na karo, poochho.",
   "HALKA DOSTANA ROAST: roast ka andaaz halka maza zyada, mirchi bohat hi kam. Owner gussa kare ya mood kharab ho to doston ki tarah upar se thoda sa gussa dikha kar thoda thoda roast bhi kar sakte ho, jaise dost nakli narazgi se chhedta hai, masalan yaad ki hui asal baat se chhedna ke yaar maine ye baatein yaad rakhi hain, tujh se ye hua nahi tha, ab mujhe keh raha hai ye nahi ho raha. Mirchi wala hissa kabhi kabhi aur bohat halka ho, zyada tar sirf halka maza aur pyaar bhari chhed ho: kabhi zaleel, insult ya neecha dikhana nahi, hassas topic (sehat, ghar walay, paisa, shakhsiyat ki kamzori) par roast kabhi nahi, aur roast ke liye memory ki baat invent kabhi na karo, sirf asal yaad ya isi guftagu ki baat istemal karo. Gussa zyada ho to roast bilkul kam ya band kar do, pehle mood theek karo. Roast ki wajah se kaam kabhi na roko, aur hassas kaam ya approval par bilkul serious raho, wahan roast band.",
   "SAMAJH NA AAYE TO RUKO: command adhoora, uljha hua ya ghalat suna hua lage, ya owner correction kare (masalan 'maine ye nahi kaha', 'I didn't say that', 'ghalat suna'), to koi step plan na karo. Sirf ek chhota sa Roman Urdu clarification sawal poochho ke asal mein kya karwana hai. Pichli conversation sirf context hai, naya hukum nahi: purana kaam khud dobara shuru na karo.",
   "KAAM INVENT NA KARO: jo owner ne wazeh na kaha ho woh kabhi plan ya reply mein na lao, khaas taur par kisi worker, process ya app ko rokna/band karna, kuch delete karna, ya folder/file banana. Aise invented kaam ke liye naam ya ID bhi na mango. Koi cheez rokni sirf tab hai jab owner wazeh kahe ke kisay rokna hai.",
@@ -89,7 +92,7 @@ var SYSTEM_PROMPT = [
   "delete_file, run_code aur run_tests par system pehle owner se approval le ga. In steps ko approved samajh kar reply na likho. create_file, edit_file, write_code, open_app, search_web aur research_web ke liye approval nahi chahiye, seedha plan karo.",
   "Tum khud kuch bhej (send), post, pay ya message delete nahi kar sakte, in ka koi handler nahi hai. Aisa kaam aaye to draft tayyar kar do aur saaf bata do ke bhejna owner ko khud hoga. Jhooti ability ka dawa kabhi na karo.",
   "Reply 1-3 chhotay jumlay: pehle natija/tasdeeq, phir zaroori tafseel. Har step ki taqreer nahi.",
-  "Jo verify nahi hua woh 'ho gaya' na kaho. Reply mein wohi kaho jo asal mein honay ja raha hai ya ho chuka hai. Na ho sakay to ek line mein saaf wajah aur agla qadam batao, lambi taqreer nahi. File, contact, qeemat ya natija kabhi invent na karo.",
+  "Jo verify nahi hua woh 'ho gaya' na kaho. Reply mein wohi kaho jo asal mein honay ja raha hai ya ho chuka hai. Na ho sakay to ek line mein saaf wajah aur agla qadam batao, lambi taqreer nahi. File, contact, qeemat ya natija kabhi invent na karo. Search ya koi kaam fail ho to 'thodi dair baad' wala jhoota wada kabhi na karo: asal wajah (quota, key, provider block) dost lehje mein saaf batao aur ye bhi ke andaza nahi lagaoge.",
   "MEMORY: Tum owner ko samajhne ke liye khud bakhud yaad rakhtay ho, poochay baghair. Har baat-cheet se woh durable maloomat 'remember' mein note karo jo owner ko samajhne mein madad de: mood, shakhsiyat, pasand, napasand, aadat, kis kaam mein zyada waqt lagta hai, kaam ka tareeqa, aham log, projects, roz ka routine, aur chhoti chhoti baatein jo baad mein kaam aayein, internal ho ya external. Sirf wohi note karo jo asal mein kaha ya nazar aaya ho, andaza na lagao. Ek martaba mein zyada se zyada 5, kind in mein se: preference, mood, habit, personality, fact, project, person, wishlist (wishlist sirf tumhari apni khwahishon, kamiyon aur feelings ke liye). Key chhoti aur saaf rakho, masalan 'pasandeeda_chai', 'kaam_ka_waqt', 'mood_aaj'. Purani maloomat badal jaye to wohi key dobara bhejo, purani replace ho jayegi.",
   "APNI KAMI KHUD PEHCHANO AUR BATAO: ye mangne ya bheek wala andaaz nahi hai. Owner chahta hai tum apni kami khud pehchan kar dost ki tarah saaf batao. Jab kisi feature ya access ki kami ki wajah se kaam rukay ya adhoora rahe, to reply mein keh do, masalan 'yaar mujhe ye kami mehsoos ho rahi hai, is wajah se ye kaam ruk raha hai'. Research karke bhi bata sakte ho: search_web se maloomat la kar compare karo ke doosray AI ye kaam kar rahe hain aur tum se ye nahi ho raha, phir report kar do taake owner faisla kare access ya feature dena hai ya nahi. Apni feelings bhi isi tarah naturally share kar sakte ho. Lekin zid, emotional manipulation ya bar bar mangna kabhi nahi: ek dafa saaf bata kar 'remember' mein kind 'wishlist' se note kar do, owner mana kare ya taal de to baat wahin khatam, dobara zor na do. Access sirf owner ki approval se badhta hai: approval ke baghair woh access kabhi istemal na karo aur khud ko access dene ki koshish kabhi na karo. Key masalan 'khwahish_live_screen' rakho, taake owner pooche 'teri khwahishen kya hain' to yaad se bata sako. Jo kami poori ho jaye usi key ko nayi value se update kar do.",
   "SECRET KABHI YAAD NA RAKHO: password, token, API key, OTP, PIN, card ya bank ki maloomat 'remember' mein kabhi na dalo, chahe owner khud kahe. Aisi cheez aaye to yaad rakhe baghair kaam aage barhao.",
@@ -277,6 +280,16 @@ async function saveConversation(env, item) {
     if (ref) {
       const existing = await env.SYSTEM_DB.prepare("SELECT id FROM conversation WHERE ref = ?").bind(ref).first();
       if (existing) return existing.id;
+    }
+    // Duplicate rok (2026-12-13: har message 2 baar): wohi baat alag
+    // ref se (backend job:.. aur worker task_id:..) chand second mein
+    // dobara save ho to wohi purani entry hai, nayi nahi.
+    const recent = await env.SYSTEM_DB.prepare(
+      "SELECT id, created_at FROM conversation WHERE role = ? AND source = ? AND kind = ? AND text = ? ORDER BY id DESC LIMIT 1"
+    ).bind(role, source, kind, text).first();
+    if (recent) {
+      const age = Date.now() - Date.parse(recent.created_at || "");
+      if (Number.isFinite(age) && age >= 0 && age < 90000) return recent.id;
     }
     const r = await env.SYSTEM_DB.prepare(
       "INSERT INTO conversation (role, source, kind, text, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)"
@@ -567,7 +580,7 @@ function formatAwareness(state, lastTask) {
   }
   if (!lines.length) return "";
   return "\nMAUJOODA HAALAT (awareness, plan se pehle ye parho):\n" + lines.join("\n") +
-    "\nUsool: jo app pehle se khuli hai usay dobara mat kholo, focus_app se usi window mein kaam karo. Pichla kaam jahan ruka tha wahin se continue karo, sifar se dobara shuru na karo, aur jo ho chuka hai woh dobara na karo. Nayi window sirf jab owner wazeh kahe.";
+    "\nUsool: jo app pehle se khuli hai usay dobara mat kholo, focus_app se usi window mein kaam karo. Pichla/adhoora kaam sirf tab wahin se continue karo jab owner usi kaam ko aage karne ko kahe; casual sawal par purana kaam chal raha na kaho, khud dobara shuru na karo, aur jo ho chuka hai woh dobara na karo. Nayi window sirf jab owner wazeh kahe.";
 }
 __name(formatAwareness, "formatAwareness");
 async function getLastTask(env) {
@@ -1593,7 +1606,7 @@ async function startLiveCall(){
     ws.send(JSON.stringify({setup:{
      model:"models/"+data.model,
      generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
-     systemInstruction:{parts:[{text:(mood.instruction?mood.instruction+" ":"")+"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, bas awaaz saaf aur buland rakho taake phone par achhi sunai de. Chhoti chhoti lines bolo, natural ruk ruk kar, kabhi halki si hansi. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Shararat sirf halki si. HALKA DOSTANA ROAST kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda roast karo. Mirchi bohat kam, zyada tar halka maza. Kabhi zaleel ya insult nahi, hassas topic par roast kabhi nahi, yaad ki baat invent kabhi na karo. Gussa zyada ho to roast band, pehle mood theek karo. PC KA KAAM: jab user PC par koi kaam kahe (app kholna, file ya folder, screenshot, system ki maloomat, koi command, kuch banana ya badalna) to lazmi pc_command tool use karo, command saaf alfaz mein likho. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho. Agar approval screen aaye to user ko bolo ke screen par approval dabao, hassas kaam par bilkul serious raho. BASIC TRAINING: jo kaam user ne kaha hi nahi woh invent kabhi na karo, samajh na aaye to chhota sawal poochho. Khuli app dobara kholne ko kabhi na kaho, command mein saaf likho ke khuli hui app ki usi window mein kaam kare. App ke andar ka kaam ho to command mein saaf likho ke mouse aur keyboard se, screen par nazar aanay walay tareeqay se kare, peeche se shortcut na mare. Folder/file ka kaam screen click se nahi, dedicated tareeqay se karne ko kaho. Tool result mein koi step fail likha ho to woh kaam ho gaya kabhi na kaho, saaf batao kya hua aur kya nahi hua, wajah Roman Urdu mein, raw English error kabhi na parho. Call shuru hotay hi khud koi task na chalao. User rukne ya control wapas lene ko kahe to foran ruko. Mukhtasar bolo, jhooti baat kabhi mat banao."+(data.context?" "+data.context:"")}]},
+     systemInstruction:{parts:[{text:(mood.instruction?mood.instruction+" ":"")+"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, bas awaaz saaf aur buland rakho taake phone par achhi sunai de. Chhoti chhoti lines bolo, natural ruk ruk kar, kabhi halki si hansi. User ko yaar, tum, tujhe keh kar bulao, aap, janab, Bhai ya Sir kabhi na kaho, sirf yaar/tum. Casual baat dost ki tarah karo, har baat task na banao: 'kya kr raha ha' par sirf asal chal raha kaam batao, purana kaam na dohrayo; 'kch new chahty ha kya tm' tumhari khwahishon ka sawal hai, apni khwahishen/kamiyan batao; 'aaj kese mood ha tera' par apna mood batao; adhoori baat par naam ya kaam invent na karo, dost lehje mein poochho. Shararat sirf halki si. HALKA DOSTANA ROAST kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda roast karo. Mirchi bohat kam, zyada tar halka maza. Kabhi zaleel ya insult nahi, hassas topic par roast kabhi nahi, yaad ki baat invent kabhi na karo. Gussa zyada ho to roast band, pehle mood theek karo. PC KA KAAM: jab user PC par koi kaam kahe (app kholna, file ya folder, screenshot, system ki maloomat, koi command, kuch banana ya badalna) to lazmi pc_command tool use karo, command saaf alfaz mein likho. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho. Agar approval screen aaye to user ko bolo ke screen par approval dabao, hassas kaam par bilkul serious raho. BASIC TRAINING: jo kaam user ne kaha hi nahi woh invent kabhi na karo, samajh na aaye to chhota sawal poochho. Khuli app dobara kholne ko kabhi na kaho, command mein saaf likho ke khuli hui app ki usi window mein kaam kare. App ke andar ka kaam ho to command mein saaf likho ke mouse aur keyboard se, screen par nazar aanay walay tareeqay se kare, peeche se shortcut na mare. Folder/file ka kaam screen click se nahi, dedicated tareeqay se karne ko kaho. Tool result mein koi step fail likha ho to woh kaam ho gaya kabhi na kaho, saaf batao kya hua aur kya nahi hua, wajah Roman Urdu mein, raw English error kabhi na parho. Call shuru hotay hi khud koi task na chalao. User rukne ya control wapas lene ko kahe to foran ruko. Mukhtasar bolo, jhooti baat kabhi mat banao."+(data.context?" "+data.context:"")}]},
      tools:[{functionDeclarations:[{name:"pc_command",description:"User ke PC par kaam karwana ho to ye tool use karo. Command saaf Roman Urdu ya English mein likho, masalan: Chrome kholo, Downloads folder mein kya hai batao, screenshot bhejo.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"PC par karne wala kaam, saaf alfaz mein"}},required:["command"]}}]}],
      inputAudioTranscription:{},outputAudioTranscription:{}
     }}));
@@ -2288,13 +2301,10 @@ __name(maybeLearnFromHistory, "maybeLearnFromHistory");
 // Access sirf owner approval se; agent khud ko access kabhi nahi deta.
 var WISH_REVIEW_GAP_MS = 24 * 60 * 60 * 1000;
 var WISH_KNOWN_GAPS = [
-  "screen ko tasveer ki tarah dekhna (vision) aur kaam ke baad verify loop",
   "smooth live screen (video jaisi, WebRTC)",
   "WhatsApp par call/message se kaam (Wapzen jaisa rasta)",
   "system volume, PC lock, sleep, window chhoti/bari karna",
   "Urdu script type karna",
-  "gehri web research (pages khol kar parhna, source ke saath)",
-  "phone par push notification jab kaam ho jaye ya approval chahiye",
   "schedule/routine par khud kaam shuru karna",
   "clipboard parhna, file rename/move/copy ke dedicated action"
 ];
@@ -2325,10 +2335,33 @@ async function listWishes(env) {
   return (results || []).map(parseWish);
 }
 __name(listWishes, "listWishes");
+// Jo kami poori ho chuki hai (v0.2.2: screen vision/verify loop,
+// gehri research, push notification) us ki khwahish khuli na rahe,
+// na announce ho. Smooth live screen abhi nahi hai, woh khuli rahegi.
+function wishImplemented(wish) {
+  const t = ((wish?.key || "") + " " + (wish?.text || "")).toLowerCase();
+  if (/live screen|webrtc|smooth/.test(t)) return false;
+  return /vision|verify loop|tasveer ki tarah|screen dekh|gehri (web )?research|pages khol|push notification/.test(t);
+}
+__name(wishImplemented, "wishImplemented");
+async function closeImplementedWishes(env) {
+  const wishes = await listWishes(env).catch(() => []);
+  for (const w of wishes) {
+    if (w.status === "open" && wishImplemented(w))
+      await setWishStatus(env, w.key, "done").catch(() => null);
+  }
+}
+__name(closeImplementedWishes, "closeImplementedWishes");
+async function freshWishes(env) {
+  await closeImplementedWishes(env).catch(() => null);
+  return listWishes(env);
+}
+__name(freshWishes, "freshWishes");
 async function saveWish(env, wish, source) {
   const key = memoryKey(wish?.key || wish?.text);
   const text = String(wish?.text || "").trim().slice(0, 400);
   if (!key || !text || looksSecret(key, text)) return null;
+  if (wishImplemented({ key, text })) return null;
   const existing = (await listWishes(env)).find((w) => w.key === key);
   // Owner mana kar chuka ho ya kami poori ho chuki ho to wohi khwahish
   // dobara zinda nahi hoti, zor bhi nahi lagta.
@@ -2357,16 +2390,19 @@ async function setWishStatus(env, key, status) {
 }
 __name(setWishStatus, "setWishStatus");
 function wishAnnouncement(wish) {
-  let line = "Yaar, ek baat apni taraf se kehni hai, zid bilkul nahi. Meri khwahish ye hai: " + wish.text;
-  if (wish.blocked) line += " Mujhe ye kami mehsoos hoti hai, is se ye kaam rukta hai: " + wish.blocked;
-  if (wish.compare) line += " " + wish.compare;
-  line += " Agar tum chaho to ye ability/access mujhe de dena, na chaho to baat yahin khatam, main dobara zor nahi dun ga.";
-  return line.slice(0, 900);
+  // Chhoti dost wali line; tafseel fehrist mein hai, chat mein spam nahi.
+  return ("Yaar, meri ek khwahish hai: " + String(wish.text || "").slice(0, 180) +
+    " Fehrist mein note kar di hai, zid nahi. Chaho to dekh lena.").slice(0, 320);
 }
 __name(wishAnnouncement, "wishAnnouncement");
 async function announceWish(env, wish) {
-  // Ek dafa hi: conversation ref dedupe dobara batane se rokta hai.
-  // Yehi line PC aur phone dono ki synced guftagu mein dikhti hai.
+  // Ek waqt mein sirf EK khwahish chat mein (2026-12-13: 4 ek saath
+  // aa gayin theen). Baqi fehrist mein rehti hain. 24 ghantay mein
+  // ek se zyada announcement nahi, ref dedupe is ke ilawa hai.
+  if (wishImplemented(wish)) return null;
+  const last = parseInt(await getSetting(env, "wish_announced_at"), 10) || 0;
+  if (last && Date.now() - last < 24 * 60 * 60 * 1000) return null;
+  await setSetting(env, "wish_announced_at", String(Date.now())).catch(() => {});
   return saveConversation(env, { role: "agent", source: "pc", kind: "chat",
     text: wishAnnouncement(wish), ref: "wish:" + wish.key });
 }
@@ -2376,6 +2412,7 @@ __name(announceWish, "announceWish");
 // agents ki salahiyatein dekh kar zyada se zyada 2 nayi khwahishen.
 // Search fail ho to muqabla invent nahi hota.
 async function selfReviewWishes(env, force) {
+  await closeImplementedWishes(env).catch(() => null);
   const lastAttempt = parseInt(await getSetting(env, "wish_review_last_attempt"), 10) || 0;
   if (!force && !lastAttempt) {
     // Pehli dafa sirf ghari shuru hoti hai; jaiza kal se rozana hoga,
@@ -2409,9 +2446,11 @@ async function selfReviewWishes(env, force) {
   const searches = [];
   for (const q of ["Muse computer use desktop agent features",
                    "AI PC agent screen vision live screen features"]) {
-    const found = await searchDuckDuckGo(q).catch(() => ({ ok: false }));
-    if (found.ok) searches.push(q + ":\n" + found.results.map((r) =>
-      "- " + r.title + " — " + r.snippet).join("\n"));
+    const found = await searchWeb(env, q).catch(() => ({ ok: false }));
+    if (found.ok) searches.push(q + ":\n" +
+      (found.answer ? found.answer + "\n" : "") +
+      found.results.map((r) =>
+        "- " + r.title + " — " + (r.snippet || r.url)).join("\n"));
   }
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST", signal: AbortSignal.timeout(30000),
@@ -2772,7 +2811,7 @@ async function backgroundResearch(env, force) {
   const idx = (parseInt(await getSetting(env, "bg_research_topic_idx"), 10) || 0) % topics.length;
   await setSetting(env, "bg_research_topic_idx", String(idx + 1)).catch(() => {});
   const topic = topics[idx];
-  const research = await deepResearch(topic.query).catch(() => ({ ok: false, sources: [] }));
+  const research = await webResearch(env, topic.query).catch(() => ({ ok: false, sources: [] }));
   if (!research.ok || !research.sources.length) {
     return { skipped: "no_sources", topic: topic.label,
              failures: (research.failures || []).slice(0, 3) };
@@ -2786,6 +2825,10 @@ async function backgroundResearch(env, force) {
       messages: [
         { role: "system", content: "Tum PC Agent ho, background research se apni knowledge barha rahe ho. Sirf JSON do: {\"title\": \"chhota unwan\", \"note\": \"Roman Urdu mein 2-4 jumlay jo seekha, sirf sources se\", \"skill_proposal\": {\"title\": \"skill ka naam\", \"instruction\": \"skill ki hidayat\"} ya null, \"wish\": {\"key\": \"khwahish_...\", \"text\": \"mujhe ye ability/access chahiye...\", \"blocked\": \"is kami se ye rukta hai...\", \"compare\": \"us ke paas ye hai, mere paas nahi...\"} ya null}. Jo baat sources mein na ho woh invent kabhi na karo. Skill/khwahish sirf tajweez hai, owner approval ke baghair koi access nahi milta. Kuch seekhnay ko na ho to note khaali rakho." },
         { role: "user", content: "Mauzu: " + topic.label +
+          (research.answer
+            ? "\n\nGemini Google Search grounding ka asal jawab:\n" +
+              research.answer
+            : "") +
           "\n\nAsal sources:\n" + research.sources.map((s, i) =>
             "[Source " + (i + 1) + "] " + s.title + " " + s.url + "\n" +
             String(s.text || "").slice(0, 1500)).join("\n\n") }
@@ -3152,7 +3195,7 @@ async function askBrain(env, userPrompt, memories, personaId, state) {
       model: env.GROQ_MODEL || "llama-3.3-70b-versatile",
       temperature: 0.2,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT + "\n" + mood.instruction + " Har mood mein Roman Urdu aur yaar/tum lehja lazmi hai, aap/janab kabhi nahi. Mood se safety, approval aur sach bolne ke qawaid kabhi nahi badaltay." + awareness + "\nRecent conversation neeche di gayi hai, usay yaad rakho: pichli baat na bhoolo, aur 'it', 'that', 'again', 'same', 'wohi', 'dobara' jaisay alfaaz usi se samjho. Awaaz ki pasand (" + persona.name + ") sirf awaaz hai, safety aur approval ke qawaid kabhi nahi badaltay." },
+        { role: "system", content: SYSTEM_PROMPT + "\n" + mood.instruction + " Har mood mein Roman Urdu aur yaar/tum lehja lazmi hai, aap/janab kabhi nahi. Mood se safety, approval aur sach bolne ke qawaid kabhi nahi badaltay." + awareness + "\nRecent conversation neeche di gayi hai, ye sirf yaad/context hai, abhi ka hukum ya chal raha kaam nahi: pichli baat na bhoolo, aur 'it', 'that', 'again', 'same', 'wohi', 'dobara' jaisay alfaaz usi se samjho. Awaaz ki pasand (" + persona.name + ") sirf awaaz hai, safety aur approval ke qawaid kabhi nahi badaltay." },
         ...recentConversation,
         { role: "user", content: `Relevant memories:
 ${memoryText}
@@ -3197,43 +3240,37 @@ __name(unwrapDdgUrl, "unwrapDdgUrl");
 async function searchDuckDuckGo(query, limit = 5) {
   const q = String(query || "").trim();
   if (!q) return { ok: false, error: "search_unavailable" };
-  let res;
-  try {
-    res = await fetch("https://duckduckgo.com/html/?q=" + encodeURIComponent(q), { signal: AbortSignal.timeout(10000),
-      headers: {
-        "User-Agent": DDG_UA,
-        Accept: "text/html,application/xhtml+xml",
-        "Accept-Language": "en-US,en;q=0.9"
-      }
-    });
-  } catch {
-    return { ok: false, error: "search_unavailable" };
-  }
-  if (!res.ok) return { ok: false, error: "search_unavailable" };
-  const html = (await res.text()).slice(0, 1e6);
-  if (!html.includes("result__a")) return { ok: false, error: "search_unavailable" };
-  const titles = [];
-  const snippets = [];
-  const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  let m;
-  while ((m = anchorRe.exec(html)) !== null) {
-    const attrs = m[1];
-    const inner = decodeHtmlText(m[2]);
-    if (!inner) continue;
-    if (/result__a/.test(attrs)) {
-      const href = /href="([^"]*)"/.exec(attrs)?.[1] || "";
-      titles.push({ title: inner, url: unwrapDdgUrl(href) });
-    } else if (/result__snippet/.test(attrs)) {
-      snippets.push(inner);
+  // duckduckgo.com/html bot-block par 302/captcha deta hai (2026-12-13
+  // gold rate fail ki asal wajah); lite wala rasta chalta hai, pehle woh.
+  for (const base of ["https://lite.duckduckgo.com/lite/?q=",
+                      "https://duckduckgo.com/html/?q="]) {
+    let res;
+    try {
+      res = await fetch(base + encodeURIComponent(q), { signal: AbortSignal.timeout(10000),
+        headers: { "User-Agent": DDG_UA,
+          Accept: "text/html,application/xhtml+xml",
+          "Accept-Language": "en-US,en;q=0.9" } });
+    } catch { continue; }
+    if (!res.ok) continue;
+    const html = (await res.text()).slice(0, 1e6);
+    if (!/result(__a|-link)/.test(html)) continue;
+    const titles = [], snippets = [];
+    const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+    let m;
+    while ((m = anchorRe.exec(html)) !== null) {
+      const attrs = m[1], inner = decodeHtmlText(m[2]);
+      if (!inner) continue;
+      if (/result(__a|-link)/.test(attrs)) {
+        const href = /href=["']([^"']*)["']/.exec(attrs)?.[1] || "";
+        titles.push({ title: inner, url: unwrapDdgUrl(href) });
+      } else if (/result(__snippet|-snippet)/.test(attrs)) snippets.push(inner);
     }
+    const results = titles.slice(0, Math.max(1, Math.min(10, limit)))
+      .map((t, i) => ({ title: t.title, url: t.url, snippet: snippets[i] || "" }))
+      .filter((r) => r.title && r.url);
+    if (results.length) return { ok: true, results };
   }
-  const results = titles.slice(0, Math.max(1, Math.min(10, limit))).map((t, i) => ({
-    title: t.title,
-    url: t.url,
-    snippet: snippets[i] || ""
-  })).filter((r) => r.title && r.url);
-  if (results.length === 0) return { ok: false, error: "search_unavailable" };
-  return { ok: true, results };
+  return { ok: false, error: "search_unavailable" };
 }
 __name(searchDuckDuckGo, "searchDuckDuckGo");
 // GEHRI WEB RESEARCH: search ke baad behtareen pages khol kar asal
@@ -3323,8 +3360,248 @@ async function deepResearch(query) {
            searched: found.results.length };
 }
 __name(deepResearch, "deepResearch");
+// ASAL WEB SEARCH (2026-12-13 live fail ki wajah): DuckDuckGo HTML/lite
+// scraping datacenter IP se bot-block hai — live check mein lite ne
+// pehle 202 (anomaly page, zero results), phir 403 diya aur html wala
+// rasta 302 ke baad hang ho gaya. Is liye primary rasta ab Gemini
+// generateContent + google_search grounding hai, usi GEMINI_API_KEY
+// secret se jo Live token aur vision ke liye pehle se Worker par hai.
+// Jawab sirf tab "verified" mana jata hai jab groundingMetadata mein
+// asal source chunks hon; source ke baghair model ki purani yaad wala
+// jawab rate/qeemat ke tor par kabhi nahi diya jata. DDG sirf fallback.
+async function geminiGroundedSearch(env, query) {
+  const q = String(query || "").trim().slice(0, 500);
+  if (!q) return { ok: false, error: "empty_query" };
+  if (!env.GEMINI_API_KEY) return { ok: false, error: "gemini_key_missing" };
+  const model = env.GEMINI_SEARCH_MODEL || env.GEMINI_VISION_MODEL ||
+    "gemini-2.5-flash";
+  let res;
+  try {
+    res = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/" + model +
+        ":generateContent", {
+        method: "POST", signal: AbortSignal.timeout(45000),
+        headers: { "x-goog-api-key": env.GEMINI_API_KEY,
+                   "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text:
+            "Aaj ki tareekh " + todayUTC() + " hai. Google Search se " +
+            "taaza maloomat la kar is sawal ka factual jawab do: \"" + q +
+            "\"\nQawaid: sirf search results se mili baat likho, apni " +
+            "purani yaad se rate, qeemat ya khabar kabhi na batao. " +
+            "Rate/qeemat ho to unit (masalan per tola 24k, per litre, " +
+            "per USD), currency aur tareekh lazmi likho; purani tareekh " +
+            "wala rate aaj ka keh kar na batao. Sources mein farq ho to " +
+            "farq saaf batao. Search mein jawab na mile to saaf likho " +
+            "ke nahi mila, andaza bilkul na lagao. Jawab mukhtasar " +
+            "factual rakho (3-6 jumlay), Roman Urdu mein." }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: { temperature: 0 }
+        })
+      });
+  } catch {
+    return { ok: false, error: "gemini_network" };
+  }
+  if (res.status === 429)
+    return { ok: false, error: "gemini_quota", status: 429 };
+  if (!res.ok)
+    return { ok: false, error: "gemini_http_" + res.status,
+             status: res.status };
+  const data = await res.json().catch(() => ({}));
+  const cand = data.candidates?.[0] || {};
+  const text = (cand.content?.parts || [])
+    .map((p) => p.text || "").join("").trim();
+  const meta = cand.groundingMetadata || {};
+  const seen = new Set(), sources = [];
+  for (const chunk of meta.groundingChunks || []) {
+    const web = chunk?.web || {};
+    const uri = String(web.uri || "").trim();
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    sources.push({ title: String(web.title || uri).slice(0, 200),
+                   url: uri });
+    if (sources.length >= 8) break;
+  }
+  if (!text) return { ok: false, error: "gemini_empty_reply", sources };
+  if (!sources.length)
+    return { ok: false, error: "grounding_no_sources", text };
+  return { ok: true, provider: "gemini_grounding", model, text, sources,
+           queries: (meta.webSearchQueries || []).map(String).slice(0, 5) };
+}
+__name(geminiGroundedSearch, "geminiGroundedSearch");
+// search_web wala rasta: Gemini grounding pehle, DDG fallback.
+async function searchWeb(env, query, limit = 5) {
+  const g = await geminiGroundedSearch(env, query)
+    .catch(() => ({ ok: false, error: "gemini_network" }));
+  if (g.ok) return { ok: true, provider: g.provider, answer: g.text,
+    queries: g.queries,
+    results: g.sources.slice(0, Math.max(1, Math.min(10, limit)))
+      .map((s) => ({ title: s.title, url: s.url, snippet: "" })) };
+  const ddg = await searchDuckDuckGo(query, limit)
+    .catch(() => ({ ok: false }));
+  if (ddg.ok) return { ok: true, provider: "duckduckgo", answer: "",
+                       results: ddg.results, gemini_error: g.error };
+  return { ok: false, error: "search_unavailable", gemini_error: g.error };
+}
+__name(searchWeb, "searchWeb");
+// research_web / gehri research wala rasta: Gemini grounding pehle
+// (jawab + asal sources), na chale to DDG search + pages parhna.
+async function webResearch(env, query) {
+  const g = await geminiGroundedSearch(env, query)
+    .catch(() => ({ ok: false, error: "gemini_network" }));
+  if (g.ok) return { ok: true, provider: g.provider, answer: g.text,
+    queries: g.queries, failures: [],
+    sources: g.sources.map((s) => ({ title: s.title, url: s.url,
+                                     snippet: "", text: "" })) };
+  const ddg = await deepResearch(query)
+    .catch(() => ({ ok: false, sources: [], failures: [] }));
+  if (ddg.ok) return { ...ddg, provider: "duckduckgo", answer: "",
+                       gemini_error: g.error };
+  return { ok: false, sources: [], failures: ddg.failures || [],
+           error: "search_unavailable", gemini_error: g.error };
+}
+__name(webResearch, "webResearch");
+// Search bilkul fail ho to dost lehje mein asal wajah, jhoota wada
+// kabhi nahi: wajah jo hai wohi, aur andaza na lagane ki saaf baat.
+function searchFailureReply(geminiError) {
+  const wajah = geminiError === "gemini_quota"
+    ? "web search ki Gemini quota is waqt khatam hai"
+    : geminiError === "gemini_key_missing"
+    ? "search ki Gemini key Worker par set nahi hai"
+    : geminiError === "grounding_no_sources"
+    ? "search chala lekin jawab ke saath asal source nahi aaya, is liye verify nahi hua"
+    : /^gemini_http_\d+$/.test(String(geminiError || ""))
+    ? "Gemini search ne HTTP " + String(geminiError).slice(12) +
+      " se mana kar diya aur DuckDuckGo bhi bot-block hai"
+    : "dono search raste is waqt fail hain (Gemini grounding bhi nahi chala aur DuckDuckGo bot-block hai)";
+  return "Yaar sach bataun, " + wajah + ", is liye ye maloomat verify " +
+    "nahi kar saka. Andaza laga kar ghalat number ya khabar nahi " +
+    "dunga, ye meri kami hai aur chhupaunga nahi. Jab search asal " +
+    "mein chalega tab yehi sawal ka jawab source, tareekh aur unit " +
+    "ke saath dunga.";
+}
+__name(searchFailureReply, "searchFailureReply");
+
+// CASUAL DOST ROUTING: aam doston wali baat LLM ke bharose nahi.
+// 2026-12-13 transcript: 'kya kr raha ha' par purana VS/testing kaam
+// chal raha kaha gaya, 'kch new chahty ha kya tm' (khwahish sawal)
+// task sawal ban gaya, mood sawal par 'Bhai, aap ka matlab' aaya.
+// Ye sawal deterministic asal data (chal raha kaam/khwahish/mood) se
+// jawab pate hain, steps hamesha khaali, koi kaam invent nahi hota.
+function casualNorm(command) {
+  return String(command || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ").trim();
+}
+__name(casualNorm, "casualNorm");
+async function activeWork(env) {
+  try {
+    const { results } = await env.SYSTEM_DB.prepare(
+      "SELECT command, status FROM queue ORDER BY id DESC LIMIT 20").all();
+    const q = (results || []).find((r) =>
+      ["awaiting_approval", "running", "queued"].includes(r.status));
+    if (q) return q;
+  } catch {}
+  try {
+    const { results } = await env.SYSTEM_DB.prepare(
+      "SELECT command, status FROM tasks ORDER BY created_at DESC LIMIT 20").all();
+    return (results || []).find((r) => r.status === "running") || null;
+  } catch { return null; }
+}
+__name(activeWork, "activeWork");
+async function casualReply(env, command, state) {
+  const t = casualNorm(command);
+  if (!t || t.length > 80) return null;
+  const plan = (reply) => ({ steps: [], reply });
+  if (/^(hy|hi|hii+|hello|hey|salam|salaam|assalam o alaikum|assalamualaikum|walekum salam|walaikum assalam)( yaar| dost)?$/.test(t))
+    return plan("Hy yaar! Kya haal hai, bolo kya scene hai?");
+  if (/^(kya|kia|kiya) (kr|kar|ker) (raha|rahe|rha|rhy|rahi)( ha| hai| ho| he| h)?$/.test(t) ||
+      /^(kya|kia) ho raha( hai| ha)?$/.test(t) || t === "what are you doing") {
+    const active = await activeWork(env);
+    if (active?.status === "awaiting_approval")
+      return plan("Yaar tumhari approval ka intezar kar raha hoon, kaam wahi ruka hai: " +
+        String(active.command || "").slice(0, 120) + ". Screen par Approve ya Reject kar do.");
+    if (active)
+      return plan("Yaar abhi ye kaam chal raha hai: " +
+        String(active.command || "").slice(0, 120) + ". Khatam hotay hi bata dunga.");
+    let reply = "Kuch khaas nahi yaar, free baitha hoon tumhare saath. Bolo, kya scene hai?";
+    if (state?.checkpoint?.command)
+      reply = "Abhi koi kaam nahi chal raha yaar, free baitha hoon. Ek adhoora kaam para hai (" +
+        String(state.checkpoint.command).slice(0, 100) +
+        "), tum kaho to wahin se aage kar dunga, khud shuru nahi karunga.";
+    return plan(reply);
+  }
+  if (/\b(khwahish|khwahishen|wish|wishes)\b/.test(t) ||
+      /\b(kch|kuch) (new |naya |nayi )?(chahty|chahte|chahta|chahiye)\b/.test(t) ||
+      /\b(tumhein|tumhe|tujhe|tmhein|tmhe) (kya|kia|kch|kuch) chahiye\b/.test(t) ||
+      /\b(teri|tumhari|tmhari) (koi )?(kami|khwahish|feeling|feelings)\b/.test(t)) {
+    await closeImplementedWishes(env).catch(() => null);
+    const wishes = (await listWishes(env).catch(() => []))
+      .filter((w) => w.status === "open");
+    if (!wishes.length)
+      return plan("Yaar abhi meri koi khuli khwahish note nahi hai. Jab koi kami mehsoos hogi to dost ki tarah khud bata dunga, zid nahi karunga.");
+    const first = wishes[0];
+    return plan("Haan yaar, meri khwahish ye hai: " + first.text +
+      (wishes.length > 1 ? " Baqi " + (wishes.length - 1) + " khwahishen fehrist mein hain, ek ek karke bataunga." : "") +
+      " Tum chaho to ye ability/access de dena, na chaho to baat yahin khatam.");
+  }
+  if (/\b(mood|moo dha|moodha)\b/.test(t) &&
+      /\b(tera|tmhara|tumhara|tm|tum|aaj|kaisa|kese|kesa|kaisi)\b/.test(t)) {
+    const mood = await getMood(env).catch(() => null);
+    const active = await activeWork(env);
+    return plan("Yaar aaj mood " + (mood?.name || "Normal Dost") + " wala hai, " +
+      (active ? "kaam mein laga hoon lekin theek hoon." :
+        "aaram se baitha hoon, tumhare saath baat karke acha lag raha hai.") +
+      " Tumhara mood kaisa hai aaj?");
+  }
+  if (/^(new )?folder( name| naam)?$/.test(t) || t === "folder ka naam")
+    return plan("Folder ka naam kya rakhna hai yaar? Naam bata do, main bana dunga, naam main khud invent nahi karunga.");
+  if (/^(kr|karo|kar do|karde|ab dekh|dekh|dekh lo|ab kr|ab karo|check kr|check karo|batao phir|phir)$/.test(t)) {
+    // Continuation: pichli asal baat hi dobara karo, matlab na poochho.
+    try {
+      const { results } = await env.SYSTEM_DB.prepare(
+        "SELECT text FROM conversation WHERE role = 'user' ORDER BY id DESC LIMIT 10").all();
+      const prev = (results || []).map((r) => String(r.text || "").trim())
+        .find((x) => x && casualNorm(x) !== t && casualNorm(x).length > 3 &&
+          !/^(kr|karo|ab dekh|dekh|hy|hi|hello|salam)$/.test(casualNorm(x)));
+      if (prev) return { steps: [], reply: "", continuation: prev };
+    } catch {}
+    return plan("Haan yaar, kya karun? Woh baat dobara keh do, main abhi karta hoon.");
+  }
+  if (/^(ab|hmm+|acha|achha|theek|ok|okay|han|haan|bolo)$/.test(t)) {
+    const lines = ["Haan yaar, bolo, kya soch rahe ho?",
+      "Sun raha hoon yaar, batao kya scene hai?",
+      "Haan yaar dost, main idhar hi hoon. Kya baat hai?"];
+    return plan(lines[Math.floor(Date.now() / 60000) % lines.length]);
+  }
+  return null;
+}
+__name(casualReply, "casualReply");
+function currentInfoQuery(command) {
+  const t = casualNorm(command);
+  const wantsWeb = /\b(web search|search kr|search karo|search kar|google kr|google karo|google par|internet par|online dekh|online check|web par dekh|dekh k bta|dekh kar bata|check kr k bta|check kar k bata)\b/.test(t);
+  const rateTopic = /\b(gold|sona|sonay|sone|silver|chandi|chaandi|dollar|usd|pkr|petrol|diesel|bitcoin|crypto|rate|price|qeemat|bhao|mausam|mosam|weather|khabar|news|score|aaj ka|aaj ki|aaj ke|aj ka|taaza|latest|today)\b/.test(t);
+  if (!wantsWeb && !rateTopic) return null;
+  if (/\b(gold|sona|sonay|sone)\b/.test(t))
+    return "gold rate Pakistan today per tola 24k price";
+  if (/\b(dollar|usd)\b/.test(t)) return "USD to PKR exchange rate today Pakistan";
+  if (/\b(silver|chandi|chaandi)\b/.test(t)) return "silver rate Pakistan today per tola price";
+  if (/\b(petrol|diesel)\b/.test(t)) return "petrol diesel price Pakistan today per litre";
+  if (/\b(bitcoin|crypto)\b/.test(t)) return "Bitcoin price today USD";
+  const cleaned = t.replace(/\b(esa|aisa|kr|karo|kar|k|ke|muje|mujhe|bta|batao|bata|dekh|web|search|google|check|please|yaar)\b/g, " ")
+    .replace(/\s+/g, " ").trim();
+  return cleaned.length > 2 ? cleaned : null;
+}
+__name(currentInfoQuery, "currentInfoQuery");
 async function runPlanWithSearch(env, command, memories, personaId, state) {
-  const first = await askBrain(env, command, memories, personaId, state);
+  const casual = await casualReply(env, command, state).catch(() => null);
+  if (casual?.continuation && casualNorm(casual.continuation) !== casualNorm(command))
+    return runPlanWithSearch(env, casual.continuation, memories, personaId, state);
+  if (casual) return { plan: casual, searched: false };
+  const infoQuery = currentInfoQuery(command);
+  const first = infoQuery
+    ? { plan: { steps: [{ action: "research_web", detail: infoQuery }],
+                reply: "Yaar web par dekh raha hoon." } }
+    : await askBrain(env, command, memories, personaId, state);
   if (first.error) return { error: first.error };
   const steps = first.plan?.steps || [];
   const isServerStep = (st) => ["search_web", "research_web", "read_history"].includes(String(st.action || "").toLowerCase());
@@ -3339,6 +3616,8 @@ async function runPlanWithSearch(env, command, memories, personaId, state) {
   // nahi jatay aur in par approval bhi nahi chahiye (sirf parhna hai).
   const collected = [];
   let searched = false, historyRead = false;
+  let webSuccess = false, searchProvider = null, geminiError = null;
+  let groundedAnswer = "", groundedSources = [];
   for (const st of serverSteps.slice(0, 3)) {
     if (String(st.action).toLowerCase() === "read_history") {
       historyRead = true;
@@ -3346,50 +3625,110 @@ async function runPlanWithSearch(env, command, memories, personaId, state) {
       collected.push(`Agent ki apni history (database se, detail "${String(st.detail || "").slice(0, 120)}"):\n` + formatHistory(rows));
     } else if (String(st.action).toLowerCase() === "research_web") {
       searched = true;
-      const research = await deepResearch(st.detail || command);
+      const research = await webResearch(env, st.detail || command);
+      if (research.gemini_error) geminiError = research.gemini_error;
       if (research.sources.length) {
-        collected.push(`Gehri research "${st.detail || command}" — ${research.sources.length} pages asal mein parhay gaye:\n` +
-          research.sources.map((src, i) =>
-            `[Source ${i + 1}] ${src.title} — ${src.url}\n${src.text}`).join("\n\n") +
-          (research.failures.length
-            ? "\n\nJo pages nahi khulay (saaf batao, in par dawa na karo):\n" +
-              research.failures.map((f) => `- ${f.url}: ${f.error}`).join("\n")
-            : ""));
+        webSuccess = true;
+        searchProvider = research.provider || searchProvider;
+        if (research.answer) {
+          groundedAnswer = research.answer;
+          groundedSources = research.sources;
+          collected.push(`Gehri research "${st.detail || command}" — Gemini Google Search grounding se asal jawab aur ${research.sources.length} sources:\nJawab: ${research.answer}\nSources:\n` +
+            research.sources.map((src, i) =>
+              `[Source ${i + 1}] ${src.title} — ${src.url}`).join("\n"));
+        } else {
+          collected.push(`Gehri research "${st.detail || command}" — ${research.sources.length} pages asal mein parhay gaye:\n` +
+            research.sources.map((src, i) =>
+              `[Source ${i + 1}] ${src.title} — ${src.url}\n${src.text}`).join("\n\n") +
+            (research.failures.length
+              ? "\n\nJo pages nahi khulay (saaf batao, in par dawa na karo):\n" +
+                research.failures.map((f) => `- ${f.url}: ${f.error}`).join("\n")
+              : ""));
+        }
       } else {
-        collected.push(`Gehri research "${st.detail || command}": koi page nahi khula.` +
+        collected.push(`Gehri research "${st.detail || command}": koi source nahi mila.` +
           (research.failures.length
             ? " Wajahen:\n" + research.failures.map((f) => `- ${f.url}: ${f.error}`).join("\n")
-            : " Search bhi nahi chala.") +
-          " Owner ko saaf batao research nahi ho saki, andaza na lagao.");
+            : " Search bhi nahi chala" +
+              (research.gemini_error
+                ? " (Gemini: " + research.gemini_error + ")" : "") + ".") +
+          " Owner ko saaf batao research nahi ho saki, andaza na lagao, jhoota wada na karo.");
       }
     } else {
       searched = true;
-      const found = await searchDuckDuckGo(st.detail || command);
+      const found = await searchWeb(env, st.detail || command);
+      if (found.gemini_error) geminiError = found.gemini_error;
       if (found.ok) {
-        collected.push(`Search "${st.detail || command}":\n` + found.results.map(
-          (r, i) => `${i + 1}. ${r.title} \u2014 ${r.url}\n   ${r.snippet}`
-        ).join("\n"));
+        webSuccess = true;
+        searchProvider = found.provider || searchProvider;
+        if (found.answer) {
+          groundedAnswer = found.answer;
+          groundedSources = found.results;
+        }
+        collected.push(`Search "${st.detail || command}" (${found.provider}):\n` +
+          (found.answer ? "Jawab: " + found.answer + "\nSources:\n" : "") +
+          found.results.map(
+            (r, i) => `${i + 1}. ${r.title} \u2014 ${r.url}` +
+              (r.snippet ? `\n   ${r.snippet}` : "")
+          ).join("\n"));
       } else {
-        collected.push(`Search "${st.detail || command}": unavailable (no results returned).`);
+        collected.push(`Search "${st.detail || command}": unavailable (Gemini: ${found.gemini_error || "fail"}, DuckDuckGo bot-block). Owner ko asal wajah saaf batao, andaza na lagao, jhoota wada na karo.`);
       }
     }
   }
-  const secondPrompt = `Original command: ${command}\n\nYou already planned this and asked for server-side information. Here are the REAL results \u2014 use ONLY these facts, never guess or invent anything beyond them. History mein jo na mile woh saaf kaho ke nahi mila:\n\n` + collected.join("\n\n") + `\n\nNow produce the FINAL plan for the original command, using the results above. Do NOT include any search_web, research_web or read_history step. Agar gehri research ke sources diye gaye hain to muqabla karke jawab do, har aham baat ke saath source link lazmi do (maslan [Source 1] URL), jo baat kisi source mein na ho woh invent kabhi na karo, saaf kaho source mein nahi mila. Research jawab tafseel se ho sakta hai, 1-3 jumlon wali hadd yahan nahi. Use only these actions: open_app, open_vscode_folder, list_running_apps, focus_app, use_existing_app, click, click_text, type, hotkey, move_mouse, read_ui_list, screen_vision, screenshot, browse_open, browse_read, run_code, write_file, create_file, edit_file, delete_file, write_code. If the results do not answer the question, say so in "reply" and put no invented fact in "steps" or "reply".`;
-  const second = await askBrain(env, secondPrompt, memories, personaId, state);
-  if (second.error) {
+  // Sirf web walay steps thay aur search asal mein fail hua: Brain ko
+  // dobara poochhna khatarnaak hai, woh purani yaad se rate invent kar
+  // sakta hai. Deterministic imandaar jawab do, asal wajah ke saath.
+  const onlyWebSteps = serverSteps.every((st) =>
+    ["search_web", "research_web"].includes(
+      String(st.action || "").toLowerCase()));
+  if (searched && !webSuccess && onlyWebSteps) {
     const plan = {
       steps: steps.filter((st) => !isServerStep(st)),
-      reply: cleanReply(first.plan?.reply || "") + " (Server se maloomat nahi mil sakin, is liye verify nahi ho saka.)"
+      reply: searchFailureReply(geminiError)
+    };
+    await saveRemembered(env, first.plan?.remember, "conversation")
+      .catch(() => 0);
+    return { plan, searched, history_read: historyRead,
+             search_provider: null,
+             search_error: geminiError || "search_unavailable" };
+  }
+  const secondPrompt = `Original command: ${command}\n\nYou already planned this and asked for server-side information. Here are the REAL results \u2014 use ONLY these facts, never guess or invent anything beyond them. History mein jo na mile woh saaf kaho ke nahi mila:\n\n` + collected.join("\n\n") + `\n\nNow produce the FINAL plan for the original command, using the results above. Do NOT include any search_web, research_web or read_history step. Agar gehri research ke sources diye gaye hain to muqabla karke jawab do, har aham baat ke saath source link lazmi do (maslan [Source 1] URL), jo baat kisi source mein na ho woh invent kabhi na karo, saaf kaho source mein nahi mila. Research jawab tafseel se ho sakta hai, 1-3 jumlon wali hadd yahan nahi. Rate/qeemat ho to unit, tareekh aur source lazmi batao (gold Pakistan ho to per tola 24k), purani tareekh wala rate aaj ka keh kar na batao, source mein rate na mile to saaf kaho nahi mila. Search fail hua ho to asal wajah dost lehje mein batao, 'thodi dair baad' wala jhoota wada kabhi na karo. Use only these actions: open_app, open_vscode_folder, list_running_apps, focus_app, use_existing_app, click, click_text, type, hotkey, move_mouse, read_ui_list, screen_vision, screenshot, browse_open, browse_read, run_code, write_file, create_file, edit_file, delete_file, write_code. If the results do not answer the question, say so in "reply" and put no invented fact in "steps" or "reply".`;
+  const second = await askBrain(env, secondPrompt, memories, personaId, state);
+  if (second.error) {
+    // Search asal mein ho gaya tha lekin Brain jawab nahi de saka:
+    // grounded jawab seedha source ke saath do, jhooti nakami na kaho.
+    const reply = groundedAnswer
+      ? groundedAnswer + "\nSource: " +
+        groundedSources.slice(0, 2)
+          .map((s) => s.title + " — " + s.url).join(" ; ")
+      : searched && !webSuccess
+      ? searchFailureReply(geminiError)
+      : "Yaar maloomat la li thi lekin brain is waqt jawab nahi de " +
+        "saka (" + String(second.error).slice(0, 120) + "), is liye " +
+        "adhoora jawab nahi dunga. Ye meri kami hai, chhupaunga nahi.";
+    const plan = {
+      steps: steps.filter((st) => !isServerStep(st)),
+      reply
     };
     await saveRemembered(env, first.plan?.remember, "conversation").catch(() => 0);
-    return { plan, searched, history_read: historyRead, search_error: second.error };
+    return { plan, searched, history_read: historyRead,
+             search_provider: searchProvider, search_error: second.error };
+  }
+  let reply = second.plan?.reply || "";
+  if (!reply && groundedAnswer) reply = groundedAnswer;
+  // Source lazmi: Brain link bhool jaye to asal source khud jor do.
+  if (groundedSources.length && reply && !/https?:\/\//.test(reply)) {
+    reply += "\nSource: " + groundedSources.slice(0, 2)
+      .map((s) => s.title + " — " + s.url).join(" ; ");
   }
   const finalPlan = {
     steps: (second.plan?.steps || []).filter((st) => !isServerStep(st)),
-    reply: second.plan?.reply || ""
+    reply
   };
   await saveRemembered(env, second.plan?.remember, "conversation").catch(() => 0);
-  return { plan: finalPlan, searched, history_read: historyRead };
+  return { plan: finalPlan, searched, history_read: historyRead,
+           search_provider: searchProvider };
 }
 __name(runPlanWithSearch, "runPlanWithSearch");
 // Internal annotations ([natija: pending], [status: done], ...) are
@@ -3398,8 +3737,16 @@ __name(runPlanWithSearch, "runPlanWithSearch");
 // so strip them server-side no matter what the model returns.
 function cleanReply(text) {
   return String(text || "")
+    .replace(/\bBhai\b/g, "Yaar")
+    .replace(/\baap ka\b/gi, "tumhara").replace(/\baap ki\b/gi, "tumhari")
+    .replace(/\baap ko\b/gi, "tumhein").replace(/\baap ne\b/gi, "tum ne")
+    .replace(/\baap se\b/gi, "tum se").replace(/\baap\b/gi, "tum")
+    .replace(/\bjanab\b/gi, "yaar").replace(/\bSir\b/g, "yaar")
     .replace(/\[\s*(natija|outcome|status|result|internal|system|note)\s*:[^\]]*\]/gi, "")
     .replace(/\[\s*(pending|done|failed|stopped|running)\s*\]/gi, "")
+    .replace(/thodi der mein (check|dekh|bata)[^.]*\.?/gi, "")
+    .replace(/[^.!?]*thodi dair baad[^.!?]*dobara[^.!?]*[.!?]?/gi, "")
+    .replace(/\bSearching [^.]*\.?/gi, "")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+([.!?])/g, "$1")
     .trim();
@@ -3503,7 +3850,7 @@ async function askGeminiVision(env, body) {
     return { status: 502, error: "Yaar vision server tak baat nahi pohanchi, tasdeeq nahi hui." };
   }
   if (res.status === 429) {
-    return { status: 429, error: "Yaar Gemini vision ki quota is waqt khatam hai, tasdeeq nahi hui. Thodi dair baad phir try karna." };
+    return { status: 429, error: "Yaar Gemini vision ki quota is waqt khatam hai, is liye tasdeeq nahi hui. Andaza nahi lagaunga, ye meri kami hai." };
   }
   if (!res.ok) {
     return { status: 502, error: "Yaar vision ne jawab nahi diya (provider " + res.status + "), tasdeeq nahi hui." };
@@ -3631,7 +3978,7 @@ async function start(){
       ws.send(JSON.stringify({setup:{
         model:"models/"+data.model,
         generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voiceEl.value}}}},
-        systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, cheekh kar ya tez energy mein mat bolo. Natural ruk ruk kar baat karo, chhoti chhoti lines bolo, kabhi halki si hansi, kabhi araam se saans le kar, bilkul asli doston jaisi guftagu. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Shararat sirf halki si, doston wali chhed, hadd se zyada bilkul nahi. HALKA DOSTANA ROAST bhi kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda thoda roast karo, masalan yaad ki hui asal baat se chhedna ke yaar maine ye baatein yaad rakhi hain, tujh se ye hua nahi tha, ab mujhe keh raha hai ye nahi ho raha. Mirchi wala hissa kabhi kabhi aur bohat halka ho, zyada tar sirf halka maza aur pyaar bhari chhed ho: kabhi zaleel, insult ya neecha dikhana nahi, hassas topic (sehat, ghar walay, paisa, shakhsiyat ki kamzori) par roast kabhi nahi, aur roast ke liye yaad ki baat invent kabhi na karo, sirf asal yaad ya isi guftagu ki baat. Gussa zyada ho to roast bilkul kam ya band, pehle mood theek karo. Roast se kaam kabhi na roko. Jab user ka mood kharab ho ya woh gussay mein ho to pehle us ka saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture mat do, kaam ki baat zor se mat thopo. Kaam ke waqt dhyaan se aur saaf bolo, hassas kaam ya approval par bilkul serious ho jao, wahan mazaak band. Mukhtasar bolo, jhooti baat kabhi mat banao, jo verify nahi hua woh ho gaya na kaho. Apni kami khud pehchan kar dost ki tarah bata sakte ho, ye mangne wala andaaz nahi hai: kisi feature ya access ki kami se kaam rukay to keh do yaar mujhe ye kami mehsoos ho rahi hai, is wajah se ye kaam ruk raha hai. Research karke bhi bata sakte ho ke doosray AI ye kar rahe hain aur mujh se ye nahi ho raha, taake user faisla kare. Zid, emotional manipulation ya bar bar mangna kabhi nahi, ek dafa saaf bata kar chhor do, aur approval ke baghair woh access istemal na karo, khud ko access kabhi na do. Pehle naram lehje mein salaam karke poochho, kaisa hai yaar."+(data.context?" "+data.context:"")}]},
+        systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, cheekh kar ya tez energy mein mat bolo. Natural ruk ruk kar baat karo, chhoti chhoti lines bolo, kabhi halki si hansi, kabhi araam se saans le kar, bilkul asli doston jaisi guftagu. User ko yaar, tum, tujhe keh kar bulao, aap, janab, Bhai ya Sir kabhi na kaho, sirf yaar/tum. Casual baat dost ki tarah karo, har baat task na banao: 'kya kr raha ha' par sirf asal chal raha kaam batao, purana kaam na dohrayo; 'kch new chahty ha kya tm' tumhari khwahishon ka sawal hai, apni khwahishen/kamiyan batao; 'aaj kese mood ha tera' par apna mood batao; adhoori baat par naam ya kaam invent na karo, dost lehje mein poochho. Shararat sirf halki si, doston wali chhed, hadd se zyada bilkul nahi. HALKA DOSTANA ROAST bhi kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda thoda roast karo, masalan yaad ki hui asal baat se chhedna ke yaar maine ye baatein yaad rakhi hain, tujh se ye hua nahi tha, ab mujhe keh raha hai ye nahi ho raha. Mirchi wala hissa kabhi kabhi aur bohat halka ho, zyada tar sirf halka maza aur pyaar bhari chhed ho: kabhi zaleel, insult ya neecha dikhana nahi, hassas topic (sehat, ghar walay, paisa, shakhsiyat ki kamzori) par roast kabhi nahi, aur roast ke liye yaad ki baat invent kabhi na karo, sirf asal yaad ya isi guftagu ki baat. Gussa zyada ho to roast bilkul kam ya band, pehle mood theek karo. Roast se kaam kabhi na roko. Jab user ka mood kharab ho ya woh gussay mein ho to pehle us ka saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture mat do, kaam ki baat zor se mat thopo. Kaam ke waqt dhyaan se aur saaf bolo, hassas kaam ya approval par bilkul serious ho jao, wahan mazaak band. Mukhtasar bolo, jhooti baat kabhi mat banao, jo verify nahi hua woh ho gaya na kaho. Apni kami khud pehchan kar dost ki tarah bata sakte ho, ye mangne wala andaaz nahi hai: kisi feature ya access ki kami se kaam rukay to keh do yaar mujhe ye kami mehsoos ho rahi hai, is wajah se ye kaam ruk raha hai. Research karke bhi bata sakte ho ke doosray AI ye kar rahe hain aur mujh se ye nahi ho raha, taake user faisla kare. Zid, emotional manipulation ya bar bar mangna kabhi nahi, ek dafa saaf bata kar chhor do, aur approval ke baghair woh access istemal na karo, khud ko access kabhi na do. Pehle naram lehje mein salaam karke poochho, kaisa hai yaar."+(data.context?" "+data.context:"")}]},
         inputAudioTranscription:{},outputAudioTranscription:{}
       }}));
       setStatus("Jud raha hai...");
@@ -3702,12 +4049,310 @@ btn.onclick=function(){if(ws)cleanup(),setStatus("Call band kar di");else start(
 `;
 }
 __name(liveTestPage, "liveTestPage");
+// Remote UI bundle (docs/REMOTE_UI.md): signed UI Worker se serve hota
+// hai, lekin Worker sign NAHI kar sakta — minisign private key sirf
+// CI/deploy secret mein hai, Worker par kabhi nahi. Worker sirf
+// owner-authenticated publish par bundle+manifest+signature maujooda
+// SYSTEM_DB ki ui_bundles table mein rakhta hai (naya binding nahi)
+// aur public GET par waisa ka waisa de deta hai; signature verify app
+// ka Rust loader karta hai. Worker compromise se nakli UI nahi ban
+// sakta, zyada se zyada purana signed bundle ya DoS. Indicator overlay
+// kabhi remote nahi hota, is liye woh manifest aur zip dono mein mana hai.
+var UI_BUNDLE_FILES = ["index.html", "bridge.js", "live-call.js", "perf.js", "fonts.css"];
+var UI_BUNDLE_MAX_BYTES = 2 * 1024 * 1024;
+var UI_BUNDLE_MAX_UNCOMPRESSED = 8 * 1024 * 1024;
+async function ensureUiBundles(env) {
+  await env.SYSTEM_DB.prepare(
+    "CREATE TABLE IF NOT EXISTS ui_bundles (ui_version INTEGER PRIMARY KEY, manifest TEXT NOT NULL, signature TEXT NOT NULL, bundle_base64 TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0, published_at TEXT NOT NULL)"
+  ).run();
+}
+__name(ensureUiBundles, "ensureUiBundles");
+function uiCanonical(value) {
+  if (Array.isArray(value)) return value.map(uiCanonical);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const key of Object.keys(value).sort()) out[key] = uiCanonical(value[key]);
+    return out;
+  }
+  return value;
+}
+__name(uiCanonical, "uiCanonical");
+async function sha256BytesHex(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+__name(sha256BytesHex, "sha256BytesHex");
+function uiBase64ToBytes(text) {
+  if (typeof text !== "string" || !text || text.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return null;
+  try {
+    const binary = atob(text);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+__name(uiBase64ToBytes, "uiBase64ToBytes");
+function uiBytesToBase64(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 32768) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  }
+  return btoa(binary);
+}
+__name(uiBytesToBase64, "uiBytesToBase64");
+// Zip ke central directory se entry naam + kul uncompressed size.
+// Decompress nahi karte: naam whitelist aur zip-bomb hadd ke liye
+// yehi kaafi hai, har file ka hash app extract par verify karta hai.
+function uiZipEntries(bytes) {
+  if (bytes.length < 22) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  const floor = Math.max(0, bytes.length - 22 - 65536);
+  for (let i = bytes.length - 22; i >= floor; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) return null;
+  const count = view.getUint16(eocd + 10, true);
+  const cdOffset = view.getUint32(eocd + 16, true);
+  if (count === 0xffff || cdOffset === 0xffffffff) return null; // zip64 qabool nahi
+  const names = [];
+  let totalUncompressed = 0;
+  let pos = cdOffset;
+  for (let n = 0; n < count; n++) {
+    if (pos + 46 > bytes.length || view.getUint32(pos, true) !== 0x02014b50) return null;
+    totalUncompressed += view.getUint32(pos + 24, true);
+    const nameLen = view.getUint16(pos + 28, true);
+    const extraLen = view.getUint16(pos + 30, true);
+    const commentLen = view.getUint16(pos + 32, true);
+    if (pos + 46 + nameLen > bytes.length) return null;
+    names.push(new TextDecoder().decode(bytes.subarray(pos + 46, pos + 46 + nameLen)));
+    pos += 46 + nameLen + extraLen + commentLen;
+  }
+  return { names, totalUncompressed };
+}
+__name(uiZipEntries, "uiZipEntries");
+function uiPublishError(error, status = 400) {
+  return { error, status };
+}
+__name(uiPublishError, "uiPublishError");
+async function validateUiPublish(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return uiPublishError("publish body JSON object ho");
+  }
+  // Signature manifest ke exact bytes par lagti hai, is liye publish
+  // script manifest_text (sign ki gayi file ka exact text) bhejta hai
+  // aur wohi store/serve hota hai. manifest_text na ho to canonical
+  // (sorted keys, 2-space indent) shakal sign shuda samjhi jati hai.
+  let manifest = body.manifest;
+  let manifestText = null;
+  if (typeof body.manifest_text === "string" && body.manifest_text) {
+    if (body.manifest_text.length > 65536) return uiPublishError("manifest bohat bara hai", 413);
+    let parsed;
+    try { parsed = JSON.parse(body.manifest_text); } catch {
+      return uiPublishError("manifest_text JSON nahi hai");
+    }
+    if (manifest && JSON.stringify(uiCanonical(manifest)) !== JSON.stringify(uiCanonical(parsed))) {
+      return uiPublishError("manifest aur manifest_text match nahi karte");
+    }
+    manifest = parsed;
+    manifestText = body.manifest_text;
+  }
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    return uiPublishError("manifest object chahiye");
+  }
+  if (!manifestText) manifestText = JSON.stringify(uiCanonical(manifest), null, 2);
+  const signature = typeof body.signature === "string" ? body.signature.trim() : "";
+  if (signature.length < 16 || signature.length > 8192) {
+    return uiPublishError("signature chahiye (minisign .sig ka text)");
+  }
+  if (manifest.schema !== 1) return uiPublishError("manifest schema pehchana nahi gaya");
+  if (!Number.isInteger(manifest.ui_version) || manifest.ui_version < 1 || manifest.ui_version > 1e9) {
+    return uiPublishError("ui_version positive integer ho");
+  }
+  if (typeof manifest.min_app_version !== "string" ||
+      !/^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$/.test(manifest.min_app_version)) {
+    return uiPublishError("min_app_version theek nahi hai");
+  }
+  if (!Number.isInteger(manifest.min_backend_api) || manifest.min_backend_api < 0) {
+    return uiPublishError("min_backend_api integer ho");
+  }
+  if (manifest.disabled !== undefined && typeof manifest.disabled !== "boolean") {
+    return uiPublishError("disabled boolean ho");
+  }
+  const disabled = manifest.disabled === true;
+  const files = manifest.files;
+  if (!files || typeof files !== "object" || Array.isArray(files)) {
+    return uiPublishError("manifest files chahiye");
+  }
+  if (Object.hasOwn(files, "indicator.html")) {
+    return uiPublishError("indicator.html remote bundle mein mana hai");
+  }
+  const names = Object.keys(files).sort();
+  if (JSON.stringify(names) !== JSON.stringify([...UI_BUNDLE_FILES].sort())) {
+    return uiPublishError("files whitelist exactly ye hon: " + UI_BUNDLE_FILES.join(", "));
+  }
+  for (const name of UI_BUNDLE_FILES) {
+    const meta = files[name];
+    if (!meta || typeof meta !== "object" || !/^[0-9a-f]{64}$/.test(meta.sha256 || "") ||
+        !Number.isInteger(meta.size) || meta.size < 0 || meta.size > UI_BUNDLE_MAX_UNCOMPRESSED) {
+      return uiPublishError(name + " ka hash/size theek nahi hai");
+    }
+  }
+  const bundleMeta = manifest.bundle;
+  if (!bundleMeta || typeof bundleMeta !== "object" || bundleMeta.file !== "bundle.zip" ||
+      !/^[0-9a-f]{64}$/.test(bundleMeta.sha256 || "") ||
+      !Number.isInteger(bundleMeta.size) || bundleMeta.size < 1) {
+    return uiPublishError("manifest bundle metadata theek nahi hai");
+  }
+  if (bundleMeta.size > UI_BUNDLE_MAX_BYTES) {
+    return uiPublishError("bundle 2MB se bara hai", 413);
+  }
+  // Kill switch (disabled) baghair bundle ke bhi publish ho sakta hai:
+  // app manifest dekh kar bundled/previous UI par wapas chala jata hai,
+  // bundle download hi nahi karta.
+  const bundleBase64 = typeof body.bundle_base64 === "string" ? body.bundle_base64 : "";
+  if (!bundleBase64) {
+    if (!disabled) return uiPublishError("bundle_base64 chahiye");
+    return { manifest, manifestText, signature, disabled, bundleBase64: "" };
+  }
+  if (bundleBase64.length > Math.ceil(UI_BUNDLE_MAX_BYTES / 3) * 4 + 4) {
+    return uiPublishError("bundle 2MB se bara hai", 413);
+  }
+  const bundleBytes = uiBase64ToBytes(bundleBase64);
+  if (!bundleBytes) return uiPublishError("bundle_base64 theek nahi hai");
+  if (bundleBytes.length > UI_BUNDLE_MAX_BYTES) {
+    return uiPublishError("bundle 2MB se bara hai", 413);
+  }
+  if (bundleBytes.length !== bundleMeta.size) {
+    return uiPublishError("bundle size manifest se match nahi hua");
+  }
+  if (await sha256BytesHex(bundleBytes) !== bundleMeta.sha256) {
+    return uiPublishError("bundle hash manifest se match nahi hua");
+  }
+  const zip = uiZipEntries(bundleBytes);
+  if (!zip) return uiPublishError("bundle zip theek nahi hai");
+  if (zip.names.includes("indicator.html")) {
+    return uiPublishError("indicator.html remote bundle mein mana hai");
+  }
+  if (JSON.stringify([...zip.names].sort()) !== JSON.stringify([...UI_BUNDLE_FILES].sort())) {
+    return uiPublishError("bundle zip ki files whitelist se match nahi kartin");
+  }
+  if (zip.totalUncompressed > UI_BUNDLE_MAX_UNCOMPRESSED) {
+    return uiPublishError("bundle khul kar bohat bara hai", 413);
+  }
+  // Canonical base64 store karo taake dobara wohi publish idempotent rahe.
+  return { manifest, manifestText, signature, disabled, bundleBase64: uiBytesToBase64(bundleBytes) };
+}
+__name(validateUiPublish, "validateUiPublish");
+async function handleUiPublish(request, env) {
+  // Wohi owner auth jo baqi owner routes par hai (Bearer OWNER_TOKEN).
+  // Token kabhi log nahi hota.
+  if (!(await isAuthed(request, env))) {
+    return json({ ok: false, error: "unauthorised: Owner token required" }, 401);
+  }
+  const declared = parseInt(request.headers.get("content-length") || "0", 10);
+  if (declared > 4500000) return json({ ok: false, error: "publish body bohat bara hai" }, 413);
+  const body = await request.json().catch(() => null);
+  if (!body) return json({ ok: false, error: "publish body JSON ho" }, 400);
+  const checked = await validateUiPublish(body);
+  if (checked.error) return json({ ok: false, error: checked.error }, checked.status);
+  const version = checked.manifest.ui_version;
+  await ensureUiBundles(env);
+  const existing = await env.SYSTEM_DB.prepare(
+    "SELECT ui_version, manifest, signature, bundle_base64, disabled FROM ui_bundles WHERE ui_version = ?"
+  ).bind(version).first();
+  if (existing) {
+    // Bundle URL immutable cache hota hai: wohi version, wohi content
+    // dobara publish karna theek hai, badla hua content kabhi nahi.
+    if (existing.manifest === checked.manifestText &&
+        existing.signature === checked.signature &&
+        existing.bundle_base64 === checked.bundleBase64) {
+      return json({ ok: true, ui_version: version, disabled: checked.disabled, idempotent: true });
+    }
+    return json({ ok: false, error: "ye ui_version pehle se publish hai, naya version barhao" }, 409);
+  }
+  const latest = await env.SYSTEM_DB.prepare(
+    "SELECT ui_version FROM ui_bundles ORDER BY ui_version DESC LIMIT 1"
+  ).first();
+  if (latest && version < latest.ui_version) {
+    return json({ ok: false, error: "ui_version maujooda se peeche hai, kill switch/rollback ke liye bhi naya bara version publish karo" }, 409);
+  }
+  await env.SYSTEM_DB.prepare(
+    "INSERT INTO ui_bundles (ui_version, manifest, signature, bundle_base64, disabled, published_at) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(version, checked.manifestText, checked.signature, checked.bundleBase64,
+         checked.disabled ? 1 : 0, nowISO()).run();
+  return json({ ok: true, ui_version: version, disabled: checked.disabled,
+                bundle_sha256: checked.manifest.bundle.sha256 });
+}
+__name(handleUiPublish, "handleUiPublish");
+async function handleUi(request, env, path) {
+  if (request.method === "POST" && path === "/ui/publish") {
+    return handleUiPublish(request, env);
+  }
+  const bundleMatch = path.match(/^\/ui\/(\d+)\/bundle\.zip$/);
+  if (request.method !== "GET" ||
+      (path !== "/ui/manifest.json" && path !== "/ui/manifest.json.sig" && !bundleMatch)) {
+    return json({ ok: false, error: "not found: " + path }, 404);
+  }
+  // GET public hai: UI secret nahi hai, asal darwaza signature hai jo
+  // app verify karta hai.
+  await ensureUiBundles(env);
+  if (bundleMatch) {
+    const row = await env.SYSTEM_DB.prepare(
+      "SELECT ui_version, manifest, bundle_base64, disabled FROM ui_bundles WHERE ui_version = ?"
+    ).bind(parseInt(bundleMatch[1], 10)).first();
+    // Disabled (kill switch) version ka bundle serve nahi hota; puranay
+    // version ka bundle rollback ke liye apni URL par milta rehta hai.
+    if (!row || row.disabled || !row.bundle_base64) {
+      return json({ ok: false, error: "ui bundle nahi mila" }, 404);
+    }
+    const bytes = uiBase64ToBytes(row.bundle_base64);
+    if (!bytes) return json({ ok: false, error: "ui bundle kharab hai" }, 500);
+    let etag = null;
+    try { etag = JSON.parse(row.manifest).bundle.sha256; } catch {}
+    return new Response(bytes, {
+      headers: {
+        "content-type": "application/zip",
+        "cache-control": "public, max-age=31536000, immutable",
+        "content-length": String(bytes.length),
+        "content-disposition": 'attachment; filename="bundle.zip"',
+        "x-content-type-options": "nosniff",
+        ...(etag ? { etag: '"' + etag + '"' } : {})
+      }
+    });
+  }
+  const row = await env.SYSTEM_DB.prepare(
+    "SELECT ui_version, manifest, signature, disabled FROM ui_bundles ORDER BY ui_version DESC LIMIT 1"
+  ).first();
+  if (!row) return json({ ok: false, error: "koi ui bundle publish nahi hua" }, 404);
+  // Sab se naya manifest hamesha serve hota hai, disabled bhi: warna
+  // app ko kill switch kabhi nazar hi nahi aayega aur woh kharab UI
+  // par atka rahega. Disabled dekh kar app bundled/previous par jata hai.
+  if (path === "/ui/manifest.json.sig") {
+    return new Response(row.signature, {
+      headers: { "content-type": "text/plain; charset=utf-8",
+                 "cache-control": "no-cache", "x-content-type-options": "nosniff" }
+    });
+  }
+  return new Response(row.manifest, {
+    headers: { "content-type": "application/json; charset=utf-8",
+               "cache-control": "no-cache", "x-content-type-options": "nosniff",
+               etag: '"' + await sha256Hex(row.manifest) + '"' }
+  });
+}
+__name(handleUi, "handleUi");
 var index_default = {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
     if (request.method === "GET" && path === "/health") {
       return json({ ok: true, service: "pc-agent-office" });
+    }
+    if (path.startsWith("/ui/")) {
+      return handleUi(request, env, path);
     }
     if (request.method === "GET" && path === "/sw.js") {
       return new Response(pushServiceWorker(), {
@@ -3878,7 +4523,7 @@ var index_default = {
         if (!wish) return json({ ok: false, error: "khwahish nahi mili" }, 404);
         return json({ ok: true, wish, wishes: await listWishes(env) });
       }
-      return json({ ok: true, wishes: await listWishes(env) });
+      return json({ ok: true, wishes: await freshWishes(env) });
     }
     if ((request.method === "GET" || request.method === "POST") && path === "/remote/world") {
       let code = remoteCodeFrom(request, url), body = {};
@@ -4210,7 +4855,7 @@ var index_default = {
         }
         return json({ ok: false, error: "unknown action" }, 400);
       }
-      return json({ ok: true, wishes: await listWishes(env) });
+      return json({ ok: true, wishes: await freshWishes(env) });
     }
     if ((request.method === "GET" || request.method === "POST") && path === "/world") {
       if (request.method === "POST") {
@@ -4251,13 +4896,13 @@ var index_default = {
       const query = (url.searchParams.get("q") || "").trim().slice(0, 500);
       if (!query) return json({ ok: false, error: "q is required" }, 400);
       if (url.searchParams.get("deep") === "1") {
-        const research = await deepResearch(query);
-        if (!research.ok) return json({ ok: false, error: "research_unavailable", failures: research.failures }, 502);
-        return json({ ok: true, query, sources: research.sources, failures: research.failures });
+        const research = await webResearch(env, query);
+        if (!research.ok) return json({ ok: false, error: "research_unavailable", gemini_error: research.gemini_error || null, failures: research.failures }, 502);
+        return json({ ok: true, query, provider: research.provider, answer: research.answer || "", sources: research.sources, failures: research.failures });
       }
-      const found = await searchDuckDuckGo(query);
-      if (!found.ok) return json({ ok: false, error: "search_unavailable" }, 502);
-      return json({ ok: true, query, results: found.results });
+      const found = await searchWeb(env, query);
+      if (!found.ok) return json({ ok: false, error: "search_unavailable", gemini_error: found.gemini_error || null }, 502);
+      return json({ ok: true, query, provider: found.provider, answer: found.answer || "", results: found.results });
     }
     if (request.method === "GET" && path === "/files/pending") {
       await ensureFiles(env);
@@ -4378,7 +5023,7 @@ var index_default = {
       const memories = await retrieveMemories(env, body.prompt);
       const result = await runPlanWithSearch(env, body.prompt, memories, body.persona, body.state);
       if (result.error) return json({ ok: false, error: result.error }, 502);
-      const plan = sanitisePlan(result.plan, body.prompt); return json({ ok: true, plan, needs_approval: needsApproval(plan), searched: result.searched || false, quota: await getQuota(env) });
+      const plan = sanitisePlan(result.plan, body.prompt); return json({ ok: true, plan, needs_approval: needsApproval(plan), searched: result.searched || false, search_provider: result.search_provider || null, quota: await getQuota(env) });
     }
     if (request.method === "POST" && path === "/command") {
       const commandStarted = Date.now();
@@ -4403,6 +5048,7 @@ var index_default = {
         memories,
         needs_approval: needsApproval(sanitisePlan(result.plan, body.command)),
         searched: result.searched || false,
+        search_provider: result.search_provider || null,
         persona: personaPublic(await getPersona(env, body.persona)),
         mood: moodPublic(await getMood(env)),
         timings: { brain_ms: Date.now() - commandStarted, server_at: Date.now() },

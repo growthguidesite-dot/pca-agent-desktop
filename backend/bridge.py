@@ -684,11 +684,7 @@ def _run_job(job):
             _record_job_answer(job)
             return
         job["status"] = "running"
-        control_overlay.remember_foreground()
-        # Esc global hotkey: pass-through ke lamhay overlay focused
-        # nahi hota, phir bhi Esc se control foran wapas mile.
-        control_overlay.start_escape_watch(
-            lambda: job["_stop_event"].set())
+        job["_gui"] = False
         job["started_at"] = time.time(); job["timings"]["pc_started_at"] = int(job["started_at"]*1000)
         _event(job, "step", "Thinking…")
         task_id = None
@@ -717,6 +713,18 @@ def _run_job(job):
                 steps = plan.get("steps") or []
             if not isinstance(steps, list) or len(steps) > 50:
                 raise RuntimeError("Worker plan had too many steps.")
+            job["_gui"] = any(
+                isinstance(st, dict) and str(st.get("action", "")).lower()
+                in _GUI_ACTIONS | {"open_app", "open_vscode_folder",
+                                   "focus_app", "use_existing_app",
+                                   "screenshot", "screen_vision"}
+                for st in steps)
+            if job["_gui"]:
+                control_overlay.remember_foreground()
+                # Esc global hotkey sirf asal GUI kaam par; chat/research
+                # par overlay/control wala nizam bilkul nahi.
+                control_overlay.start_escape_watch(
+                    lambda: job["_stop_event"].set())
             if job["_stop_event"].is_set():
                 raise _StoppedByOwner()
             answer = str(plan.get("reply") or "").strip()
@@ -767,7 +775,7 @@ def _run_job(job):
             if failures and failures[0]["reason"].startswith("stopped by Owner"):
                 outcome = "stopped"  # noqa: F841 (set again below for clarity)
                 outcome = "stopped"
-                job["answer"] = "Tum ne control le liya, main ruk gaya. Aadha kaam ho sakta hai, aage kuch nahi kiya."
+                job["answer"] = ("Tum ne control le liya, main ruk gaya. Aadha kaam ho sakta hai, aage kuch nahi kiya." if job.get("_gui") else "Yaar tum ne rok diya, main ruk gaya. Kuch aage nahi kiya.")
             elif failures:
                 outcome = "failed"
                 # Plan ka reply dawa ho sakta hai jo fail ke baad jhoota
@@ -809,7 +817,7 @@ def _run_job(job):
                     pass
         except _StoppedByOwner:
             job["status"] = "stopped"
-            job["answer"] = "Tum ne control le liya, main ruk gaya. Aadha kaam ho sakta hai, aage kuch nahi kiya."
+            job["answer"] = ("Tum ne control le liya, main ruk gaya. Aadha kaam ho sakta hai, aage kuch nahi kiya." if job.get("_gui") else "Yaar tum ne rok diya, main ruk gaya. Kuch aage nahi kiya.")
             if job["queue_id"] is not None:
                 try:
                     _queue_update(job["queue_id"], "stopped", task_id=task_id)
@@ -1614,7 +1622,7 @@ class Handler(BaseHTTPRequestHandler):
                 job["_approval_event"].set()
                 if job["status"] in ("queued", "awaiting_approval"):
                     job["status"] = "stopped"
-                    job["answer"] = "Tum ne control le liya, main ruk gaya. Aadha kaam ho sakta hai, aage kuch nahi kiya."
+                    job["answer"] = ("Tum ne control le liya, main ruk gaya. Aadha kaam ho sakta hai, aage kuch nahi kiya." if job.get("_gui") else "Yaar tum ne rok diya, main ruk gaya. Kuch aage nahi kiya.")
                 return self._send({"ok": True, "job": _public_job(job)})
             if path == "/api/live/token":
                 return self._send(live_token(body.get("model")))

@@ -335,6 +335,618 @@ fn hide_indicator(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// ---- Remote UI loader (docs/REMOTE_UI.md) ----
+// Design/UI Worker se signed bundle ki surat mein aata hai taake sirf UI
+// tabdeeli par bara Windows build na chalana pare. Signature hi asal
+// darwaza hai: manifest par wohi minisign key lagti hai jo updater ki
+// hai, private key sirf CI secret mein hai, Worker par kabhi nahi.
+// Worker compromise ho jaye to woh sirf purana signed bundle ya kuch
+// nahi de sakta (DoS); nakli UI nahi bhej sakta. Har failure par app
+// bundled UI par rehta hai — kabhi khaali screen nahi. Indicator
+// overlay kabhi remote nahi hota (whitelist mein hai hi nahi).
+mod remote_ui {
+    use std::borrow::Cow;
+    use std::collections::BTreeMap;
+    use std::io::Read as _;
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+    use std::time::Duration;
+    use tauri::Manager as _;
+
+    pub(crate) const SCHEME: &str = "pcui";
+    const UI_BASE: &str = "https://pc-agent-office.pcagent-qudoos-4827.workers.dev/ui";
+    // Wohi minisign public key jo tauri.conf.json ke
+    // plugins.updater.pubkey mein hai (base64-wrapped minisign.pub
+    // file). Dono hamesha aik saath badlo, warna remote UI chup chaap
+    // bundled par gir jayega.
+    const UPDATER_PUBKEY_B64: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ2RUNDRDcyNjZBQzM5MEUKUldRT09heG1jczNzUmcySGt0SXZTWGRJUit2dm1hWDdsNVpZTEUvazJycHRZNDNUcmtReloxUFoK";
+    // Backend API version jo ye app samajhta hai; manifest ka
+    // min_backend_api is se bara ho to bundle qabool nahi hoga.
+    const BACKEND_API: u64 = 1;
+    // Sirf ye files remote aa sakti hain (scripts/ui_bundle.py ki
+    // UI_FILES se match). Fonts bundled rehte hain, indicator.html
+    // kabhi remote nahi. Nayi UI file chahiye ho to pehle app release
+    // mein ye whitelist barhani hogi.
+    const ALLOWED_FILES: [&str; 5] =
+        ["index.html", "bridge.js", "live-call.js", "perf.js", "fonts.css"];
+    // tauri.conf.json app.security.csp ka mirror — dono aik saath
+    // badlo. Tauri CSP sirf bundled (tauri://) assets par lagata hai,
+    // is liye pcui responses par ye header khud lagana lazmi hai,
+    // warna remote JS par connect-src ki pabandi nahi hogi aur woh
+    // internet par data bhej sakega. connect-src jaan boojh kar waisa
+    // hi hai: sirf local backend (127.0.0.1) aur Gemini Live, Worker
+    // ka origin kahin nahi. Windows par custom protocol
+    // http://pcui.localhost ban jata hai, is liye woh origin bhi hai;
+    // document ka apna origin 'self' se bhi cover hota hai.
+    const CSP: &str = "default-src 'self' pcui: http://pcui.localhost; script-src 'self' pcui: http://pcui.localhost 'unsafe-inline'; style-src 'self' pcui: http://pcui.localhost 'unsafe-inline'; font-src 'self' pcui: http://pcui.localhost; img-src 'self' pcui: http://pcui.localhost data:; connect-src http://127.0.0.1:* wss://generativelanguage.googleapis.com";
+    const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+    const MAX_SIG_BYTES: u64 = 8 * 1024;
+    const MAX_BUNDLE_BYTES: u64 = 5 * 1024 * 1024;
+    const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+    const RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
+
+    // app-data ke andar ui/ folder; setup mein set hota hai. Protocol
+    // handler setup se pehle register hota hai, is liye OnceLock: set
+    // honay se pehle request aaye to sirf bundled asset milega.
+    static UI_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+    fn log(msg: impl std::fmt::Display) {
+        eprintln!("[remote-ui] {}", msg);
+    }
+
+    // Windows/WebView2 custom scheme ko http://<scheme>.localhost par
+    // map karta hai; navigate bhi usi surat mein karna parta hai.
+    fn ui_url() -> &'static str {
+        if cfg!(windows) {
+            "http://pcui.localhost/index.html"
+        } else {
+            "pcui://localhost/index.html"
+        }
+    }
+
+    fn bundled_url() -> &'static str {
+        if cfg!(windows) {
+            "http://tauri.localhost/index.html"
+        } else {
+            "tauri://localhost/index.html"
+        }
+    }
+
+    #[derive(Clone, Copy, Default)]
+    struct UiState {
+        ui_version: u64,
+        // Sab se bara version jo kabhi dekha/install kiya. Is se purana
+        // signed bundle bhi qabool nahi (rollback attack rokne ke liye).
+        highest_seen: u64,
+    }
+
+    fn read_state(ui_dir: &Path) -> UiState {
+        let Ok(text) = std::fs::read_to_string(ui_dir.join("state.json")) else {
+            return UiState::default();
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return UiState::default();
+        };
+        UiState {
+            ui_version: value.get("ui_version").and_then(|v| v.as_u64()).unwrap_or(0),
+            highest_seen: value
+                .get("highest_seen")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+        }
+    }
+
+    fn write_state(ui_dir: &Path, state: UiState) -> Result<(), String> {
+        std::fs::create_dir_all(ui_dir).map_err(|e| e.to_string())?;
+        let body = serde_json::json!({
+            "ui_version": state.ui_version,
+            "highest_seen": state.highest_seen,
+        })
+        .to_string();
+        let tmp = ui_dir.join("state.json.tmp");
+        std::fs::write(&tmp, body).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, ui_dir.join("state.json")).map_err(|e| e.to_string())
+    }
+
+    fn sha256_hex(data: &[u8]) -> String {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(data)
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect()
+    }
+
+    // "0.2.3" jaisi saada semver compare; suffix (-beta waghera) ignore.
+    fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+        let core = text.trim().split('-').next()?;
+        let mut parts = [0u64; 3];
+        for (i, part) in core.split('.').enumerate() {
+            if i >= 3 {
+                return None;
+            }
+            parts[i] = part.parse().ok()?;
+        }
+        Some((parts[0], parts[1], parts[2]))
+    }
+
+    fn app_version() -> (u64, u64, u64) {
+        parse_version(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0))
+    }
+
+    // Tauri pubkey/signature base64-wrapped minisign file hoti hai;
+    // raw minisign text bhi qabool hai.
+    fn unwrap_minisign(text: &str) -> Option<String> {
+        let trimmed = text.trim();
+        if trimmed.contains("untrusted comment") {
+            return Some(trimmed.to_string());
+        }
+        use base64::Engine as _;
+        let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(compact)
+            .ok()?;
+        String::from_utf8(bytes).ok()
+    }
+
+    fn verify_manifest(manifest: &[u8], sig_text: &str) -> Result<(), String> {
+        let pubkey_text =
+            unwrap_minisign(UPDATER_PUBKEY_B64).ok_or("updater pubkey decode nahi hua")?;
+        let public_key = minisign_verify::PublicKey::decode(&pubkey_text)
+            .map_err(|e| format!("pubkey decode: {:?}", e))?;
+        let sig_unwrapped =
+            unwrap_minisign(sig_text).ok_or("signature decode nahi hua")?;
+        let signature = minisign_verify::Signature::decode(&sig_unwrapped)
+            .map_err(|e| format!("signature decode: {:?}", e))?;
+        // false = legacy (non-prehashed) signature qabool nahi; Tauri
+        // signer aur naya minisign dono prehashed sign karte hain.
+        public_key
+            .verify(manifest, &signature, false)
+            .map_err(|e| format!("signature verify fail: {:?}", e))
+    }
+
+    fn fetch(url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+        let response = ureq::get(url)
+            .timeout(Duration::from_secs(20))
+            .set("User-Agent", concat!("PC-Agent/", env!("CARGO_PKG_VERSION")))
+            .call()
+            .map_err(|e| format!("GET {}: {}", url, e))?;
+        let mut bytes = Vec::new();
+        response
+            .into_reader()
+            .take(max_bytes + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("GET {} read: {}", url, e))?;
+        if bytes.len() as u64 > max_bytes {
+            return Err(format!("GET {}: size limit se bara", url));
+        }
+        Ok(bytes)
+    }
+    fn manifest_files(
+        manifest: &serde_json::Value,
+    ) -> Result<&serde_json::Map<String, serde_json::Value>, String> {
+        let files = manifest
+            .get("files")
+            .and_then(|f| f.as_object())
+            .ok_or("manifest.files missing")?;
+        if !files.contains_key("index.html") {
+            return Err("manifest mein index.html nahi".into());
+        }
+        for name in files.keys() {
+            if !ALLOWED_FILES.contains(&name.as_str()) {
+                return Err(format!("manifest mein mana file: {}", name));
+            }
+        }
+        Ok(files)
+    }
+
+    // Manifest ki bunyadi shartein (schema/version gates alag hain).
+    // Wapas ui_version deta hai.
+    fn check_manifest_basics(manifest: &serde_json::Value) -> Result<u64, String> {
+        if manifest.get("schema").and_then(|v| v.as_u64()) != Some(1) {
+            return Err("manifest schema pehchana nahi gaya".into());
+        }
+        let ui_version = manifest
+            .get("ui_version")
+            .and_then(|v| v.as_u64())
+            .filter(|v| *v >= 1)
+            .ok_or("manifest ui_version ghalat")?;
+        let min_app = manifest
+            .get("min_app_version")
+            .and_then(|v| v.as_str())
+            .and_then(parse_version)
+            .ok_or("manifest min_app_version ghalat")?;
+        if min_app > app_version() {
+            return Err(format!(
+                "UI v{} ko app {} chahiye, ye app {} hai",
+                ui_version,
+                manifest
+                    .get("min_app_version")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("?"),
+                env!("CARGO_PKG_VERSION")
+            ));
+        }
+        let min_backend = manifest
+            .get("min_backend_api")
+            .and_then(|v| v.as_u64())
+            .ok_or("manifest min_backend_api ghalat")?;
+        if min_backend > BACKEND_API {
+            return Err(format!(
+                "UI v{} ko backend API {} chahiye, ye {} hai",
+                ui_version, min_backend, BACKEND_API
+            ));
+        }
+        manifest_files(manifest)?;
+        Ok(ui_version)
+    }
+
+    fn file_matches(data: &[u8], meta: &serde_json::Value) -> bool {
+        meta.get("size").and_then(|v| v.as_u64()) == Some(data.len() as u64)
+            && meta.get("sha256").and_then(|v| v.as_str()) == Some(sha256_hex(data).as_str())
+    }
+
+    // Cached bundle (ui/current) tab hi valid hai jab us ke manifest ki
+    // signature bhi verify ho aur har file ka hash/size match kare.
+    // Local tamper ya adhoora install => None => bundled UI.
+    fn validate_current(ui_dir: &Path) -> Option<u64> {
+        let current = ui_dir.join("current");
+        let manifest_bytes = std::fs::read(current.join("manifest.json")).ok()?;
+        let sig_text = std::fs::read_to_string(current.join("manifest.json.sig")).ok()?;
+        verify_manifest(&manifest_bytes, &sig_text).ok()?;
+        let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes).ok()?;
+        if manifest.get("disabled").and_then(|v| v.as_bool()) == Some(true) {
+            return None;
+        }
+        let ui_version = check_manifest_basics(&manifest).ok()?;
+        // Rollback: highest_seen se purana cache qabool nahi.
+        if ui_version < read_state(ui_dir).highest_seen {
+            return None;
+        }
+        for (name, meta) in manifest_files(&manifest).ok()? {
+            let data = std::fs::read(current.join(name)).ok()?;
+            if !file_matches(&data, meta) {
+                return None;
+            }
+        }
+        Some(ui_version)
+    }
+
+    fn unzip_verify(
+        bundle: &[u8],
+        manifest: &serde_json::Value,
+    ) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let files = manifest_files(manifest)?;
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bundle))
+            .map_err(|e| format!("bundle zip kharab: {}", e))?;
+        if archive.len() != files.len() {
+            return Err("bundle files ki tadaad manifest se match nahi".into());
+        }
+        let mut seen: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for i in 0..archive.len() {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|e| format!("bundle entry: {}", e))?;
+            let name = entry.name().to_string();
+            // Whitelist hi path-traversal ka jawab hai: sirf yehi naam,
+            // koi slash/dotdot/indicator/extra file nahi.
+            if !ALLOWED_FILES.contains(&name.as_str()) {
+                return Err(format!("bundle mein mana file: {}", name));
+            }
+            if seen.contains_key(&name) {
+                return Err(format!("bundle mein duplicate file: {}", name));
+            }
+            if entry.size() > MAX_FILE_BYTES {
+                return Err(format!("{} size limit se bari", name));
+            }
+            let mut data = Vec::new();
+            entry
+                .by_ref()
+                .take(MAX_FILE_BYTES + 1)
+                .read_to_end(&mut data)
+                .map_err(|e| format!("{} read: {}", name, e))?;
+            let meta = files.get(&name).ok_or("manifest file missing")?;
+            if !file_matches(&data, meta) {
+                return Err(format!("{} hash/size match nahi hua", name));
+            }
+            seen.insert(name, data);
+        }
+        if seen.len() != files.len() {
+            return Err("bundle files manifest se match nahi".into());
+        }
+        Ok(seen.into_iter().collect())
+    }
+
+    // staging mein likho, phir current->previous, staging->current.
+    // Windows par directory rename existing target par fail hota hai,
+    // is liye pehle target hatana parta hai; ye bilkul atomic nahi,
+    // lekin beech mein crash ho to validate_current fail hoga aur app
+    // bundled UI par gir jayega (khaali screen kabhi nahi).
+    fn install(
+        ui_dir: &Path,
+        files: &[(String, Vec<u8>)],
+        manifest_bytes: &[u8],
+        sig_bytes: &[u8],
+    ) -> Result<(), String> {
+        let staging = ui_dir.join("staging");
+        let current = ui_dir.join("current");
+        let previous = ui_dir.join("previous");
+        let _ = std::fs::remove_dir_all(&staging);
+        std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+        for (name, data) in files {
+            std::fs::write(staging.join(name), data).map_err(|e| e.to_string())?;
+        }
+        // Manifest+signature bundle ke saath travel karte hain taake
+        // startup par cache ki signature dobara verify ho sakay.
+        std::fs::write(staging.join("manifest.json"), manifest_bytes)
+            .map_err(|e| e.to_string())?;
+        std::fs::write(staging.join("manifest.json.sig"), sig_bytes)
+            .map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_dir_all(&previous);
+        if current.exists() {
+            std::fs::rename(&current, &previous).map_err(|e| e.to_string())?;
+        }
+        if let Err(e) = std::fs::rename(&staging, &current) {
+            // Purana wapas lao taake app ke paas kuch to ho.
+            let _ = std::fs::rename(&previous, &current);
+            return Err(e.to_string());
+        }
+        Ok(())
+    }
+
+    fn navigate_main(app: &tauri::AppHandle, url: &str) {
+        let Some(window) = app.get_webview_window("main") else {
+            log("main window nahi mili, navigate skip");
+            return;
+        };
+        match url::Url::parse(url) {
+            Ok(parsed) => {
+                if let Err(e) = window.navigate(parsed) {
+                    log(format!("navigate {} fail: {}", url, e));
+                }
+            }
+            Err(e) => log(format!("url parse {}: {}", url, e)),
+        }
+    }
+
+    fn window_on_pcui(app: &tauri::AppHandle) -> bool {
+        app.get_webview_window("main")
+            .and_then(|w| w.url().ok())
+            .map(|u| u.scheme() == SCHEME || u.host_str() == Some("pcui.localhost"))
+            .unwrap_or(false)
+    }
+
+    fn check_inner(app: &tauri::AppHandle, ui_dir: &Path) -> Result<(), String> {
+        let manifest_bytes = fetch(&format!("{}/manifest.json", UI_BASE), MAX_MANIFEST_BYTES)?;
+        let sig_bytes = fetch(&format!("{}/manifest.json.sig", UI_BASE), MAX_SIG_BYTES)?;
+        let sig_text =
+            String::from_utf8(sig_bytes.clone()).map_err(|_| "signature text nahi")?;
+        // Signature exact manifest bytes par; is ke baghair kuch qabool nahi.
+        verify_manifest(&manifest_bytes, &sig_text)?;
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&manifest_bytes).map_err(|e| format!("manifest JSON: {}", e))?;
+        let ui_version = check_manifest_basics(&manifest)?;
+        let state = read_state(ui_dir);
+
+        if manifest.get("disabled").and_then(|v| v.as_bool()) == Some(true) {
+            // Signed kill switch. Purana replay kiya gaya kill switch
+            // (highest_seen se peeche) ignore hota hai taake Worker
+            // compromise naya UI wapas na kheench sakay. Dobara enable
+            // karne ke liye is se bara ui_version publish karna hoga.
+            if ui_version < state.highest_seen {
+                log(format!("purana kill switch v{} ignore", ui_version));
+                return Ok(());
+            }
+            log(format!("kill switch v{}: cached UI saaf, bundled par wapas", ui_version));
+            let _ = std::fs::remove_dir_all(ui_dir.join("current"));
+            let _ = std::fs::remove_dir_all(ui_dir.join("previous"));
+            write_state(
+                ui_dir,
+                UiState {
+                    ui_version: 0,
+                    highest_seen: state.highest_seen.max(ui_version),
+                },
+            )?;
+            if window_on_pcui(app) {
+                navigate_main(app, bundled_url());
+            }
+            return Ok(());
+        }
+
+        if ui_version <= state.highest_seen || ui_version <= state.ui_version {
+            log(format!("UI v{} pehle se hai, naya kuch nahi", ui_version));
+            return Ok(());
+        }
+
+        let bundle_meta = manifest.get("bundle").ok_or("manifest.bundle missing")?;
+        let want_sha = bundle_meta
+            .get("sha256")
+            .and_then(|v| v.as_str())
+            .ok_or("manifest bundle.sha256 missing")?;
+        if let Some(size) = bundle_meta.get("size").and_then(|v| v.as_u64()) {
+            if size > MAX_BUNDLE_BYTES {
+                return Err("bundle size limit se bara".into());
+            }
+        }
+        // bundle.url sirf usi Worker ke /ui/ ke neeche qabool hai,
+        // signed honay ke bawajood kahin aur nahi bheja jayega.
+        let bundle_url = bundle_meta
+            .get("url")
+            .and_then(|v| v.as_str())
+            .filter(|u| u.starts_with(&format!("{}/", UI_BASE)))
+            .map(|u| u.to_string())
+            .unwrap_or_else(|| format!("{}/{}/bundle.zip", UI_BASE, ui_version));
+        let bundle = fetch(&bundle_url, MAX_BUNDLE_BYTES)?;
+        if sha256_hex(&bundle) != want_sha {
+            return Err("bundle hash match nahi hua".into());
+        }
+        if let Some(size) = bundle_meta.get("size").and_then(|v| v.as_u64()) {
+            if bundle.len() as u64 != size {
+                return Err("bundle size match nahi hua".into());
+            }
+        }
+        let files = unzip_verify(&bundle, &manifest)?;
+        install(ui_dir, &files, &manifest_bytes, &sig_bytes)?;
+        write_state(
+            ui_dir,
+            UiState {
+                ui_version,
+                highest_seen: state.highest_seen.max(ui_version),
+            },
+        )?;
+        log(format!("UI v{} install ho gaya", ui_version));
+        // Limitation: naya UI foran navigate kar deta hai, chahe chat/
+        // call chal rahi ho. Aagay idle honay par ya user se pooch kar
+        // reload karna behtar hoga.
+        navigate_main(app, ui_url());
+        Ok(())
+    }
+
+    fn check_once(app: &tauri::AppHandle, ui_dir: &Path) {
+        if let Err(e) = check_inner(app, ui_dir) {
+            // Har failure par maujooda (cached ya bundled) UI chalta
+            // rehta hai; sirf log hota hai.
+            log(format!("update check fail, maujooda UI barqarar: {}", e));
+        }
+    }
+    fn mime_for(path: &str) -> &'static str {
+        if path.ends_with(".html") {
+            "text/html; charset=utf-8"
+        } else if path.ends_with(".js") {
+            "text/javascript; charset=utf-8"
+        } else if path.ends_with(".css") {
+            "text/css; charset=utf-8"
+        } else if path.ends_with(".ttf") {
+            "font/ttf"
+        } else {
+            "application/octet-stream"
+        }
+    }
+
+    fn response(status: u16, mime: &str, body: Vec<u8>) -> tauri::http::Response<Cow<'static, [u8]>> {
+        tauri::http::Response::builder()
+            .status(status)
+            .header("Content-Type", mime)
+            .header("Content-Security-Policy", CSP)
+            .header("Cache-Control", "no-store")
+            .body(Cow::Owned(body))
+            .unwrap_or_else(|_| tauri::http::Response::new(Cow::Owned(Vec::new())))
+    }
+
+    // Cached file tab hi serve hoti hai jab woh stored manifest ke
+    // hash/size se match kare (manifest ki signature startup/install
+    // par verify hoti hai). Warna bundled asset.
+    fn read_verified_cache_file(ui_dir: &Path, name: &str) -> Option<Vec<u8>> {
+        let current = ui_dir.join("current");
+        let manifest_bytes = std::fs::read(current.join("manifest.json")).ok()?;
+        let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes).ok()?;
+        let meta = manifest.get("files")?.get(name)?;
+        let data = std::fs::read(current.join(name)).ok()?;
+        if file_matches(&data, meta) {
+            Some(data)
+        } else {
+            None
+        }
+    }
+
+    fn is_font_path(path: &str) -> bool {
+        // fonts.css bundled fonts ko fonts/<name>.ttf se mangta hai.
+        let Some(rest) = path.strip_prefix("fonts/") else {
+            return false;
+        };
+        let Some(stem) = rest.strip_suffix(".ttf") else {
+            return false;
+        };
+        !stem.is_empty()
+            && stem
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    }
+
+    // pcui:// protocol handler. Sirf whitelist files cache se, fonts
+    // aur missing files bundled assets se, baaki sab 404.
+    // indicator.html whitelist mein nahi, is liye yahan se kabhi nahi
+    // milta; overlay hamesha bundled tauri:// se load hota hai.
+    pub(crate) fn handle(
+        app: &tauri::AppHandle,
+        request: tauri::http::Request<Vec<u8>>,
+    ) -> tauri::http::Response<Cow<'static, [u8]>> {
+        let raw_path = request.uri().path().to_string();
+        let trimmed = raw_path.trim_start_matches('/');
+        let path = if trimmed.is_empty() { "index.html" } else { trimmed };
+        if path.contains('%') || path.contains('\\') || path.contains("..") {
+            return response(404, "text/plain; charset=utf-8", b"not found".to_vec());
+        }
+        if ALLOWED_FILES.contains(&path) {
+            if let Some(ui_dir) = UI_DIR.get() {
+                if let Some(bytes) = read_verified_cache_file(ui_dir, path) {
+                    return response(200, mime_for(path), bytes);
+                }
+            }
+        } else if !is_font_path(path) {
+            return response(404, "text/plain; charset=utf-8", b"not found".to_vec());
+        }
+        // Bundled fallback (fonts hamesha yahin se).
+        let asset = app
+            .asset_resolver()
+            .get(format!("/{}", path))
+            .or_else(|| app.asset_resolver().get(path.to_string()));
+        match asset {
+            Some(asset) => response(200, mime_for(path), asset.bytes.to_vec()),
+            None => response(404, "text/plain; charset=utf-8", b"not found".to_vec()),
+        }
+    }
+
+    // Setup se bulaya jata hai. Valid cache ho to main window pcui par
+    // navigate hoti hai, warna bundled index.html hi rehta hai (jo
+    // window pehle se load kar rahi hai). Background thread foran aur
+    // phir har 6 ghantay mein naya signed UI check karta hai.
+    pub(crate) fn start(app: &tauri::AppHandle) {
+        let ui_dir = match app.path().app_data_dir() {
+            Ok(dir) => dir.join("ui"),
+            Err(e) => {
+                log(format!("app data dir nahi mila, remote UI band: {}", e));
+                return;
+            }
+        };
+        if let Err(e) = std::fs::create_dir_all(&ui_dir) {
+            log(format!("ui dir nahi bana, remote UI band: {}", e));
+            return;
+        }
+        let _ = UI_DIR.set(ui_dir.clone());
+        if let Some(version) = validate_current(&ui_dir) {
+            // Crash ke baad state peeche reh gaya ho to theek kar do.
+            let state = read_state(&ui_dir);
+            if state.ui_version != version || state.highest_seen < version {
+                let _ = write_state(
+                    &ui_dir,
+                    UiState {
+                        ui_version: version,
+                        highest_seen: state.highest_seen.max(version),
+                    },
+                );
+            }
+            log(format!("cached UI v{} valid hai, pcui par ja rahe hain", version));
+            navigate_main(app, ui_url());
+        } else {
+            log("valid cached UI nahi, bundled UI chalega");
+        }
+        let app = app.clone();
+        std::thread::spawn(move || {
+            // Setup wali navigate kisi race mein reh gayi ho to aik
+            // martaba phir koshish; us ke baad sirf naya install ya
+            // kill switch hi navigate karega.
+            std::thread::sleep(Duration::from_secs(1));
+            if !window_on_pcui(&app) && validate_current(&ui_dir).is_some() {
+                navigate_main(&app, ui_url());
+            }
+            loop {
+                check_once(&app, &ui_dir);
+                std::thread::sleep(RECHECK);
+            }
+        });
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let token = random_token();
@@ -350,11 +962,23 @@ pub fn run() {
         .manage(IndicatorState {
             last_heartbeat: Mutex::new(std::time::Instant::now()),
         })
+        // Remote UI (docs/REMOTE_UI.md): pcui:// cached signed UI
+        // serve karta hai, bundled fallback ke saath. Custom protocol
+        // origin Tauri ke liye local hai, is liye capabilities mein
+        // remote urls ki zaroorat nahi; signed UI ko bundled UI jitna
+        // hi ikhtiyar milta hai, is liye signature hi darwaza hai.
+        .register_uri_scheme_protocol(remote_ui::SCHEME, |ctx, request| {
+            remote_ui::handle(ctx.app_handle(), request)
+        })
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![get_bridge_info, check_for_update, install_update, show_indicator, hide_indicator, indicator_heartbeat])
         .setup(move |app| {
+            // Main window pehle bundled index.html load karti hai;
+            // valid cached remote UI ho to ye pcui par le jayega aur
+            // background mein naya signed UI check karega.
+            remote_ui::start(app.handle());
             if let Some(indicator) = app.get_webview_window("indicator") {
                 // Agent screenshots must not include the overlay.
                 let _ = indicator.set_content_protected(true);

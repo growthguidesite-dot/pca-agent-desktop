@@ -2,15 +2,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker, { RemoteHub } from "../src/index.js";
+import { createHash } from "node:crypto";
 
 function fakeDb() {
-  const tables = { sessions: [], queue: [], tasks: [], files: [], facts: [], episodes: [], conversation: [], pushSubs: [], pushSent: new Set(), diary: [], goals: [], knowledge: [], rate: new Map(), quota: new Map(), settings: new Map() };
+  const tables = { sessions: [], queue: [], tasks: [], files: [], facts: [], episodes: [], conversation: [], pushSubs: [], pushSent: new Set(), diary: [], goals: [], knowledge: [], uiBundles: [], rate: new Map(), quota: new Map(), settings: new Map() };
   let nextId = 1;
   function prepare(sql) {
     let args = [];
     const stmt = {
       bind(...a) { args = a; return stmt; },
       async first() {
+        if (sql.includes("FROM ui_bundles")) {
+          if (sql.includes("WHERE ui_version")) return tables.uiBundles.find(r => r.ui_version === args[0]) || null;
+          return [...tables.uiBundles].sort((a, b) => b.ui_version - a.ui_version)[0] || null;
+        }
         if (sql.includes("FROM remote_sessions")) return tables.sessions.find(r => r.code === args[0]) || null;
         if (sql.includes("FROM rate_limits")) return tables.rate.get(args[0]) || null;
         if (sql.includes("FROM queue WHERE id")) return tables.queue.find(r => r.id === args[0]) || null;
@@ -19,7 +24,10 @@ function fakeDb() {
         if (sql.includes("FROM agent_diary")) return tables.diary.find(r => r.day === args[0]) || null;
         if (sql.includes("FROM agent_goals")) return tables.goals.find(r => r.key === args[0]) || null;
         if (sql.includes("FROM agent_knowledge")) return tables.knowledge.find(r => r.key === args[0]) || null;
-        if (sql.includes("FROM conversation")) return tables.conversation.find(r => r.ref === args[0]) || null;
+        if (sql.includes("FROM conversation")) {
+          if (sql.includes("text = ?")) return [...tables.conversation].reverse().find(r => r.role === args[0] && r.source === args[1] && r.kind === args[2] && r.text === args[3]) || null;
+          return tables.conversation.find(r => r.ref === args[0]) || null;
+        }
         if (sql.includes("FROM tasks")) { const fin = tables.tasks.filter(r => ["done","failed","stopped"].includes(r.status)); return fin[fin.length - 1] || null; }
         if (sql.includes("FROM facts")) {
           if (sql.includes("kind = ? AND key = ?")) return tables.facts.find(r => r.kind === args[0] && r.key === args[1]) || null;
@@ -185,6 +193,12 @@ function fakeDb() {
           const ex = tables.pushSubs.find(r => r.endpoint === args[0]);
           if (ex) { ex.p256dh = args[1]; ex.auth = args[2]; ex.enabled = 1; }
           else tables.pushSubs.push({ endpoint: args[0], p256dh: args[1], auth: args[2], enabled: 1 });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("INSERT INTO ui_bundles")) {
+          const row = { ui_version: args[0], manifest: args[1], signature: args[2], bundle_base64: args[3], disabled: args[4], published_at: args[5] };
+          const i = tables.uiBundles.findIndex(r => r.ui_version === row.ui_version);
+          if (i >= 0) tables.uiBundles[i] = row; else tables.uiBundles.push(row);
           return { meta: { changes: 1 } };
         }
         if (sql.includes("DELETE FROM push_subscriptions")) {
@@ -544,7 +558,7 @@ test("brain: dost Roman Urdu prompt, fake abilities dropped, auto-memory with se
     plan = { steps: [], reply: "Yaar mujhe live screen ki kami hai.",
       remember: [{ kind: "wishlist", key: "khwahish_live_screen", value: "Live screen chahiye taake kaam dekh kar verify kar sakoon" }] };
     const r3 = await worker.fetch(req("/brain", {
-      method: "POST", headers: owner, body: JSON.stringify({ prompt: "teri khwahishen kya hain" }),
+      method: "POST", headers: owner, body: JSON.stringify({ prompt: "apni kami batao aur yaad bhi rakho" }),
     }), e);
     assert.equal(r3.status, 200);
     const wish = e._mem.tables.facts.find(f => f.key === "khwahish_live_screen");
@@ -972,7 +986,7 @@ test("brain: basic training usool har kaam se pehle samne hain", async () => {
     assert.match(system, /SECRET KABHI YAAD NA RAKHO/);
     assert.match(system, /APNI KAMI KHUD PEHCHANO/);
     // Prompt phoolna nahi chahiye, warna har jawab slow hoga.
-    assert.ok(system.length < 14000, "training ke baad bhi prompt mukhtasar: " + system.length);
+    assert.ok(system.length < 15500, "training+casual dost usool ke baad bhi prompt bandha hua: " + system.length);
   } finally { globalThis.fetch = realFetch; }
 });
 
@@ -1347,33 +1361,35 @@ test("khud jaiza: fail history + web muqabla, nayi khwahish ek dafa batayi, thro
     }
     calls.push(JSON.parse(opts.body));
     return Response.json({ choices: [{ message: { content: JSON.stringify({ wishes: [
-      { key: "khwahish_screen_vision", text: "mujhe screen dekhne ki ability chahiye", blocked: "icon wala button miss ho jata hai", compare: "Us ke paas screen vision hai, mere paas nahi." },
-      { key: "khwahish_screen_vision", text: "mujhe screen dekhne ki ability chahiye", blocked: "dobara", compare: "" },
+      { key: "khwahish_volume", text: "mujhe system volume control chahiye", blocked: "awaaz kam zyada nahi kar sakta", compare: "Us ke paas volume control hai, mere paas nahi." },
+      { key: "khwahish_volume", text: "mujhe system volume control chahiye", blocked: "dobara", compare: "" },
+      { key: "khwahish_screen_vision", text: "mujhe screen dekhne ki ability chahiye", blocked: "purani kami", compare: "" },
     ] }) } }] });
   };
   try {
     const r = await (await worker.fetch(req("/wishes", { method: "POST", headers: owner, body: JSON.stringify({ action: "review", force: true }) }), e)).json();
-    assert.equal(r.new_wishes.length, 1, "duplicate khwahish ek hi bani");
+    assert.equal(r.new_wishes.length, 1, "duplicate aur implemented khwahish nahi bani");
     assert.equal(r.searched, true);
     assert.match(calls[0].messages.at(-1).content, /icon wala button nahi mila/, "fail history jaizay mein gayi");
     assert.match(calls[0].messages.at(-1).content, /Screen dekh kar verify/, "web muqabla jaizay mein gaya");
     // Ek dafa dost lehje mein guftagu mein batayi gayi
     const conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
-    const told = conv.messages.filter(m => m.ref === "wish:khwahish_screen_vision");
+    const told = conv.messages.filter(m => m.ref === "wish:khwahish_volume");
     assert.equal(told.length, 1);
-    assert.match(told[0].text, /Meri khwahish ye hai/);
-    assert.match(told[0].text, /Us ke paas screen vision hai, mere paas nahi/);
-    assert.match(told[0].text, /dobara zor nahi dun ga/);
+    assert.match(told[0].text, /meri ek khwahish hai: mujhe system volume control chahiye/);
+    assert.ok(told[0].text.length < 320, "announcement chhoti hai");
+    assert.equal(conv.messages.filter(m => String(m.ref || "").startsWith("wish:")).length, 1,
+      "ek waqt mein sirf ek khwahish chat mein");
     // Rozana hadd: baghair force dobara jaiza nahi chalta
     const again = await (await worker.fetch(req("/wishes", { method: "POST", headers: owner, body: JSON.stringify({ action: "review" }) }), e)).json();
     assert.equal(again.skipped, "too_soon");
     assert.equal(calls.length, 1, "throttle par LLM nahi chala");
     // Mana karne ke baad force jaiza bhi wohi khwahish zinda nahi karta
-    await worker.fetch(req("/wishes", { method: "POST", headers: owner, body: JSON.stringify({ action: "status", key: "khwahish_screen_vision", status: "declined" }) }), e);
+    await worker.fetch(req("/wishes", { method: "POST", headers: owner, body: JSON.stringify({ action: "status", key: "khwahish_volume", status: "declined" }) }), e);
     const afterDecline = await (await worker.fetch(req("/wishes", { method: "POST", headers: owner, body: JSON.stringify({ action: "review", force: true }) }), e)).json();
     assert.equal(afterDecline.new_wishes.length, 0, "mana wali khwahish dobara nahi");
     const conv2 = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
-    assert.equal(conv2.messages.filter(m => m.ref === "wish:khwahish_screen_vision").length, 1, "batana bhi ek hi dafa");
+    assert.equal(conv2.messages.filter(m => m.ref === "wish:khwahish_volume").length, 1, "batana bhi ek hi dafa");
   } finally { globalThis.fetch = realFetch; }
 });
 
@@ -1658,7 +1674,7 @@ test("background research: khud mauzu, knowledge duniya mein, skill sirf tajweez
       title: "Dost AI se seekha",
       note: "Dost AI screen dekh kar verify karta hai, ye baat source mein hai.",
       skill_proposal: { title: "verify-loop-skill", instruction: "Har GUI kaam ke baad screen verify karo" },
-      wish: { key: "khwahish_verify_loop", text: "mujhe verify loop wali ability chahiye",
+      wish: { key: "khwahish_volume", text: "mujhe system volume control chahiye",
               blocked: "kaam adhoora reh jata hai", compare: "Us ke paas ye feature hai, mere paas nahi." }
     }) } }] });
   };
@@ -1671,7 +1687,7 @@ test("background research: khud mauzu, knowledge duniya mein, skill sirf tajweez
     assert.match(d.world.knowledge[0].note, /verify karta hai/);
     assert.ok(d.world.knowledge[0].sources[0].url.includes("one.example.com"), "source saath hai");
     assert.match(d.world.diary[0].text, /Background research/, "diary mein izafa");
-    assert.ok(d.world.wishes.some(w => w.key === "khwahish_verify_loop"), "khwahish tajweez bani");
+    assert.ok(d.world.wishes.some(w => w.key === "khwahish_volume"), "khwahish tajweez bani");
     // Skill sirf tajweez: disabled, owner enable kare tabhi chalegi.
     const skills = await (await worker.fetch(req("/skills", { headers: owner }), e)).json();
     const proposed = (skills.skills || []).find(s => s.name === "verify_loop_skill" || s.name === "verify-loop-skill");
@@ -1737,4 +1753,411 @@ test("visual duniya: sitaaray asal data se, live sargarmi, secret bahar", async 
   assert.match(html, /renderWorldVisual/);
   assert.match(html, /wv-stage/);
   assert.match(html, /Aaj ki sargarmi/);
+});
+
+test("casual dost routing: purana kaam, khwahish, mood, adhoori baat (2026-12-13 transcript)", async () => {
+  const e = env();
+  // Purana khatam shuda kaam history mein hai; casual sawal par ye
+  // chal raha nahi kaha jayega aur brain ko bulaya hi nahi jayega.
+  e._mem.tables.episodes.push({ id: 1, command: "VS Code kholo folder testing banao hello.py likho",
+    summary: JSON.stringify({ reply: "Main VS Code khol raha hoon, folder testing bana raha hoon" }),
+    outcome: "done", created_at: new Date().toISOString() });
+  await worker.fetch(req("/memory", { method: "POST", headers: owner,
+    body: JSON.stringify({ kind: "wishlist", key: "khwahish_live_screen",
+      value: JSON.stringify({ text: "mujhe smooth live screen chahiye", blocked: "screen dheere dikhti hai", status: "open" }) }) }), e);
+  await worker.fetch(req("/mood", { method: "POST", headers: owner,
+    body: JSON.stringify({ mood: "shararat" }) }), e);
+  const realFetch = globalThis.fetch;
+  let brainCalls = 0;
+  globalThis.fetch = async () => { brainCalls++;
+    return new Response(JSON.stringify({ choices: [{ message: { content:
+      JSON.stringify({ steps: [], reply: "Bhai, aap ka matlab kya hai? Main VS Code khol raha hoon" }) } }] }),
+      { status: 200, headers: { "content-type": "application/json" } }); };
+  try {
+    const ask = async (command) => (await (await worker.fetch(req("/command", {
+      method: "POST", headers: owner, body: JSON.stringify({ command }) }), e)).json()).plan;
+    let plan = await ask("kya kr raha ha");
+    assert.deepEqual(plan.steps, []);
+    assert.match(plan.reply, /free baitha hoon/);
+    assert.doesNotMatch(plan.reply, /VS Code|testing|hello\.py|Bhai|aap/);
+    plan = await ask("ab");
+    assert.match(plan.reply, /yaar/);
+    assert.doesNotMatch(plan.reply, /Bhai|aap|matlab kya hai|kaam chahte ho/);
+    plan = await ask("kch new chahty ha kya tm");
+    assert.match(plan.reply, /meri khwahish ye hai: mujhe smooth live screen chahiye/);
+    assert.doesNotMatch(plan.reply, /naya kaam chahte ho|Bhai|aap/);
+    plan = await ask("new folder name");
+    assert.match(plan.reply, /Folder ka naam kya rakhna hai yaar/);
+    assert.doesNotMatch(plan.reply, /trial/);
+    plan = await ask("aaj kese moo dha tera");
+    assert.match(plan.reply, /mood Shararat Wala wala hai/);
+    assert.match(plan.reply, /Tumhara mood kaisa hai/);
+    assert.doesNotMatch(plan.reply, /Bhai|aap|matlab kya hai/);
+    assert.equal(brainCalls, 0, "casual sawal brain/LLM tak gaye hi nahi");
+    // Formal lehja guard: brain phir bhi Bhai/aap bole to reply saaf.
+    plan = await ask("koi aam sawal batao");
+    assert.doesNotMatch(plan.reply, /Bhai|aap/);
+    assert.match(plan.reply, /Yaar, tumhara matlab kya hai/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("greeting, duplicate message, stale wish band (2026-12-13 04:16)", async () => {
+  const e = env();
+  const ask = async (command) => (await (await worker.fetch(req("/command", {
+    method: "POST", headers: owner, body: JSON.stringify({ command }) }), e)).json()).plan;
+  for (const g of ["hy", "hi", "hello", "salam"]) {
+    const plan = await ask(g);
+    assert.deepEqual(plan.steps, []);
+    assert.match(plan.reply, /Hy yaar/);
+    assert.doesNotMatch(plan.reply, /Bhai|aap|matlab kya hai/);
+  }
+  // Wohi message alag ref se chand second mein dobara save nahi hota
+  const post = (ref) => worker.fetch(req("/conversation", { method: "POST", headers: owner,
+    body: JSON.stringify({ role: "user", source: "pc", kind: "chat", text: "duplicate-check-xyz", ref }) }), e);
+  await post("job:1:user"); await post("task-9:user");
+  let conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+  assert.equal(conv.messages.filter(m => m.text === "duplicate-check-xyz").length, 1, "duplicate save ruka");
+  // Implemented wish (vision) auto-band, live screen khuli rehti hai
+  await worker.fetch(req("/memory", { method: "POST", headers: owner, body: JSON.stringify({
+    kind: "wishlist", key: "khwahish_vision",
+    value: JSON.stringify({ text: "mujhe screen ko tasveer ki tarah dekhna aur verify loop chahiye", status: "open" }) }) }), e);
+  await worker.fetch(req("/memory", { method: "POST", headers: owner, body: JSON.stringify({
+    kind: "wishlist", key: "khwahish_live_screen",
+    value: JSON.stringify({ text: "mujhe smooth live screen chahiye", status: "open" }) }) }), e);
+  const list = await (await worker.fetch(req("/wishes", { headers: owner }), e)).json();
+  assert.equal(list.wishes.find(w => w.key === "khwahish_vision").status, "done", "stale vision wish band");
+  assert.equal(list.wishes.find(w => w.key === "khwahish_live_screen").status, "open", "live screen abhi khuli");
+  const plan = await ask("kch new chahty ha kya tm");
+  assert.match(plan.reply, /smooth live screen/);
+  assert.doesNotMatch(plan.reply, /tasveer|verify loop/);
+});
+
+test("gold rate research + kr continuation + lite search (2026-12-13 04:22)", async () => {
+  const e = env();
+  const realFetch = globalThis.fetch;
+  const lite = `<a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgold.pk%2F" class='result-link'>Gold Rates in Pakistan</a>
+    <td class='result-snippet'>24K gold per tola rate Pakistan</td>`;
+  let brainCalls = 0;
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes("lite.duckduckgo.com")) return new Response(lite, { status: 200 });
+    if (u.includes("duckduckgo.com/html")) return new Response("blocked", { status: 302 });
+    if (u.includes("gold.pk")) return new Response(
+      "<html><body><main><h1>Gold Rates Pakistan</h1><p>" +
+      "24K gold rate per tola Pakistan today Rs 406,000. ".repeat(10) +
+      "</p></main></body></html>", { status: 200, headers: { "content-type": "text/html" } });
+    brainCalls++;
+    const body = JSON.parse(opts.body);
+    assert.match(body.messages.at(-1).content, /406,000/, "asal page rate brain tak gaya");
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      steps: [], reply: "Yaar Pakistan mein 24K gold aaj per tola Rs 406,000 hai. [Source 1] https://gold.pk/" }) } }] });
+  };
+  try {
+    const ask = async (command) => (await (await worker.fetch(req("/command", {
+      method: "POST", headers: owner, body: JSON.stringify({ command }) }), e)).json()).plan;
+    let plan = await ask("Esa kr k muje gold ka rate bta Pakistan my");
+    assert.match(plan.reply, /per tola Rs 406,000/);
+    assert.match(plan.reply, /gold\.pk/);
+    assert.doesNotMatch(plan.reply, /Bhai|Searching|thodi der mein|nahi mil sakin/);
+    plan = await ask("kr");
+    assert.match(plan.reply, /per tola Rs 406,000/, "kr = pichla gold rate wala kaam");
+    assert.doesNotMatch(plan.reply, /Bhai|matlab kya/);
+    plan = await ask("ab dekh");
+    assert.match(plan.reply, /per tola/, "ab dekh bhi continuation hai");
+    assert.ok(brainCalls >= 3);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("gemini grounding: gold rate asal source ke saath, DDG block ho tab bhi", async () => {
+  const e = env(); e.GEMINI_API_KEY = "gemini-secret";
+  const realFetch = globalThis.fetch;
+  const geminiReqs = [], brainPrompts = [];
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes("generativelanguage.googleapis.com")) {
+      geminiReqs.push({ u, opts, body: JSON.parse(opts.body) });
+      return Response.json({ candidates: [{
+        content: { parts: [{ text: "Yaar 13 December 2026 ko Pakistan mein 24k gold per tola Rs 445,000 hai." }] },
+        groundingMetadata: {
+          webSearchQueries: ["gold rate Pakistan today per tola"],
+          groundingChunks: [
+            { web: { uri: "https://gold.pk/", title: "Gold Rates Pakistan" } },
+            { web: { uri: "https://gold.pk/", title: "duplicate" } },
+            { web: { uri: "https://example.com/gold", title: "Example Gold" } },
+          ],
+        },
+      }] });
+    }
+    if (u.includes("duckduckgo")) return new Response("blocked", { status: 403 });
+    brainPrompts.push(JSON.parse(opts.body).messages.at(-1).content);
+    // Brain link bhool jaye to bhi source lazmi jurna chahiye.
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      steps: [], reply: "Yaar 13 December 2026 ko Pakistan mein 24k gold per tola Rs 445,000 hai." }) } }] });
+  };
+  try {
+    const r = await (await worker.fetch(req("/command", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({ command: "Esa kr k muje gold ka rate bta Pakistan my" }) }), e)).json();
+    assert.equal(r.ok, true);
+    assert.equal(r.searched, true);
+    assert.equal(r.search_provider, "gemini_grounding");
+    assert.match(r.plan.reply, /per tola Rs 445,000/);
+    assert.match(r.plan.reply, /Source: Gold Rates Pakistan — https:\/\/gold\.pk\//,
+      "source link lazmi, brain bhoolay tab bhi");
+    assert.doesNotMatch(r.plan.reply, /thodi dair baad/);
+    assert.equal(geminiReqs.length, 1);
+    assert.match(geminiReqs[0].u, /models\/gemini-2\.5-flash:generateContent/);
+    assert.equal(geminiReqs[0].opts.headers["x-goog-api-key"], "gemini-secret");
+    assert.deepEqual(geminiReqs[0].body.tools, [{ google_search: {} }]);
+    const prompt = geminiReqs[0].body.contents[0].parts[0].text;
+    assert.match(prompt, /gold rate Pakistan today per tola 24k price/);
+    assert.match(prompt, /unit.*currency aur tareekh lazmi/);
+    assert.match(brainPrompts[0], /Gemini Google Search grounding/);
+    assert.match(brainPrompts[0], /445,000/);
+    assert.match(brainPrompts[0], /\[Source 1\] Gold Rates Pakistan — https:\/\/gold\.pk\//);
+    assert.match(brainPrompts[0], /unit, tareekh aur source lazmi/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("gemini grounding fail: imandaar wajah, jhoota wada aur invent number nahi", async () => {
+  const e = env(); e.GEMINI_API_KEY = "gemini-secret";
+  const realFetch = globalThis.fetch;
+  let brainCalls = 0;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("generativelanguage.googleapis.com"))
+      return new Response("quota", { status: 429 });
+    if (u.includes("duckduckgo")) return new Response("blocked", { status: 403 });
+    brainCalls++;
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      steps: [], reply: "invented Rs 999,999" }) } }] });
+  };
+  try {
+    const r = await (await worker.fetch(req("/command", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({ command: "gold ka rate batao Pakistan mein" }) }), e)).json();
+    assert.equal(r.ok, true);
+    assert.equal(r.search_provider, null);
+    assert.match(r.plan.reply, /quota is waqt khatam hai/);
+    assert.match(r.plan.reply, /verify nahi kar saka/);
+    assert.match(r.plan.reply, /Andaza laga kar ghalat number/);
+    assert.doesNotMatch(r.plan.reply, /thodi dair baad|999,999|Rs \d/);
+    assert.equal(brainCalls, 0, "search fail par brain se rate invent nahi karwaya");
+    // Source ke baghair grounding jawab bhi verified nahi mana jata.
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("generativelanguage.googleapis.com"))
+        return Response.json({ candidates: [{
+          content: { parts: [{ text: "Gold per tola Rs 111,111 hai." }] },
+          groundingMetadata: { webSearchQueries: ["gold"], groundingChunks: [] },
+        }] });
+      return new Response("blocked", { status: 403 });
+    };
+    const s = await worker.fetch(req("/search?q=gold+rate+Pakistan", { headers: owner }), e);
+    assert.equal(s.status, 502);
+    assert.equal((await s.json()).gemini_error, "grounding_no_sources");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("roman urdu price routing: sona/dollar/petrol/mausam/bitcoin research chalata hai", async () => {
+  const e = env(); e.GEMINI_API_KEY = "gemini-secret";
+  const realFetch = globalThis.fetch;
+  const geminiPrompts = [];
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes("generativelanguage.googleapis.com")) {
+      geminiPrompts.push(JSON.parse(opts.body).contents[0].parts[0].text);
+      return Response.json({ candidates: [{
+        content: { parts: [{ text: "Yaar taaza maloomat source se mil gayi, tareekh aur unit ke saath." }] },
+        groundingMetadata: { webSearchQueries: ["q"],
+          groundingChunks: [{ web: { uri: "https://example.com/rate", title: "Rate Source" } }] },
+      }] });
+    }
+    if (u.includes("duckduckgo")) return new Response("blocked", { status: 403 });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      steps: [], reply: "Yaar taaza maloomat mil gayi." }) } }] });
+  };
+  try {
+    const cases = [
+      ["sonay ka bhao batao", /gold rate Pakistan today per tola 24k/],
+      ["dollar kitne ka hai aaj", /USD to PKR exchange rate today/],
+      ["petrol ki qeemat batao", /petrol diesel price Pakistan today per litre/],
+      ["bitcoin ki price kya hai", /Bitcoin price today USD/],
+      ["aaj mausam kaisa hai Lahore mein", /mausam/],
+      ["chaandi ka rate batao", /silver rate Pakistan today per tola/],
+    ];
+    for (const [command, queryRe] of cases) {
+      const before = geminiPrompts.length;
+      const r = await (await worker.fetch(req("/command", {
+        method: "POST", headers: owner, body: JSON.stringify({ command }) }), e)).json();
+      assert.equal(r.search_provider, "gemini_grounding", command);
+      assert.equal(geminiPrompts.length, before + 1, command + " par research chala");
+      assert.match(geminiPrompts.at(-1), queryRe, command);
+      assert.match(r.plan.reply, /example\.com\/rate/, command + " source saath");
+    }
+  } finally { globalThis.fetch = realFetch; }
+});
+
+// --- Remote UI bundle endpoints (docs/REMOTE_UI.md) ---
+const UI_FILES = ["index.html", "bridge.js", "live-call.js", "perf.js", "fonts.css"];
+const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+function crc32(buf) {
+  let table = crc32.table;
+  if (!table) {
+    table = crc32.table = Array.from({ length: 256 }, (_, n) => {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      return c >>> 0;
+    });
+  }
+  let crc = 0xffffffff;
+  for (const b of buf) crc = table[(crc ^ b) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+// Asal stored (bina compression) zip, taake Worker ka central-directory
+// parse asal bytes par test ho, koi nakli shortcut nahi.
+function makeZip(entries) {
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(entries)) {
+    const nameBuf = Buffer.from(name), data = Buffer.from(text), crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nameBuf.length, 26);
+    locals.push(local, nameBuf, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6); central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28); central.writeUInt32LE(offset, 42);
+    centrals.push(central, nameBuf);
+    offset += 30 + nameBuf.length + data.length;
+  }
+  const cdSize = centrals.reduce((n, b) => n + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(Object.keys(entries).length, 8);
+  eocd.writeUInt16LE(Object.keys(entries).length, 10);
+  eocd.writeUInt32LE(cdSize, 12); eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...centrals, eocd]);
+}
+function uiPublishBody(version, opts = {}) {
+  const entries = {};
+  for (const name of UI_FILES) entries[name] = "<!-- " + name + " v" + version + " -->";
+  if (opts.zipExtra) entries[opts.zipExtra] = "mana file";
+  const bundle = makeZip(entries);
+  const files = {};
+  for (const name of UI_FILES) {
+    const data = Buffer.from(entries[name]);
+    files[name] = { sha256: sha256(data), size: data.length };
+  }
+  if (opts.manifestExtra) files[opts.manifestExtra] = { sha256: sha256("x"), size: 1 };
+  const manifest = {
+    schema: 1, ui_version: version, min_app_version: "0.2.3", min_backend_api: 1,
+    disabled: !!opts.disabled,
+    bundle: { file: "bundle.zip", sha256: sha256(bundle), size: bundle.length },
+    files,
+  };
+  if (opts.tamperHash) manifest.bundle.sha256 = "0".repeat(64);
+  const body = {
+    manifest,
+    manifest_text: JSON.stringify(manifest, null, 2),
+    signature: "fake-minisign-signature-v" + version,
+    bundle_base64: opts.noBundle ? "" : bundle.toString("base64"),
+  };
+  return { body, bundle, manifest };
+}
+const publishUi = (e, body, headers = owner) =>
+  worker.fetch(req("/ui/publish", { method: "POST", headers, body: JSON.stringify(body) }), e);
+
+test("ui bundle: kuch publish na ho to manifest/sig/bundle 404 JSON", async () => {
+  const e = env();
+  for (const path of ["/ui/manifest.json", "/ui/manifest.json.sig", "/ui/1/bundle.zip"]) {
+    const r = await worker.fetch(req(path), e);
+    assert.equal(r.status, 404, path);
+    assert.match(r.headers.get("content-type"), /application\/json/);
+    assert.equal((await r.json()).ok, false);
+  }
+});
+
+test("ui bundle: publish owner token ke baghair nahi hota", async () => {
+  const e = env();
+  const { body } = uiPublishBody(1);
+  assert.equal((await publishUi(e, body, { "Content-Type": "application/json" })).status, 401);
+  assert.equal((await publishUi(e, body,
+    { Authorization: "Bearer wrong-token", "Content-Type": "application/json" })).status, 401);
+  assert.equal((await worker.fetch(req("/ui/manifest.json"), e)).status, 404);
+});
+
+test("ui bundle: publish aur serve roundtrip, headers aur purana version", async () => {
+  const e = env();
+  const v1 = uiPublishBody(1);
+  const pub = await publishUi(e, v1.body);
+  assert.equal(pub.status, 200);
+  assert.equal((await pub.json()).ui_version, 1);
+  // Wohi publish dobara idempotent hai.
+  assert.equal((await (await publishUi(e, v1.body)).json()).idempotent, true);
+
+  const man = await worker.fetch(req("/ui/manifest.json"), e);
+  assert.equal(man.status, 200);
+  assert.match(man.headers.get("content-type"), /application\/json/);
+  assert.equal(man.headers.get("cache-control"), "no-cache");
+  assert.equal(await man.text(), v1.body.manifest_text); // sign shuda exact bytes
+
+  const sig = await worker.fetch(req("/ui/manifest.json.sig"), e);
+  assert.equal(sig.status, 200);
+  assert.match(sig.headers.get("content-type"), /text\/plain/);
+  assert.equal(sig.headers.get("cache-control"), "no-cache");
+  assert.equal(await sig.text(), v1.body.signature);
+
+  const zip = await worker.fetch(req("/ui/1/bundle.zip"), e);
+  assert.equal(zip.status, 200);
+  assert.equal(zip.headers.get("content-type"), "application/zip");
+  assert.match(zip.headers.get("cache-control"), /immutable/);
+  assert.deepEqual(Buffer.from(await zip.arrayBuffer()), v1.bundle);
+
+  // Naya version manifest mein aata hai, purana bundle apni URL par rehta hai.
+  const v2 = uiPublishBody(2);
+  assert.equal((await publishUi(e, v2.body)).status, 200);
+  assert.equal((await (await worker.fetch(req("/ui/manifest.json"), e)).json()).ui_version, 2);
+  assert.equal((await worker.fetch(req("/ui/1/bundle.zip"), e)).status, 200);
+  // Wohi version badlay content ke saath aur peeche wala version dono 409.
+  assert.equal((await publishUi(e, uiPublishBody(2, { disabled: true }).body)).status, 409);
+  const e2 = env();
+  await publishUi(e2, uiPublishBody(5).body);
+  assert.equal((await publishUi(e2, uiPublishBody(3).body)).status, 409);
+});
+
+test("ui bundle: hash mismatch aur indicator mana hai", async () => {
+  const e = env();
+  const bad = await publishUi(e, uiPublishBody(1, { tamperHash: true }).body);
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).error, /hash/);
+  // Manifest mein indicator.
+  const inManifest = await publishUi(e, uiPublishBody(1, { manifestExtra: "indicator.html" }).body);
+  assert.equal(inManifest.status, 400);
+  assert.match((await inManifest.json()).error, /indicator/);
+  // Manifest saaf lekin zip ke andar indicator chhupa ho.
+  const inZip = await publishUi(e, uiPublishBody(1, { zipExtra: "indicator.html" }).body);
+  assert.equal(inZip.status, 400);
+  assert.match((await inZip.json()).error, /indicator/);
+  // Kuch bhi store nahi hua.
+  assert.equal((await worker.fetch(req("/ui/manifest.json"), e)).status, 404);
+});
+
+test("ui bundle: kill switch manifest serve hota hai, bundle nahi", async () => {
+  const e = env();
+  assert.equal((await publishUi(e, uiPublishBody(1).body)).status, 200);
+  assert.equal((await publishUi(e, uiPublishBody(2, { disabled: true }).body)).status, 200);
+  const man = await (await worker.fetch(req("/ui/manifest.json"), e)).json();
+  assert.equal(man.ui_version, 2);
+  assert.equal(man.disabled, true);
+  assert.equal((await worker.fetch(req("/ui/2/bundle.zip"), e)).status, 404);
+  assert.equal((await worker.fetch(req("/ui/1/bundle.zip"), e)).status, 200);
+  // Kill switch baghair bundle ke bhi publish ho sakta hai.
+  assert.equal((await publishUi(e, uiPublishBody(3, { disabled: true, noBundle: true }).body)).status, 200);
+  const man3 = await (await worker.fetch(req("/ui/manifest.json"), e)).json();
+  assert.equal(man3.ui_version, 3);
+  assert.equal(man3.disabled, true);
 });

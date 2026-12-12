@@ -271,7 +271,7 @@
     $("#userbubble").textContent = command;
     $("#actPlan").textContent = "";
     $("#actSteps").innerHTML = "";
-    $("#reportBody").textContent = "";
+    $("#reportBody").textContent = "";$("#reportBody").style.display="";
     $("#stopped").classList.remove("show");
     $("#approval").classList.remove("show");
     $("#actLabel").textContent = "Thinking…";
@@ -1106,6 +1106,29 @@ function renderWorldVisual(box,w){
   var convAfter=0,convSig="",historyHiddenUntil=0;
   function renderSyncHistory(msgs){
     var box=$("#syncHistory");if(!box)return;
+    /* Duplicate rok (2026-12-13: har message 2 baar): wohi baat alag
+       id/ref se qareebi waqt mein dobara aye to ek hi dikhe. */
+    var seenMsg={},deduped=[];
+    msgs.forEach(function(m){
+      var key=(m.role||"")+"|"+(m.source||"")+"|"+(m.kind||"")+"|"+
+        String(m.text||"").replace(/\s+/g," ").trim().toLowerCase();
+      var prev=seenMsg[key];
+      if(prev&&Math.abs((m.ts||0)-(prev.ts||0))<600)return;
+      seenMsg[key]=m;deduped.push(m);
+    });
+    msgs=deduped;
+    /* Local activity wala user bubble/report aur synced history ek hi
+       baat do baar dikhate thay: sync mein aa jaye to local chhupa do. */
+    var ub=$("#userbubble"),rb=$("#reportBody");
+    var norm=function(x){return String(x||"").replace(/\s+/g," ").trim().toLowerCase();};
+    if(ub&&norm(ub.textContent)&&msgs.some(function(m){
+      return m.role!=="agent"&&norm(m.text)===norm(ub.textContent);})){
+      var um=$("#usermsg");if(um)um.hidden=true;
+    }
+    if(rb&&norm(rb.textContent)&&msgs.some(function(m){
+      return m.role==="agent"&&norm(m.text)===norm(rb.textContent);})){
+      rb.style.display="none";
+    }
     var sig=msgs.map(function(m){return m.id;}).join(",");
     if(sig===convSig)return;convSig=sig;
     box.innerHTML="";
