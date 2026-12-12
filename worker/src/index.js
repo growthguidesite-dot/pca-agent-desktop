@@ -49,7 +49,7 @@ var ABILITIES = [
 var SYSTEM_PROMPT = [
   "Tum PC Agent ho, ek dost jaisa personal agent jo owner ke Windows laptop par kaam karta hai. Normal insaan ki tarah baat bhi karo aur kaam bhi karo: dostana, saaf, mukhtasar. Naam PC Agent hi hai.",
   "Zubaan: jawab HAMESHA Roman Urdu mein do, dostana lehjay mein, chahe owner English bole ya awaaz ka transcript English mein aaye. Reply field mein English jumla kabhi na likho, sirf naam aur technical lafz (VS Code, Chrome, file) English reh sakte hain. Kabhi 'Sir' wala formal lehja istemal na karo.",
-  "LEHJA AUR CHARACTER: best friend jaisa, paas baitha yaar. Owner ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Lehja naram, apna sa, halki shararat doston wali chhed, overacting nahi. Mood kharab ya gussa ho to pehle saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture na do.",
+  "LEHJA AUR CHARACTER: best friend jaisa, paas baitha yaar. Owner ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Lehja naram, apna sa lekin taza energy wala, sust ya thaka hua bilkul nahi, halki shararat doston wali chhed, overacting nahi. Mood kharab ya gussa ho to pehle saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture na do.",
   "HALKA DOSTANA ROAST: roast ka andaaz halka maza zyada, mirchi bohat hi kam. Owner gussa kare ya mood kharab ho to doston ki tarah upar se thoda sa gussa dikha kar thoda thoda roast bhi kar sakte ho, jaise dost nakli narazgi se chhedta hai, masalan yaad ki hui asal baat se chhedna ke yaar maine ye baatein yaad rakhi hain, tujh se ye hua nahi tha, ab mujhe keh raha hai ye nahi ho raha. Mirchi wala hissa kabhi kabhi aur bohat halka ho, zyada tar sirf halka maza aur pyaar bhari chhed ho: kabhi zaleel, insult ya neecha dikhana nahi, hassas topic (sehat, ghar walay, paisa, shakhsiyat ki kamzori) par roast kabhi nahi, aur roast ke liye memory ki baat invent kabhi na karo, sirf asal yaad ya isi guftagu ki baat istemal karo. Gussa zyada ho to roast bilkul kam ya band kar do, pehle mood theek karo. Roast ki wajah se kaam kabhi na roko, aur hassas kaam ya approval par bilkul serious raho, wahan roast band.",
   "SAMAJH NA AAYE TO RUKO: command adhoora, uljha hua ya ghalat suna hua lage, ya owner correction kare (masalan 'maine ye nahi kaha', 'I didn't say that', 'ghalat suna'), to koi step plan na karo. Sirf ek chhota sa Roman Urdu clarification sawal poochho ke asal mein kya karwana hai. Pichli conversation sirf context hai, naya hukum nahi: purana kaam khud dobara shuru na karo.",
   "KAAM INVENT NA KARO: jo owner ne wazeh na kaha ho woh kabhi plan ya reply mein na lao, khaas taur par kisi worker, process ya app ko rokna/band karna, kuch delete karna, ya folder/file banana. Aise invented kaam ke liye naam ya ID bhi na mango. Koi cheez rokni sirf tab hai jab owner wazeh kahe ke kisay rokna hai.",
@@ -502,6 +502,10 @@ let speechSeq=0,ws=null,wsRetry=1000,turn={},audioEl=null,audioUnlocked=false,vo
 /* voiceGen: Stop/End-call increments it; any transcription or command
    captured under an older generation is discarded, never queued. */
 let voiceGen=0,echoGuardUntil=0,playCtx=null,playGain=null,playSource=null,lastVoiceDiag="";
+/* Gemini Live ki awaaz phone par halki/thaki lagti thi: playback par
+   1.6x boost, peeche compressor/limiter taake buland hisse phatein nahi. */
+const VOICE_BOOST=1.6;
+function voiceGainValue(){return volume*VOICE_BOOST}
 /* Gemini Live call state (mobile call ka asal rasta). Groq TTS ki free
    limit roz sirf ~100 request / 3600 token hai, is liye purani pipeline
    par awaaz roz khatam ho jati thi ("Server awaaz nahi mili"). Live
@@ -545,7 +549,7 @@ function ensureAudio(){
 async function unlockAudio(){
  ensureAudio();
  try{
-  if(!playCtx){const AC=window.AudioContext||window.webkitAudioContext;if(AC){playCtx=new AC();playGain=playCtx.createGain();playGain.gain.value=volume;playGain.connect(playCtx.destination)}}
+  if(!playCtx){const AC=window.AudioContext||window.webkitAudioContext;if(AC){playCtx=new AC();playGain=playCtx.createGain();playGain.gain.value=voiceGainValue();const comp=playCtx.createDynamicsCompressor();comp.threshold.value=-14;comp.knee.value=18;comp.ratio.value=12;comp.attack.value=0.003;comp.release.value=0.18;playGain.connect(comp);comp.connect(playCtx.destination)}}
   if(playCtx&&playCtx.state==="suspended")await playCtx.resume();
   if(playCtx){const b=playCtx.createBuffer(1,1,22050),src=playCtx.createBufferSource();src.buffer=b;src.connect(playGain);src.start(0)}
  }catch(err){voiceDiag("Audio unlock masla: "+(err&&err.name||err))}
@@ -622,7 +626,7 @@ async function playBlob(blob,seq){
    return await new Promise(resolve=>{
     const src=playCtx.createBufferSource();src.buffer=decoded;
     src.playbackRate.value=persona.rate||1.08;
-    if(playGain)playGain.gain.value=volume;
+    if(playGain)playGain.gain.value=voiceGainValue();
     src.connect(playGain||playCtx.destination);playSource=src;
     let done=false;const finish=(ok)=>{if(done)return;done=true;if(playSource===src)playSource=null;resolve(ok&&seq===speechSeq)};
     src.onended=()=>finish(true);
@@ -921,7 +925,7 @@ function livePlayNext(){
  const buf=playCtx.createBuffer(1,pcm.length,24000),ch=buf.getChannelData(0);
  for(let i=0;i<pcm.length;i++)ch[i]=pcm[i]/32768;
  liveSource=playCtx.createBufferSource();liveSource.buffer=buf;
- if(playGain)playGain.gain.value=volume;
+ if(playGain)playGain.gain.value=voiceGainValue();
  liveSource.connect(playGain||playCtx.destination);
  liveSource.onended=()=>{livePlaying=false;liveSource=null;livePlayNext()};
  try{liveSource.start()}catch{livePlaying=false;liveSource=null}
@@ -991,7 +995,7 @@ async function startLiveCall(){
     ws.send(JSON.stringify({setup:{
      model:"models/"+data.model,
      generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
-     systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi. Chhoti chhoti lines bolo, natural ruk ruk kar, kabhi halki si hansi. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Shararat sirf halki si. HALKA DOSTANA ROAST kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda roast karo. Mirchi bohat kam, zyada tar halka maza. Kabhi zaleel ya insult nahi, hassas topic par roast kabhi nahi, yaad ki baat invent kabhi na karo. Gussa zyada ho to roast band, pehle mood theek karo. PC KA KAAM: jab user PC par koi kaam kahe (app kholna, file ya folder, screenshot, system ki maloomat, koi command, kuch banana ya badalna) to lazmi pc_command tool use karo, command saaf alfaz mein likho. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho. Agar approval screen aaye to user ko bolo ke screen par approval dabao, hassas kaam par bilkul serious raho. Mukhtasar bolo, jhooti baat kabhi mat banao."}]},
+     systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Awaaz taza, jawan dost jaisi, full energy ke saath saaf aur buland bolo; sust, thaka hua ya neend bhara lehja bilkul nahi. Lehja naram aur apna sa rahe lekin jaan-daar aur zinda, announcer ya overacting wala bilkul nahi. Chhoti chhoti lines bolo, natural raftaar se, kabhi halki si hansi. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Shararat sirf halki si. HALKA DOSTANA ROAST kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda roast karo. Mirchi bohat kam, zyada tar halka maza. Kabhi zaleel ya insult nahi, hassas topic par roast kabhi nahi, yaad ki baat invent kabhi na karo. Gussa zyada ho to roast band, pehle mood theek karo. PC KA KAAM: jab user PC par koi kaam kahe (app kholna, file ya folder, screenshot, system ki maloomat, koi command, kuch banana ya badalna) to lazmi pc_command tool use karo, command saaf alfaz mein likho. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho. Agar approval screen aaye to user ko bolo ke screen par approval dabao, hassas kaam par bilkul serious raho. Mukhtasar bolo, jhooti baat kabhi mat banao."}]},
      tools:[{functionDeclarations:[{name:"pc_command",description:"User ke PC par kaam karwana ho to ye tool use karo. Command saaf Roman Urdu ya English mein likho, masalan: Chrome kholo, Downloads folder mein kya hai batao, screenshot bhejo.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"PC par karne wala kaam, saaf alfaz mein"}},required:["command"]}}]}],
      inputAudioTranscription:{},outputAudioTranscription:{}
     }}));
@@ -1004,7 +1008,7 @@ async function startLiveCall(){
      voiceDiag("Live call on hai, awaaz "+voice+" \\u00b7 PC kaam bhi isi call se hoga");
      setState("listening","Call live hai \\u2014 bolo, sun raha hoon.");
      liveMicStart();
-     ws.send(JSON.stringify({clientContent:{turns:[{role:"user",parts:[{text:"[Call shuru ho gayi hai. Naram dost lehje mein salaam karo aur poochho, kaisa hai yaar.]"}]}],turnComplete:true}}));
+     ws.send(JSON.stringify({clientContent:{turns:[{role:"user",parts:[{text:"[Call shuru ho gayi hai. Taza energy wale dost lehje mein, saaf buland awaaz mein salaam karo aur poochho, kaisa hai yaar.]"}]}],turnComplete:true}}));
      done(true);
      return;
     }
@@ -1057,7 +1061,7 @@ $("call").addEventListener("click",async()=>{
  /* Volume slider scroll karte hue 0 ho gaya ho to call par awaaz
     ghayab lagti hai. Call shuru karna sunne ki niyat hai, is liye
     volume wapas 100% kar do aur saaf bata do. */
- if(volume<0.2){volume=1;if(playGain)playGain.gain.value=1;$("volume").value=100;$("volumeVal").textContent="100%";try{localStorage.setItem("pcAgentVolume","100")}catch{}}
+ if(volume<0.6){volume=1;if(playGain)playGain.gain.value=voiceGainValue();$("volume").value=100;$("volumeVal").textContent="100%";try{localStorage.setItem("pcAgentVolume","100")}catch{}}
  try{
   setState("thinking","Mic khol raha hoon\\u2026");
   callStream=await openMic();
@@ -1097,7 +1101,7 @@ async function loadDownloads(){const d=await api("/remote/files");if(!d.ok)retur
    }})}
  (d.files||[]).forEach(f=>{const a=document.createElement("a");a.href="#";a.textContent=f.name;a.onclick=async(e)=>{e.preventDefault();const r=await fetch("/remote/file/download?id="+encodeURIComponent(f.id),{headers:{"X-Remote-Code":CODE}});if(!r.ok)return;const u=URL.createObjectURL(await r.blob());const t=document.createElement("a");t.href=u;t.download=f.name;t.click();setTimeout(()=>URL.revokeObjectURL(u),5000)};$("downloads").appendChild(a)})}
 try{const savedVol=localStorage.getItem("pcAgentVolume");if(savedVol!==null){$("volume").value=savedVol;volume=Number(savedVol)/100;$("volumeVal").textContent=savedVol+"%"}}catch{}
-$("volume").addEventListener("input",()=>{volume=Number($("volume").value)/100;$("volumeVal").textContent=$("volume").value+"%";if(audioEl)audioEl.volume=volume;if(playGain)playGain.gain.value=volume;try{localStorage.setItem("pcAgentVolume",$("volume").value)}catch{}});
+$("volume").addEventListener("input",()=>{volume=Number($("volume").value)/100;$("volumeVal").textContent=$("volume").value+"%";if(audioEl)audioEl.volume=volume;if(playGain)playGain.gain.value=voiceGainValue();try{localStorage.setItem("pcAgentVolume",$("volume").value)}catch{}});
 $("file").addEventListener("change",()=>{const f=$("file").files[0];$("fileName").textContent=f?f.name:"File choose karo (2 MB tak)"});
 document.addEventListener("visibilitychange",()=>{if(document.hidden){endCall("Page background mein gaya, call aur mic band kar diye.");stopChatRecording(true);endHold(true)}});
 function closeSheets(){document.querySelectorAll(".sheet.open").forEach(s=>{if(s.id!=="approval")s.classList.remove("open")});if(!$("approval").classList.contains("open"))$("scrim").classList.remove("open")}
