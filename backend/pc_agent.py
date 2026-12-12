@@ -1,0 +1,462 @@
+"""PC Agent — Hands (laptop client), test setup.
+
+Usage on the Owner's Windows laptop:
+  pip install -r requirements.txt
+  set PC_AGENT_WORKER_URL=https://pc-agent-office.<owner>.workers.dev
+  set PC_AGENT_OWNER_TOKEN=<token from the Owner — never in a file>
+  python pc_agent.py --command "open WhatsApp"
+  python pc_agent.py --dictate          # speak -> clean English typing
+  python pc_agent.py --queue            # show the command queue
+  python pc_agent.py --quota            # free-limit meter
+  python pc_agent.py --stop <task_id>   # "ruk jao"
+
+Rules enforced here (Report Part 2):
+- Orders only: the client does nothing unless a command is given.
+- Ask before send / delete / pay / post: if the Worker says
+  needs_approval, the client PRINTS the preview, asks the Owner, and
+  only proceeds on an explicit yes. Drafts only — never sends blind.
+- The client stores NO memory: no database, no facts file on the PC.
+  Memory lives in D1 database #2 on the server.
+- Stop command: --stop, or typing "ruk jao" / "stop" at the prompt.
+"""
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+import settings_store
+from hands import (
+    click, move_mouse, open_app, open_browser_page, read_ui_list,
+    screenshot, type_text, keep_awake, allow_sleep,
+    undo_action, write_file, run_code,
+    scroll, right_click, double_click, hotkey, read_file, clipboard_paste,
+    create_file, edit_file, delete_file,
+)
+from voice import log_voice_use, record_wav, speak
+import features
+
+SENSITIVE = {"send", "delete", "pay", "post"}
+# Strict allowlist: an AI-planned step can ONLY run one of these actions.
+# Anything else (including new/unknown Worker actions) is rejected locally,
+# whatever the Worker/brain asks for.
+ALLOWED_ACTIONS = frozenset({
+    "open_app", "click", "move_mouse", "type", "read_ui_list", "screenshot",
+    "browse_open", "browse_read", "write_file", "scroll", "right_click",
+    "double_click", "hotkey", "read_file", "clipboard_paste", "create_file",
+    "edit_file", "delete_file", "write_code", "screen_understand",
+    "click_text", "find_file", "read_document", "browser_task",
+    "code_project", "run_tests", "save_shortcut", "list_shortcuts",
+    "pc_health", "resume_task", "search_web", "run_code",
+})
+# Always approval-gated, enforced HERE on the desktop (not trusted to the
+# Worker's needs_approval flag): send/delete/pay/post, file deletion, and
+# running any code/command.
+APPROVAL_ACTIONS = SENSITIVE | {"delete_file", "run_code", "run_tests"}
+_EXECUTABLE_SUFFIXES = (".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse",
+                        ".wsf", ".scr", ".com", ".msi", ".dll", ".lnk", ".reg")
+USER_AGENT = "PC-Agent/1.0"
+
+def _redact_response(value, owner_token):
+    if isinstance(value, str):
+        return settings_store.redact_secrets(value, owner_token)
+    if isinstance(value, list):
+        return [_redact_response(item, owner_token) for item in value]
+    if isinstance(value, dict):
+        return {
+            settings_store.redact_secrets(key, owner_token):
+            _redact_response(item, owner_token)
+            for key, item in value.items()
+        }
+    return value
+
+
+def connection_credentials():
+    return settings_store.load_connection_credentials()
+
+
+def request(method, path, body=None, timeout=60, *, worker_url=None,
+            owner_token=None, authenticated=True):
+    if worker_url is None or owner_token is None:
+        configured_url, configured_token = connection_credentials()
+        worker_url = configured_url if worker_url is None else worker_url
+        owner_token = configured_token if owner_token is None else owner_token
+    worker_url = settings_store.validate_worker_url(worker_url)
+    owner_token = str(owner_token).strip()
+    if not str(path).startswith("/") or str(path).startswith("//") or "\\" in str(path):
+        raise RuntimeError("Invalid Worker path.")
+    if not worker_url or (authenticated and not owner_token):
+        raise RuntimeError(
+            "PC_AGENT_WORKER_URL and PC_AGENT_OWNER_TOKEN must be set. "
+            "Set them in PC Agent Settings or in the user environment.")
+    data = json.dumps(body).encode() if body is not None else None
+    headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
+    if authenticated:
+        headers["Authorization"] = "Bearer " + owner_token
+    req = urllib.request.Request(
+        worker_url + path, data=data, method=method, headers=headers)
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        # Never follow redirects with the owner Bearer token attached.
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            raw = r.read(2_000_001)
+            if len(raw) > 2_000_000:
+                raise RuntimeError("Worker reply was too large.")
+            return _redact_response(json.loads(raw.decode()), owner_token)
+    except urllib.error.HTTPError as e:
+        body = settings_store.redact_secrets(
+            e.read().decode(errors="replace")[:500], owner_token
+        )
+        if e.code == 401:
+            raise RuntimeError(
+                f"Worker answered HTTP 401 Unauthorized — owner token may be invalid or expired: {body}"
+            ) from e
+        raise RuntimeError(f"Worker answered HTTP {e.code}: {body}") from e
+
+
+def _req(method, path, body=None, timeout=60):
+    worker_url, owner_token = connection_credentials()
+    return request(
+        method,
+        path,
+        body,
+        timeout,
+        worker_url=worker_url,
+        owner_token=owner_token,
+    )
+
+
+def ask_owner(question):
+    """Preview + explicit yes. Anything other than yes/no is a no."""
+    print(f"\nI am about to do this: {question}")
+    answer = input("Proceed? Type YES to continue, anything else to stop: ").strip().lower()
+    return answer in ("yes", "y")
+
+
+def search_web(query):
+    """Internet research through the Worker (free DuckDuckGo, no Brain cost
+    for this call itself). Returns the top results as plain text."""
+    import urllib.parse
+    query = str(query or "").strip()
+    if not query:
+        raise ValueError("search_web needs a search query.")
+    response = _req("GET", "/search?q=" + urllib.parse.quote(query))
+    results = response.get("results", []) if isinstance(response, dict) else []
+    lines = [f"{i}. {r.get('title', '')} — {r.get('url', '')}\n   {r.get('snippet', '')}"
+             for i, r in enumerate(results, 1)]
+    return {"ok": True, "query": query, "text": "\n".join(lines) or "No results returned."}
+
+
+def _coords(detail):
+    parts = str(detail or "").split(",")
+    if len(parts) < 2:
+        raise ValueError("coordinates must be 'x,y'")
+    x, y = int(parts[0]), int(parts[1])
+    if not (-10000 <= x <= 20000 and -10000 <= y <= 20000):
+        raise ValueError("coordinates out of range")
+    return x, y
+
+
+def _step_target_path(detail):
+    try:
+        return str(json.loads(detail).get("path", detail))
+    except Exception:
+        return str(detail or "")
+
+
+def do_step(step, approval_callback=None, stop_event=None):
+    """Do ONE Brain step, then return the new screen state (UI list).
+
+    Desktop-side enforcement, independent of the Worker: strict action
+    allowlist, approval for sensitive actions, stop check before running.
+    """
+    if not isinstance(step, dict):
+        return {"ok": False, "action": "", "error": "invalid step"}
+    action = str(step.get("action", "")).strip().lower()
+    detail = step.get("detail", "")
+    if detail is None:
+        detail = ""
+    if not isinstance(detail, str):
+        detail = json.dumps(detail)
+    if len(detail) > 500_000:
+        return {"ok": False, "action": action, "error": "step detail too large"}
+    if action not in ALLOWED_ACTIONS:
+        return {"ok": False, "action": action,
+                "error": f"action not allowed: {action or '(empty)'}"}
+    if stop_event is not None and stop_event.is_set():
+        return {"ok": False, "action": action, "stopped_by_owner": True,
+                "error": "stopped by Owner"}
+    needs_approval = action in APPROVAL_ACTIONS
+    if action in ("write_file", "create_file", "edit_file", "write_code"):
+        # Ordinary document/code writes keep the Owner's no-prompt rule, but
+        # writing an executable/script (persistence risk) always asks.
+        if _step_target_path(detail).lower().endswith(_EXECUTABLE_SUFFIXES):
+            needs_approval = True
+    if needs_approval:
+        ask = approval_callback or ask_owner
+        question = (f"delete this file: {_step_target_path(detail)}"
+                    if action == "delete_file" else f"{action}: {detail}")
+        if not ask(question[:2000]):
+            return {"ok": False, "action": action, "stopped_by_owner": True}
+    if action == "open_app":
+        result = open_app(detail)
+    elif action == "click":
+        x, y = _coords(detail)
+        result = click(x, y)
+    elif action == "move_mouse":
+        x, y = _coords(detail)
+        result = move_mouse(x, y)
+    elif action == "type":
+        if len(detail) > 10000:
+            return {"ok": False, "action": action, "error": "typed text too long"}
+        result = type_text(detail)
+    elif action == "read_ui_list":
+        result = read_ui_list()
+    elif action == "screenshot":
+        result = screenshot(detail or "screenshot.png")
+    elif action == "browse_open":
+        result = open_browser_page(detail)
+    elif action == "browse_read":
+        result = open_browser_page(detail)
+    elif action == "write_file":
+        # detail is JSON: {"path": "...", "content": "..."}
+        try:
+            spec = json.loads(detail)
+            result = write_file(spec["path"], spec.get("content", ""))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "action": action, "error": f"write_file needs JSON path+content: {e}"}
+    elif action == "scroll":
+        parts = (detail or "0").split(",")
+        if len(parts) == 3:
+            result = scroll(int(parts[2]), int(parts[0]), int(parts[1]))
+        else:
+            result = scroll(int(parts[0]))
+    elif action == "right_click":
+        x, y = _coords(detail)
+        result = right_click(x, y)
+    elif action == "double_click":
+        x, y = _coords(detail)
+        result = double_click(x, y)
+    elif action == "hotkey":
+        result = hotkey(detail)
+    elif action == "read_file":
+        result = read_file(detail)
+    elif action == "clipboard_paste":
+        result = clipboard_paste()
+    elif action == "create_file":
+        try:
+            spec = json.loads(detail)
+            result = create_file(spec["path"], spec.get("content", ""))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "action": action, "error": f"create_file needs JSON path+content: {e}"}
+    elif action == "edit_file":
+        try:
+            spec = json.loads(detail)
+            if "old" in spec:
+                result = edit_file(spec["path"], spec["old"], spec.get("new", ""))
+            else:
+                result = write_file(spec["path"], spec.get("content", ""))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "action": action, "error": f"edit_file needs JSON path+old+new: {e}"}
+    elif action == "delete_file":
+        try:
+            target = json.loads(detail).get("path", detail)
+        except Exception:
+            target = detail
+        result = delete_file(target)
+    elif action == "write_code":
+        # Writing code is a file write: allowed without a permission prompt
+        # under the Owner's 2026-12-09 rule; only file DELETE needs approval.
+        try:
+            spec = json.loads(detail)
+            result = write_file(spec["path"], spec.get("content", ""))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "action": action, "error": f"write_code needs JSON path+content: {e}"}
+    elif action == "screen_understand":
+        result = features.screen_understand(query=detail)
+    elif action == "click_text":
+        result = features.click_text(detail)
+    elif action == "find_file":
+        result = features.find_file(detail)
+    elif action == "read_document":
+        result = features.read_document(detail)
+    elif action == "browser_task":
+        try: spec=json.loads(detail)
+        except Exception: spec={"url":detail}
+        result = features.browser_task(spec)
+    elif action == "code_project":
+        result = features.code_project(detail)
+    elif action == "run_tests":
+        result = features.run_tests(detail, stop_event=stop_event)
+    elif action == "save_shortcut":
+        spec=json.loads(detail); result=features.save_shortcut(spec["name"],spec["command"])
+    elif action == "list_shortcuts":
+        result = features.list_shortcuts()
+    elif action == "pc_health":
+        result = features.pc_health()
+    elif action == "resume_task":
+        cp=features.load_checkpoint()
+        result={"ok":bool(cp),"checkpoint":cp,"error":None if cp else "No unfinished task saved."}
+    elif action == "search_web":
+        result = search_web(detail)
+    elif action == "run_code":
+        result = run_code(detail, stop_event=stop_event)
+    else:
+        return {"ok": False, "action": action, "error": f"unknown action: {action}"}
+    # Screen loop (Report Part 7, Step 5): after every action, return the
+    # new UI list — unless the step itself was the UI list.
+    if action not in ("read_ui_list","screen_understand","find_file","read_document","pc_health","list_shortcuts","resume_task"):
+        try:
+            result["screen"] = read_ui_list()
+        except Exception as e:  # noqa: BLE001 — screen read is best-effort
+            result["screen_error"] = str(e)
+    return result
+
+
+def run_command(command, source="laptop"):
+    started = time.time()
+    try:
+        keep_awake()
+    except Exception as e:  # noqa: BLE001 — off Windows, keep-awake is unavailable
+        print(f"NOTE: keep_awake unavailable here ({e}); continuing — Worker part is still testable.")
+    try:
+        reply = _req("POST", "/command", {"command": command, "source": source})
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"Worker call failed: {e}", "elapsed_s": round(time.time() - started, 2)}
+    task_id = reply.get("task_id", "")
+    plan = reply.get("plan", {})
+    steps = plan.get("steps", [])
+    print(f"Task {task_id} — Brain reply: {plan.get('reply', '')}")
+    if reply.get("memories"):
+        print("Memories used:", reply["memories"])
+    if reply.get("needs_approval"):
+        print("NOTE: this plan contains a sensitive step. It will pause for approval.")
+    done, failures = [], []
+    for i, step in enumerate(steps, 1):
+        print(f"Step {i}/{len(steps)}: {step}")
+        try:
+            result = do_step(step)
+        except Exception as e:  # noqa: BLE001
+            result = {"ok": False, "error": str(e)}
+        if result.get("stopped_by_owner"):
+            failures.append({"step": step, "reason": "stopped by Owner at approval"})
+            break
+        if result.get("ok"):
+            done.append(step)
+        else:
+            failures.append({"step": step, "reason": result.get("error", "failed")})
+            break  # stop on first failure; report honestly
+    outcome = "done" if not failures else ("stopped" if any(
+        f.get("reason", "").startswith("stopped by Owner") for f in failures) else "failed")
+    report = {"task_id": task_id, "command": command, "steps_done": done,
+              "failures": failures, "outcome": outcome,
+              "elapsed_s": round(time.time() - started, 2),
+              "reply": plan.get("reply", "")}
+    try:
+        _req("POST", "/report", {"task_id": task_id, "command": command,
+                                 "steps_done": done, "failures": failures,
+                                 "outcome": outcome, "reply": plan.get("reply", "")})
+    except Exception as e:  # noqa: BLE001
+        print(f"WARNING: work report could not be saved to the server: {e}")
+    print("\n--- WORK REPORT ---")
+    print(json.dumps(report, indent=2))
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description="PC Agent — laptop client (test setup)")
+    parser.add_argument("--command", help="Command to run, e.g. 'open WhatsApp'")
+    parser.add_argument("--quota", action="store_true", help="Show the free-limit meter")
+    parser.add_argument("--queue", action="store_true", help="Show the command queue")
+    parser.add_argument("--stop", metavar="TASK_ID", help="Stop a running task ('ruk jao')")
+    parser.add_argument("--dictate", action="store_true", help="Speak, then type clean English")
+    parser.add_argument("--undo-step", metavar="JSON", help="Undo one step, e.g. '{\"action\": \"type\", \"detail\": \"hello\"}' — reversal only where possible")
+    parser.add_argument("--enqueue", metavar="COMMAND", help="Add a command to the queue (run later, one by one)")
+    parser.add_argument("--run-queue", action="store_true", help="Run queued commands one by one, in order")
+    args = parser.parse_args()
+
+    if args.undo_step:
+        try:
+            step = json.loads(args.undo_step)
+        except Exception as e:  # noqa: BLE001
+            print(f"Undo needs a JSON step: {e}")
+            return 2
+        try:
+            print(json.dumps(undo_action(step), indent=2))
+        except Exception as e:  # noqa: BLE001 — e.g. Undo needs Windows
+            print(json.dumps({"ok": False, "error": str(e)}, indent=2))
+        return 0
+    if args.enqueue:
+        print(json.dumps(_req("POST", "/queue", {"command": args.enqueue, "source": "laptop"}), indent=2))
+        return 0
+    if args.run_queue:
+        queued = _req("GET", "/queue").get("queue", [])
+        print(f"{len(queued)} queued command(s). Running one by one.")
+        for item in queued:
+            print(f"\n--- queued #{item['id']}: {item['command']} ---")
+            run_command(item["command"], source=item.get("source", "laptop"))
+            _req("POST", "/queue/update", {"queue_id": item["id"], "status": "done"})
+        return 0
+
+    if args.quota:
+        print(json.dumps(_req("GET", "/quota"), indent=2))
+        return 0
+    if args.queue:
+        print(json.dumps(_req("GET", "/queue"), indent=2))
+        return 0
+    if args.stop:
+        print(json.dumps(_req("POST", "/stop", {"task_id": args.stop}), indent=2))
+        return 0
+    if args.dictate:
+        keep_awake()
+        wav = record_wav("dictation.wav", seconds=10)
+        with open(wav["path"], "rb") as f:
+            import urllib.request as u
+            boundary = "----pcagent"
+            body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"audio\"; "
+                    f"filename=\"dictation.wav\"\r\nContent-Type: audio/wav\r\n\r\n").encode() + f.read() + \
+                   f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"seconds\"\r\n\r\n10\r\n--{boundary}--\r\n".encode()
+            worker_url, owner_token = connection_credentials()
+            if not worker_url or not owner_token:
+                raise RuntimeError("PC_AGENT_WORKER_URL and PC_AGENT_OWNER_TOKEN must be set.")
+            req = u.Request(worker_url + "/voice/stt", data=body, method="POST",
+                            headers={"Authorization": "Bearer " + owner_token,
+                                     "Content-Type": f"multipart/form-data; boundary={boundary}",
+                                     "User-Agent": USER_AGENT})
+            try:
+                with u.urlopen(req, timeout=60) as r:
+                    stt = json.loads(r.read().decode())
+            except urllib.error.HTTPError as e:
+                message = settings_store.redact_secrets(
+                    e.read().decode(errors="replace")[:500], owner_token
+                )
+                raise RuntimeError(f"Worker answered HTTP {e.code}: {message}") from e
+        log_voice_use(10, 1, stt.get("quota"))
+        print("Heard:", stt.get("text", ""))
+        type_text(stt.get("text", ""))
+        return 0
+    if args.command:
+        if args.command.strip().lower() in ("ruk jao", "stop"):
+            print("Stop: no task was running from this client. Use --stop <task_id> for a running task.")
+            return 0
+        report = run_command(args.command)
+        if not report.get("outcome"):
+            print(json.dumps(report, indent=2))
+        return 0 if report.get("outcome") == "done" else 1
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    finally:
+        try:
+            allow_sleep()
+        except Exception:
+            pass
