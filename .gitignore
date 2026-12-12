@@ -1,0 +1,20 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+dist/
+build/
+src-tauri/binaries/*.exe
+*.spec.bak
+voice/
+.dev.vars
+.dev.vars.*
+.wrangler/
+# Decoded from assets-base64/ by scripts/decode_assets.py (UTF-8-only push)
+src/fonts/*.ttf
+src-tauri/icons/icon.png
+src-tauri/icons/icon.ico
