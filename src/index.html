@@ -96,7 +96,14 @@
   }
   .chathead svg{width:18px; height:18px; color:var(--cyan); filter:drop-shadow(0 0 5px rgba(0,229,255,.7))}
   .chathead .livedot{margin-left:auto}
-  .chatlog{flex:0 1 auto; height:min(48vh,480px); overflow-y:auto; padding:18px; min-height:180px}
+  .chatlog{flex:1 1 auto; overflow-y:auto; padding:18px; min-height:0;
+    scrollbar-width:thin; scrollbar-color:transparent transparent}
+  .chatlog:hover{scrollbar-color:#26365C transparent}
+  .chatlog::-webkit-scrollbar,.centre::-webkit-scrollbar,.setbody::-webkit-scrollbar,.subnav::-webkit-scrollbar{width:6px}
+  .chatlog::-webkit-scrollbar-thumb,.centre::-webkit-scrollbar-thumb,.setbody::-webkit-scrollbar-thumb,.subnav::-webkit-scrollbar-thumb{background:transparent; border-radius:6px}
+  .chatlog:hover::-webkit-scrollbar-thumb,.centre:hover::-webkit-scrollbar-thumb,.setbody:hover::-webkit-scrollbar-thumb,.subnav:hover::-webkit-scrollbar-thumb{background:#26365C}
+  .centre,.setbody,.subnav{scrollbar-width:thin; scrollbar-color:transparent transparent}
+  .centre:hover,.setbody:hover,.subnav:hover{scrollbar-color:#26365C transparent}
   .chatempty{color:var(--faint); font-size:15px; line-height:1.55; display:flex; gap:10px; align-items:flex-start}
   .chatempty svg{width:19px; height:19px; margin-top:2px; color:var(--faint); flex:none}
   .msg{display:flex; margin-bottom:12px}
@@ -105,7 +112,7 @@
     max-width:88%; background:var(--panel2); border:1px solid var(--line); color:var(--text);
     padding:9px 13px; border-radius:14px 14px 4px 14px; font-size:15px; line-height:1.4;
   }
-  .side .cmdbox{width:auto; margin:0 14px 14px; flex:none}
+  .side .cmdbox{width:auto; margin:auto 14px 14px; flex:none}
   .chat-actions{
     flex:none; display:flex; gap:8px; padding:12px 14px; border-bottom:1px solid var(--line); background:var(--panel2);
   }
@@ -225,8 +232,8 @@
 
   /* ---------- command box — single line: [mic] [text] [send] ---------- */
   .cmdbox{
-    margin-top:26px; width:min(620px,100%); background:var(--panel);
-    border:1px solid var(--line); border-radius:14px; padding:8px 10px;
+    margin-top:auto; width:min(620px,100%); background:var(--panel2);
+    border:1px solid var(--line); border-radius:26px; padding:6px 8px;
     display:flex; flex-direction:column; transition:border-color .2s, box-shadow .2s;
   }
   .cmdbox:focus-within{border-color:rgba(0,229,255,.55); box-shadow:0 0 18px rgba(0,229,255,.14)}
@@ -242,12 +249,17 @@
     width:42px; height:42px; min-width:42px; min-height:42px; padding:0;
     border-radius:50%; display:grid; place-items:center; flex:none; align-self:center;
   }
-  .sendbtn,.btn-stop{
-    height:42px; padding:0 18px; border-radius:999px; flex:none; align-self:center;
-    font-weight:700; font-size:15px;
+  /* ChatGPT-style: ONE small round button. Arrow = send, square = stop
+     while a task runs. Never two big buttons side by side. */
+  .sendbtn{
+    width:36px; height:36px; min-width:36px; min-height:36px; padding:0;
+    border-radius:50%; flex:none; align-self:center; display:grid; place-items:center;
   }
-  .btn-stop{color:#fff; background:var(--red); border:1px solid var(--red)}
-  .sendbtn:disabled,.btn-stop:disabled,.btn-approve:disabled,.btn-reject:disabled{opacity:.45; pointer-events:none}
+  .sendbtn .stop-ic{display:none; width:15px; height:15px}
+  .sendbtn.stopping{background:#fff; color:#111; box-shadow:none}
+  .sendbtn.stopping .send-ic{display:none}
+  .sendbtn.stopping .stop-ic{display:block}
+  .sendbtn:disabled,.btn-approve:disabled,.btn-reject:disabled{opacity:.45; pointer-events:none}
   .micbtn{color:var(--cyan); border:1px solid var(--line); background:var(--panel2)}
   .micbtn svg{width:17px; height:17px; filter:drop-shadow(0 0 5px rgba(0,229,255,.8))}
   .micbtn.live{color:#fff;background:#be123c;border-color:var(--red); animation:pulse 1.2s infinite}
@@ -255,7 +267,7 @@
     background:linear-gradient(135deg,#0284c7,#06b6d4); color:#fff;
     box-shadow:0 0 10px rgba(0,229,255,.28);
   }
-  .sendbtn svg{width:17px; height:17px; transform:translateX(1px)}
+  .sendbtn .send-ic{width:18px; height:18px}
   .sendbtn:active{transform:scale(.94)}
   .sendbtn:hover,.micbtn:hover{filter:brightness(1.12)}
 
@@ -470,9 +482,8 @@
       <button class="iconbtn" id="btnPhone" aria-label="Phone remote" title="Phone remote">
         <svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.8 18.6h2.4"/></svg>
       </button>
-      <button class="iconbtn" id="btnMute" aria-label="Sound on or off" title="Sound">
-        <svg class="ic" viewBox="0 0 24 24" id="sndOn"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.8a7.6 7.6 0 0 1 0 10.4"/></svg>
-        <svg class="ic" viewBox="0 0 24 24" id="sndOff" style="display:none"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></svg>
+      <button class="iconbtn" id="btnMute" aria-label="Sound on or off" title="Sound" aria-pressed="false">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path id="sndWaves" d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.8a7.6 7.6 0 0 1 0 10.4"/><path id="sndCross" d="m16 9.5 5 5M21 9.5l-5 5" style="display:none"/></svg>
       </button>
     </header>
 
@@ -576,9 +587,9 @@
                 <svg class="ic" viewBox="0 0 24 24"><rect x="9" y="2.8" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.8 21h6.4"/></svg>
               </button>
               <textarea id="cmdinput" rows="1" placeholder="Command likho… (Enter = Send)" aria-label="Command"></textarea>
-              <button type="button" class="btn-stop" id="btnStop" hidden>Stop</button>
-              <button type="submit" class="sendbtn" id="btnSend" aria-label="Send command" title="Send">Send
-                <svg class="ic" viewBox="0 0 24 24"><path d="M21 3 10.2 13.8M21 3l-6.8 18-3.4-7.2L3.6 10.4 21 3Z"/></svg>
+              <button type="submit" class="sendbtn" id="btnSend" aria-label="Send command" title="Send">
+                <svg class="ic send-ic" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
+                <svg class="ic stop-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>
               </button>
             </div>
           </form>
@@ -676,8 +687,8 @@
             </div>
             <div class="srow">
               <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M5 20.5c.8-3.6 3.6-5.4 7-5.4s6.2 1.8 7 5.4"/></svg>
-              <div class="grow"><b>Voice character</b><small id="personaStatus">Mood, lehja aur awaaz</small></div>
-              <select class="sel" id="personaSelect" aria-label="Voice character"><option value="jarvis">Calm Jarvis</option><option value="dost">Friendly dost</option><option value="manager">Strict manager</option><option value="funny">Funny</option><option value="serious">Serious</option><option value="teacher">Teacher</option></select>
+              <div class="grow"><b>Voice character</b><small id="personaStatus">Dost wala lehja, halki shararat aur roast on hai</small></div>
+              <select class="sel" id="personaSelect" aria-label="Voice character"><option value="jarvis">Daniel awaaz</option><option value="dost">Hannah awaaz</option><option value="manager">Troy awaaz</option><option value="funny">Austin awaaz</option><option value="serious">Diana awaaz</option><option value="teacher">Autumn awaaz</option></select>
             </div>
             <div class="srow">
               <svg class="ic" viewBox="0 0 24 24"><path d="M13 3 4.5 13.5H11L9.8 21 18.5 10H12L13 3Z"/></svg>
@@ -818,8 +829,9 @@
   var muted = false;
   $("#btnMute").addEventListener("click", function(){
     muted = !muted;
-    $("#sndOn").style.display = muted ? "none" : "";
-    $("#sndOff").style.display = muted ? "" : "none";
+    $("#sndWaves").style.display = muted ? "none" : "";
+    $("#sndCross").style.display = muted ? "" : "none";
+    this.setAttribute("aria-pressed", muted ? "true" : "false");
     this.classList.toggle("off", muted);
     toast(muted ? "Sound off" : "Sound on");
   });

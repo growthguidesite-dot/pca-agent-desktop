@@ -673,6 +673,14 @@ test("brain: invented worker-stop blocked, [natija] never leaks, Roman Urdu clar
     assert.ok(!system.includes("Owner English bole to English"), "no English exception");
     assert.match(system, /SAMAJH NA AAYE TO RUKO/);
     assert.match(system, /KAAM INVENT NA KARO/);
+    assert.match(system, /yaar, tum, tujhe keh kar bulao/, "brain: dost wala lehja PC aur mobile dono par");
+    assert.match(system, /HALKA DOSTANA ROAST/, "brain: halka dostana roast");
+    assert.match(system, /halka maza zyada, mirchi bohat hi kam/, "roast level: maza zyada, mirchi bohat kam");
+    assert.match(system, /kabhi zaleel, insult ya neecha dikhana nahi/, "roast hadd: zaleel nahi");
+    assert.match(system, /hassas topic.*roast kabhi nahi/, "roast hadd: hassas topic nahi");
+    assert.match(system, /memory ki baat invent kabhi na karo/, "roast sirf asal yaad se");
+    assert.match(system, /Gussa zyada ho to roast bilkul kam ya band/, "gussa zyada to roast band");
+    assert.match(system, /approval par bilkul serious raho, wahan roast band/, "approval par roast band");
     const historyText = calls[0].body.messages.map(m => m.content).join("\n");
     assert.ok(!historyText.includes("[natija:"), "history carries no annotation");
     // Annotation in an otherwise fine reply is stripped, steps kept.
@@ -744,6 +752,11 @@ test("gemini live spike: test page, token endpoint auth, mint via secret", async
   assert.ok(html.includes("Apni kami khud pehchan kar dost ki tarah"), "Live instruction: agent apni kami pehchan kar bata sakta hai");
   assert.ok(html.includes("khud ko access kabhi na do"), "Live instruction: access sirf approval se");
   assert.ok(html.includes("hansane ki koshish karo"), "mood-lifting friend behaviour in instruction");
+  assert.ok(html.includes("HALKA DOSTANA ROAST"), "Live instruction: halka dostana roast");
+  assert.ok(html.includes("Mirchi wala hissa kabhi kabhi aur bohat halka"), "Live roast level: mirchi bohat kam");
+  assert.ok(html.includes("kabhi zaleel, insult ya neecha dikhana nahi"), "Live roast hadd: zaleel nahi");
+  assert.ok(html.includes("yaad ki baat invent kabhi na karo"), "Live roast sirf asal yaad se");
+  assert.ok(html.includes("Gussa zyada ho to roast bilkul kam ya band"), "Live: gussa zyada to roast band");
   const preview = await worker.fetch(req("/remote/live-test/preview.mp3"), e);
   assert.equal(preview.status, 200);
   assert.match(preview.headers.get("content-type"), /audio\/mpeg/);
