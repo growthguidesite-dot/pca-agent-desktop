@@ -502,6 +502,12 @@ let speechSeq=0,ws=null,wsRetry=1000,turn={},audioEl=null,audioUnlocked=false,vo
 /* voiceGen: Stop/End-call increments it; any transcription or command
    captured under an older generation is discarded, never queued. */
 let voiceGen=0,echoGuardUntil=0,playCtx=null,playGain=null,playSource=null,lastVoiceDiag="";
+/* Gemini Live call state (mobile call ka asal rasta). Groq TTS ki free
+   limit roz sirf ~100 request / 3600 token hai, is liye purani pipeline
+   par awaaz roz khatam ho jati thi ("Server awaaz nahi mili"). Live
+   call mein sunna+bolna ek hi model karta hai; PC kaam pc_command
+   tool se wohi purani queue mein jata hai, approval sheet bhi wohi. */
+let liveWs=null,liveOn=false,liveSetupDone=false,liveQueue=[],livePlaying=false,liveSource=null,liveProcessor=null,liveCtx=null,lastPollReply="",lastPollStatus="";
 function voiceDiag(msg){lastVoiceDiag=msg;const el=$("voiceDiag");if(el)el.textContent=msg;try{console.log("[pc-agent voice]",msg)}catch{}}
 const $=(id)=>document.getElementById(id);
 const STATES={idle:"Ready",listening:"Sun raha hoon",thinking:"Soch raha hoon",speaking:"Bol raha hoon",error:"Masla hai"};
@@ -562,11 +568,12 @@ function isGratitude(t){return /^(thank(s| you)( so much| yaar| dost)?|shukriya(
 async function speak(text){
  const seq=++speechSeq;const sentences=splitSentences(text);if(!sentences.length)return true;
  setState("speaking");
- let next=fetchSentence(sentences[0]);let spoke=false,diag="";
+ let next=fetchSentence(sentences[0]);let spoke=false,diag="",serverDown=false;
  for(let i=0;i<sentences.length;i++){
    if(seq!==speechSeq)return false;
    const item=await next;
-   if(i+1<sentences.length)next=fetchSentence(sentences[i+1]);
+   if(item&&item.quota)serverDown=true;
+   if(i+1<sentences.length)next=serverDown?Promise.resolve({error:"quota",quota:true}):fetchSentence(sentences[i+1]);
    if(seq!==speechSeq)return false;
    if(item&&item.blob){diag="Server awaaz mili ("+item.blob.size+" bytes, "+(item.ms||"?")+" ms)";
      if(await playBlob(item.blob,seq)){spoke=true;diag+=" \u00b7 chal gayi"}
@@ -590,7 +597,13 @@ async function fetchSentence(text){
   const r=await fetch("/remote/tts",{method:"POST",signal:ctl.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,text,persona:persona.id})}).finally(()=>clearTimeout(killer));
   const ms=Number(r.headers.get("x-pc-agent-tts-ms")||0);if(ms){turn.server_tts_ms=ms;renderLatency()}
   if(!r.ok){let d={};try{d=await r.json()}catch{}
-   return{error:"HTTP "+r.status+(d.provider_status?" (provider "+d.provider_status+(d.provider_status===429?", quota/rate limit":"")+")":"")+(d.error?" "+d.error:"")}}
+   if(d.provider_status===429)return{error:"aaj ki free server awaaz ki limit khatam hai (provider 429 quota)",quota:true};
+   /* Provider 400 quota nahi hota: Groq Orpheus model ki shartein
+      (terms) console mein accept na hon to har request 400
+      model_terms_required par rukti hai. Wajah saaf batao aur
+      baaki jumlon par dobara try mat karo. */
+   if(d.provider_status===400&&/terms/i.test(String(d.provider_error||"")))return{error:"server awaaz wale model ki shartein abhi accept nahi hain (provider 400 terms) \\u2014 Live call istemal karo, ye purani awaaz band hai",quota:true};
+   return{error:"HTTP "+r.status+(d.provider_status?" (provider "+d.provider_status+")":"")+(d.provider_error?" "+d.provider_error:(d.error?" "+d.error:""))}}
   const blob=await r.blob();if(!blob.size)return{error:"khaali audio"};
   return{blob,ms};
  }catch(err){return{error:"network/timeout: "+(err&&err.name||err)}}
@@ -733,7 +746,7 @@ $("send").addEventListener("click",async()=>{
  try{await queueCommand(command)}catch(err){setState("error",err.message);return}
  if(timer)clearInterval(timer);timer=setInterval(poll,3000);poll();
 });
-$("stop").addEventListener("click",async()=>{cancelPendingVoice();if(timer)clearInterval(timer);if(queueId){try{await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId})})}catch{}}$("status").textContent="Rok diya \u2014 pending awaaz aur kaam dono cancel.";setState(callOn?"listening":"idle")});
+$("stop").addEventListener("click",async()=>{liveClearPlayback();cancelPendingVoice();if(timer)clearInterval(timer);if(queueId){try{await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId})})}catch{}}$("status").textContent="Rok diya \u2014 pending awaaz aur kaam dono cancel.";setState(callOn?"listening":"idle")});
 async function queueCommand(command){
  $("status").textContent="Bhej raha hoon\\u2026";
  const d=await api("/remote/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,command,persona:persona.id})});
@@ -752,7 +765,7 @@ async function approve(val){
  if(d.ok){$("approval").classList.remove("open");const ca=$("chatApproval");if(ca)ca.classList.remove("open");$("scrim").classList.remove("open")}
 }
 $("yes").addEventListener("click",()=>approve(true));$("no").addEventListener("click",()=>approve(false));
-async function poll(){
+async function poll(silent){
  if(!queueId)return false;
  const d=await api("/remote/status?queue_id="+queueId);
  if(!d.ok){$("status").textContent="Status error: "+(d.error||"error");return false}
@@ -767,7 +780,8 @@ async function poll(){
    const done=(rep.steps_done||[]).map(s=>"\\u2713 "+s.action+": "+s.detail).join("\\n");
    const fail=(rep.failures||[]).map(f=>"\\u2717 "+JSON.stringify(f)).join("\\n");
    $("steps").textContent=[done,fail].filter(Boolean).join("\\n");
-   if(rep.reply&&t.status==="done"&&spokenQueueId!==queueId){spokenQueueId=queueId;mark("reply_seen");await speak(rep.reply)}
+   if(rep.reply){lastPollReply=rep.reply;lastPollStatus=t.status||q.status||""}
+   if(rep.reply&&t.status==="done"&&spokenQueueId!==queueId){spokenQueueId=queueId;mark("reply_seen");if(!silent)await speak(rep.reply)}
   }catch{$("reply").textContent=t.report}
  }
  if(d.needs_approval&&q.command)$("approvalText").textContent="Command: "+q.command+" \\u2014 sensitive step hai. PC ko aage badhne doon?";
@@ -889,6 +903,135 @@ async function callLoop(){
  try{processor.disconnect();source.disconnect();await ctx.close()}catch{}
  if(callCtx===ctx)callCtx=null;
 }
+
+/* ---- Gemini Live mobile call ----
+   Sunna aur bolna ek hi model; token Worker se ek-dafa wala milta hai,
+   asli key phone tak kabhi nahi aati. PC ka kaam pc_command tool se
+   wohi queue/approval rasta leta hai jo chat leta hai. Live na jude to
+   purani pipeline (Whisper + brain + TTS/browser awaaz) fallback hai,
+   taake call kabhi bilkul band na ho. */
+function liveB64(buf){const bytes=new Uint8Array(buf);let out="";for(let i=0;i<bytes.length;i+=8192)out+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));return btoa(out)}
+function liveUnb64(t){const bin=atob(t),bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);return bytes.buffer}
+function liveClearPlayback(){liveQueue=[];if(liveSource){try{liveSource.onended=null;liveSource.stop()}catch{}liveSource=null}livePlaying=false}
+function livePlayNext(){
+ if(livePlaying||!liveQueue.length){if(!liveQueue.length&&liveOn)setState("listening");return}
+ if(!playCtx)return;
+ livePlaying=true;setState("speaking");
+ const pcm=new Int16Array(liveQueue.shift());
+ const buf=playCtx.createBuffer(1,pcm.length,24000),ch=buf.getChannelData(0);
+ for(let i=0;i<pcm.length;i++)ch[i]=pcm[i]/32768;
+ liveSource=playCtx.createBufferSource();liveSource.buffer=buf;
+ if(playGain)playGain.gain.value=volume;
+ liveSource.connect(playGain||playCtx.destination);
+ liveSource.onended=()=>{livePlaying=false;liveSource=null;livePlayNext()};
+ try{liveSource.start()}catch{livePlaying=false;liveSource=null}
+}
+function stopLiveCall(){
+ liveClearPlayback();
+ if(liveProcessor){try{liveProcessor.disconnect()}catch{}liveProcessor=null}
+ if(liveCtx){const c=liveCtx;liveCtx=null;try{c.close()}catch{}}
+ if(liveWs){const w=liveWs;liveWs=null;try{w.onclose=null;w.onerror=null;w.close()}catch{}}
+ liveOn=false;liveSetupDone=false;
+}
+async function liveToolCommand(fc){
+ const command=String((fc.args&&fc.args.command)||"").trim();
+ let result="Command khaali tha, PC par kuch nahi bheja.";
+ try{
+  if(command){
+   setState("thinking","PC ko bhej raha hoon\\u2026");
+   lastPollReply="";lastPollStatus="";
+   await queueCommand(command);
+   const deadline=Date.now()+10*60*1000;
+   while(callOn&&liveWs&&Date.now()<deadline){
+    if(await poll(true))break;
+    await new Promise(r=>setTimeout(r,800));
+   }
+   result=lastPollReply||("PC task ki halat: "+(lastPollStatus||"maloom nahi")+". Reply nahi aaya, ho gaya mat kaho, saaf batao ke jawab nahi mila.");
+  }
+ }catch(err){result="PC command nahi gaya: "+(err&&err.message||err)}
+ if(liveWs&&liveWs.readyState===1){
+  liveWs.send(JSON.stringify({toolResponse:{functionResponses:[{id:fc.id,name:fc.name,response:{result}}]}}));
+ }
+ if(callOn&&liveOn)setState("listening","Bolo, sun raha hoon\\u2026");
+}
+function liveMicStart(){
+ liveCtx=new(window.AudioContext||window.webkitAudioContext)();
+ const source=liveCtx.createMediaStreamSource(callStream);
+ liveProcessor=liveCtx.createScriptProcessor(4096,1,1);
+ const silent=liveCtx.createGain();silent.gain.value=0;
+ const rate=liveCtx.sampleRate;
+ liveProcessor.onaudioprocess=(e)=>{
+  if(!liveWs||liveWs.readyState!==1||!liveSetupDone)return;
+  const input=e.inputBuffer.getChannelData(0);
+  let sum=0;for(const x of input)sum+=x*x;
+  $("levelBar").style.width=Math.min(100,Math.round(Math.sqrt(sum/input.length)*420))+"%";
+  const ratio=rate/16000,outLen=Math.floor(input.length/ratio),pcm=new Int16Array(outLen);
+  for(let i=0;i<outLen;i++){const v=input[Math.floor(i*ratio)];pcm[i]=Math.max(-32768,Math.min(32767,Math.round(v*32767)))}
+  liveWs.send(JSON.stringify({realtimeInput:{audio:{data:liveB64(pcm.buffer),mimeType:"audio/pcm;rate=16000"}}}));
+ };
+ source.connect(liveProcessor);liveProcessor.connect(silent);silent.connect(liveCtx.destination);
+}
+async function startLiveCall(){
+ /* true = Live jud gayi; false = wajah diag mein hai, fallback chalao */
+ try{
+  setState("thinking","Live call jor raha hoon\\u2026");
+  const r=await fetch("/remote/live-token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE})});
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok||!data.token)throw new Error("token nahi mila (HTTP "+r.status+(data.error?" "+data.error:"")+")");
+  await unlockAudio();
+  if(playCtx&&playCtx.state==="suspended")await playCtx.resume();
+  const voice=(()=>{try{const v=localStorage.getItem("pcagent_voice_v3cheeky");return["Puck","Achird","Fenrir","Sadachbia","Zubenelgenubi","Umbriel"].includes(v)?v:"Fenrir"}catch{return"Fenrir"}})();
+  return await new Promise((resolve)=>{
+   let settled=false;
+   const done=(ok,why)=>{if(settled)return;settled=true;if(!ok){voiceDiag("Live call nahi judi: "+why+" \\u2014 purani call chala raha hoon");stopLiveCall()}resolve(ok)};
+   const killer=setTimeout(()=>done(false,"12 second mein jawab nahi aaya"),12000);
+   const ws=new WebSocket("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token="+encodeURIComponent(data.token));
+   liveWs=ws;
+   ws.onopen=()=>{
+    ws.send(JSON.stringify({setup:{
+     model:"models/"+data.model,
+     generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
+     systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi. Chhoti chhoti lines bolo, natural ruk ruk kar, kabhi halki si hansi. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Shararat sirf halki si. HALKA DOSTANA ROAST kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda roast karo. Mirchi bohat kam, zyada tar halka maza. Kabhi zaleel ya insult nahi, hassas topic par roast kabhi nahi, yaad ki baat invent kabhi na karo. Gussa zyada ho to roast band, pehle mood theek karo. PC KA KAAM: jab user PC par koi kaam kahe (app kholna, file ya folder, screenshot, system ki maloomat, koi command, kuch banana ya badalna) to lazmi pc_command tool use karo, command saaf alfaz mein likho. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho. Agar approval screen aaye to user ko bolo ke screen par approval dabao, hassas kaam par bilkul serious raho. Mukhtasar bolo, jhooti baat kabhi mat banao."}]},
+     tools:[{functionDeclarations:[{name:"pc_command",description:"User ke PC par kaam karwana ho to ye tool use karo. Command saaf Roman Urdu ya English mein likho, masalan: Chrome kholo, Downloads folder mein kya hai batao, screenshot bhejo.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"PC par karne wala kaam, saaf alfaz mein"}},required:["command"]}}]}],
+     inputAudioTranscription:{},outputAudioTranscription:{}
+    }}));
+   };
+   ws.onmessage=async(ev)=>{
+    const text=typeof ev.data==="string"?ev.data:await ev.data.text();
+    let msg;try{msg=JSON.parse(text)}catch{return}
+    if(msg.setupComplete){
+     liveOn=true;liveSetupDone=true;clearTimeout(killer);
+     voiceDiag("Live call on hai, awaaz "+voice+" \\u00b7 PC kaam bhi isi call se hoga");
+     setState("listening","Call live hai \\u2014 bolo, sun raha hoon.");
+     liveMicStart();
+     ws.send(JSON.stringify({clientContent:{turns:[{role:"user",parts:[{text:"[Call shuru ho gayi hai. Naram dost lehje mein salaam karo aur poochho, kaisa hai yaar.]"}]}],turnComplete:true}}));
+     done(true);
+     return;
+    }
+    if(msg.toolCall&&Array.isArray(msg.toolCall.functionCalls)){
+     for(const fc of msg.toolCall.functionCalls)liveToolCommand(fc);
+    }
+    const sc=msg.serverContent;if(!sc)return;
+    if(sc.interrupted){liveClearPlayback();if(liveOn)setState("listening");voiceDiag("Tokna suna gaya, awaaz rok di")}
+    if(sc.inputTranscription&&sc.inputTranscription.text)showLine("Tum: "+sc.inputTranscription.text);
+    if(sc.outputTranscription&&sc.outputTranscription.text){showLine(sc.outputTranscription.text);$("reply").textContent="PC Agent: "+sc.outputTranscription.text}
+    const parts=(sc.modelTurn&&sc.modelTurn.parts)||[];
+    for(const part of parts){
+     if(part.inlineData&&part.inlineData.data){liveQueue.push(liveUnb64(part.inlineData.data));livePlayNext()}
+    }
+   };
+   ws.onerror=()=>{if(!liveSetupDone){clearTimeout(killer);done(false,"connection error")}};
+   ws.onclose=(ev)=>{
+    if(!liveSetupDone){clearTimeout(killer);done(false,"band ho gayi, code "+ev.code+(ev.reason?" "+ev.reason:""));return}
+    if(callOn){voiceDiag("Live call band ho gayi (code "+ev.code+") \\u2014 dobara Start call dabao");endCall("Live call band ho gayi, mic band hai. Dobara start kar sakte ho.")}
+   };
+  });
+ }catch(err){
+  voiceDiag("Live call nahi judi: "+(err&&err.message||err)+" \\u2014 purani call chala raha hoon");
+  stopLiveCall();
+  return false;
+ }
+}
 /* Call asal mein band: pending awaaz/command cancel (voiceGen),
    mic tracks stop, audio context band. Chat section mein ya page
    background mein jaate hi yehi chalta hai, background listening
@@ -896,6 +1039,7 @@ async function callLoop(){
    nazar aayega; rokna ho to Stop hai. */
 function endCall(msg){
  const wasOn=callOn||!!callStream;
+ stopLiveCall();
  cancelPendingVoice();callOn=false;callBusy=false;
  if(callStream){callStream.getTracks().forEach(t=>t.stop());callStream=null}
  if(callCtx){const c=callCtx;callCtx=null;try{c.close()}catch{}}
@@ -920,6 +1064,8 @@ $("call").addEventListener("click",async()=>{
   callOn=true;$("callLabel").textContent="End call";$("call").classList.add("on");
   const track=callStream.getAudioTracks()[0],settings=track&&track.getSettings?track.getSettings():{};
   $("conn").textContent="Mic ready"+(settings.echoCancellation?" \\u00B7 echo cancel on":"")+(settings.noiseSuppression?" \\u00B7 noise cancel on":"")+". Live connection "+(ws&&ws.readyState===1?"on hai.":"jor raha hai\\u2026");
+  if(await startLiveCall())return;
+  if(!callOn)return;
   setState("listening","Call on hai \\u2014 bolo, main sun raha hoon.");
   callLoop();
   speak("Haan yaar, sun raha hoon.");
@@ -928,7 +1074,7 @@ $("call").addEventListener("click",async()=>{
   setState("error",micError(err));
  }
 });
-$("interrupt").addEventListener("click",()=>{cancelPendingVoice();setState(callOn?"listening":"idle","Rok diya \\u2014 bolo, main sun raha hoon.")});
+$("interrupt").addEventListener("click",()=>{liveClearPlayback();cancelPendingVoice();setState(callOn?"listening":"idle","Rok diya \\u2014 bolo, main sun raha hoon.")});
 $("upload").addEventListener("click",async()=>{
  const f=$("file").files[0];if(!f){$("filestatus").textContent="Pehle file choose karo.";return}
  if(f.size>2*1024*1024){$("filestatus").textContent="File 2 MB se chhoti rakho.";return}
@@ -1854,7 +2000,9 @@ var index_default = {
         body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav" })
       });
       if (!res.ok) {
-        return json({ ok: false, error: "tts_unavailable", provider_status: res.status, fallback: "browser", persona: personaPublic(persona), timings: { tts_ms: Date.now() - started } }, 502);
+        let providerError = "";
+        try { const d = await res.json(); const e = (d && d.error) || {}; providerError = String(((e.code ? e.code + ": " : "") + (e.message || e)) || "").slice(0, 200); } catch {}
+        return json({ ok: false, error: "tts_unavailable", provider_status: res.status, provider_error: providerError, fallback: "browser", persona: personaPublic(persona), timings: { tts_ms: Date.now() - started } }, 502);
       }
       return new Response(res.body, { status: 200, headers: { "content-type": "audio/wav", "cache-control": "no-store", "x-pc-agent-tts-ms": String(Date.now() - started), "x-pc-agent-persona": persona.id } });
     }

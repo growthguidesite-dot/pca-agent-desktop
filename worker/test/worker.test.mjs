@@ -792,3 +792,22 @@ test("gemini live spike: test page, token endpoint auth, mint via secret", async
     assert.equal(seenKey, "test-secret-not-real", "key goes only to Google mint endpoint");
   } finally { globalThis.fetch = realFetch; }
 });
+
+test("mobile call: Gemini Live primary, pc_command tool, purani pipeline fallback", async () => {
+  const e = env();
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script), "remote page script parses with Live call code");
+  assert.ok(script.includes("/remote/live-token"), "mobile call mints ephemeral token, real key kabhi phone par nahi");
+  assert.ok(script.includes("BidiGenerateContentConstrained"), "Gemini Live websocket");
+  assert.ok(script.includes("pc_command"), "PC kaam Live call se tool ke zariye");
+  assert.ok(script.includes("toolResponse"), "tool result wapas Live ko, ho gaya result ke baghair nahi");
+  assert.ok(script.includes("poll(true)"), "tool reply dobara TTS se nahi bolta, Live khud bolta hai");
+  assert.ok(script.includes("HALKA DOSTANA ROAST"), "mobile Live mein wohi dost lehja + halka roast");
+  assert.ok(script.includes("purani call chala raha hoon"), "Live na jude to fallback, wajah diag mein saaf");
+  assert.ok(script.includes("stopLiveCall()"), "call band/chat par Live + mic band");
+  assert.ok(script.includes("aaj ki free server awaaz ki limit khatam hai"), "quota wajah saaf Roman Urdu mein");
+  assert.ok(script.includes("provider 400 terms"), "provider 400 (model terms) quota se alag, saaf wajah");
+  assert.ok(script.includes("serverDown"), "quota par baaki jumlay server se nahi mangta");
+  assert.ok(!html.includes("GEMINI_API_KEY"), "real key page mein nahi");
+});
