@@ -113,7 +113,12 @@ jobs:
           $installer = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Where-Object { $_.Name -notlike "*.sig" } | Select-Object -First 1
           $sig = Get-Content "$($installer.FullName).sig" -Raw
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          $manifest = @{ version = $version; notes = "PC Agent $version"; pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"); platforms = @{ "windows-x86_64" = @{ signature = $sig.Trim(); url = "https://github.com/growthguidesite-dot/pca-agent-releases/releases/download/v$version/$($installer.Name)" } } }
+          # GitHub release asset upload par naam ke spaces ko dots se
+          # badal deta hai ("PC Agent_..." -> "PC.Agent_..."), is liye
+          # manifest URL mein bhi wahi asset naam istemal karo, warna
+          # auto-update download 404 dega (v0.2.0 mein yehi hua tha).
+          $assetName = $installer.Name -replace ' ', '.'
+          $manifest = @{ version = $version; notes = "PC Agent $version"; pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"); platforms = @{ "windows-x86_64" = @{ signature = $sig.Trim(); url = "https://github.com/growthguidesite-dot/pca-agent-releases/releases/download/v$version/$assetName" } } }
           $manifest | ConvertTo-Json -Depth 5 | Out-File -Encoding utf8 "src-tauri/target/release/bundle/nsis/latest.json"
       - name: Publish GitHub Release
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
