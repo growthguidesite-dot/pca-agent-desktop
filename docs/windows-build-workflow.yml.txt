@@ -154,6 +154,11 @@ jobs:
             Where-Object { $_.Name -notlike "*.sig" } | Select-Object -First 1
           $sig = Get-Content "$($installer.FullName).sig" -Raw
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          # GitHub release asset upload par naam ke spaces ko dots se
+          # badal deta hai ("PC Agent_..." -> "PC.Agent_..."), is liye
+          # manifest URL mein bhi wahi asset naam istemal karo, warna
+          # auto-update download 404 dega (v0.2.0 mein yehi hua tha).
+          $assetName = $installer.Name -replace ' ', '.'
           $manifest = @{
             version = $version
             notes = "PC Agent $version"
@@ -161,7 +166,7 @@ jobs:
             platforms = @{
               "windows-x86_64" = @{
                 signature = $sig.Trim()
-                url = "https://github.com/growthguidesite-dot/pca-agent-releases/releases/download/v$version/$($installer.Name)"
+                url = "https://github.com/growthguidesite-dot/pca-agent-releases/releases/download/v$version/$assetName"
               }
             }
           }

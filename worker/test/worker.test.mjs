@@ -272,3 +272,79 @@ test("remote stop is session-bound; report carries screenshot attachments", asyn
   assert.equal(parsed.attachments.length, 1);
   assert.equal(parsed.attachments[0].kind, "screenshot");
 });
+
+test("hub selects pc-agent subprotocol, never echoes pairing code", async () => {
+  // Browsers fail a WebSocket whose offered subprotocols get no
+  // selection in the 101 response: phone remote showed Offline
+  // forever while the PC app was open.
+  const pair = [{}, { send() {} }];
+  globalThis.WebSocketPair = class { constructor() { return pair; } };
+  // Node's Response rejects status 101 (Workers allows it): stub it.
+  const RealResponse = globalThis.Response;
+  globalThis.Response = class {
+    constructor(body, init = {}) {
+      this.status = init.status || 200;
+      this.headers = new Headers(init.headers || {});
+      this.webSocket = init.webSocket;
+    }
+    static json(data, init = {}) { return new RealResponse(JSON.stringify(data), init); }
+  };
+  const accepted = [];
+  const hub = new RemoteHub({
+    acceptWebSocket: (ws, tags) => accepted.push(tags),
+    getWebSockets: () => [],
+    getTags: () => ["phone"],
+  }, {});
+  const res = await hub.fetch(new Request("https://hub/ws?role=phone", {
+    headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": "pc-agent, SECRETCODE12" },
+  }));
+  assert.equal(res.status, 101);
+  assert.equal(res.headers.get("Sec-WebSocket-Protocol"), "pc-agent");
+  assert.ok(![...res.headers.values()].join(" ").includes("SECRETCODE12"));
+  assert.deepEqual(accepted, [["phone"]]);
+  // PC raw socket offers no subprotocol: none selected, still 101.
+  const pc = await hub.fetch(new Request("https://hub/ws?role=pc", {
+    headers: { Upgrade: "websocket" },
+  }));
+  assert.equal(pc.status, 101);
+  assert.equal(pc.headers.get("Sec-WebSocket-Protocol"), null);
+  globalThis.Response = RealResponse;
+});
+
+test("tts uses a valid Orpheus voice at 24kHz; page voice/scroll fixes", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url: String(url), body: JSON.parse(opts.body) });
+    return new Response(new Uint8Array([82, 73, 70, 70]), { status: 200 });
+  };
+  try {
+    for (const persona of ["jarvis", "dost", "manager", "funny", "serious", "teacher"]) {
+      const r = await worker.fetch(req("/remote/tts", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: pair.code, text: "Hello Sir.", persona }),
+      }), e);
+      assert.equal(r.status, 200, persona);
+    }
+  } finally { globalThis.fetch = realFetch; }
+  const valid = ["autumn", "diana", "hannah", "austin", "daniel", "troy"];
+  assert.equal(calls.length, 6);
+  for (const c of calls) {
+    assert.ok(valid.includes(c.body.voice), "invalid Orpheus voice: " + c.body.voice);
+    assert.equal(c.body.sample_rate, 24000);
+    assert.equal(c.body.response_format, "wav");
+  }
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script));
+  assert.ok(script.includes("audio.playbackRate"), "server TTS playback speed set");
+  assert.ok(script.includes("autoGainControl:false"), "AGC off: no noise pumping");
+  assert.ok(script.includes("audioBitsPerSecond:64000"), "clearer mic bitrate");
+  assert.ok(script.includes('"PC offline"') && script.includes('"Reconnecting"'),
+    "pill distinguishes PC offline from phone reconnecting");
+  assert.ok(html.includes("touch-action:pan-y"), "sheet touch scrolling");
+  assert.ok(html.includes("-webkit-overflow-scrolling:touch"), "sheet momentum scroll");
+  assert.ok(html.includes("overscroll-behavior:contain"), "sheet scroll chaining contained");
+});

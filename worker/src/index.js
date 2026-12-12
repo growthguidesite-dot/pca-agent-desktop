@@ -145,12 +145,12 @@ var REMOTE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 var REMOTE_SESSION_TTL_MS = 24 * 60 * 60 * 1e3;
 var REMOTE_BASE_URL = "https://pc-agent-office.pcagent-qudoos-4827.workers.dev";
 var PERSONAS = {
-  jarvis: { id: "jarvis", name: "Calm Jarvis", voice: "dan", rate: 0.95, pitch: 0.88, style: "Calm, concise, polite. Address the owner as Sir when natural. Status first, then detail. Never panic.", ack: "Okay, Sir. Working on it." },
-  dost: { id: "dost", name: "Friendly dost", voice: "mia", rate: 1.05, pitch: 1.05, style: "Warm and friendly, light Roman Urdu mixed with English, short natural sentences, gentle humour only when suitable.", ack: "Theek hai yaar, kar raha hoon." },
-  manager: { id: "manager", name: "Strict manager", voice: "leo", rate: 1, pitch: 0.92, style: "Direct, firm and brief. Numbers, status and next step. No filler or jokes.", ack: "Working on it. Report shortly." },
-  funny: { id: "funny", name: "Funny", voice: "zac", rate: 1.1, pitch: 1.12, style: "Bright and playful with light humour, but clear and never careless with work or safety.", ack: "Okay, mission shuru!" },
-  serious: { id: "serious", name: "Serious", voice: "leah", rate: 0.95, pitch: 0.96, style: "Formal, clear and serious. No jokes. Precise wording and honest limits.", ack: "Understood. Working on it." },
-  teacher: { id: "teacher", name: "Teacher", voice: "tara", rate: 0.9, pitch: 1.02, style: "Patient teacher. Explain step by step, encourage, and check understanding when useful.", ack: "Theek hai, step by step karte hain." }
+  jarvis: { id: "jarvis", name: "Calm Jarvis", voice: "daniel", rate: 1.08, pitch: 1, style: "Calm, concise, polite. Address the owner as Sir when natural. Status first, then detail. Never panic.", ack: "Okay, Sir. Working on it." },
+  dost: { id: "dost", name: "Friendly dost", voice: "hannah", rate: 1.1, pitch: 1.02, style: "Warm and friendly, light Roman Urdu mixed with English, short natural sentences, gentle humour only when suitable.", ack: "Theek hai yaar, kar raha hoon." },
+  manager: { id: "manager", name: "Strict manager", voice: "troy", rate: 1.08, pitch: 0.98, style: "Direct, firm and brief. Numbers, status and next step. No filler or jokes.", ack: "Working on it. Report shortly." },
+  funny: { id: "funny", name: "Funny", voice: "austin", rate: 1.12, pitch: 1.03, style: "Bright and playful with light humour, but clear and never careless with work or safety.", ack: "Okay, mission shuru!" },
+  serious: { id: "serious", name: "Serious", voice: "diana", rate: 1.06, pitch: 1, style: "Formal, clear and serious. No jokes. Precise wording and honest limits.", ack: "Understood. Working on it." },
+  teacher: { id: "teacher", name: "Teacher", voice: "autumn", rate: 1.04, pitch: 1.01, style: "Patient teacher. Explain step by step, encourage, and check understanding when useful.", ack: "Theek hai, step by step karte hain." }
 };
 async function getPersona(env, id) {
   let chosen = id;
@@ -220,7 +220,15 @@ var RemoteHub = class {
       } catch {
       }
     }
-    return new Response(null, { status: 101, webSocket: client });
+    // A browser that offered subprotocols (["pc-agent", CODE]) fails
+    // the connection if the 101 response selects none of them: the
+    // phone remote showed "Offline" forever even with the PC app open.
+    // Select only the marker, never echo the pairing code.
+    const offered = (request.headers.get("Sec-WebSocket-Protocol") || "")
+      .split(",").map((x) => x.trim());
+    const headers = offered.includes("pc-agent")
+      ? { "Sec-WebSocket-Protocol": "pc-agent" } : undefined;
+    return new Response(null, { status: 101, webSocket: client, headers });
   }
   async webSocketMessage(ws, message) {
     // Clients may ONLY ping. Queue/approval/report events originate
@@ -331,7 +339,7 @@ body[data-state="error"] .orb{animation:none;filter:grayscale(.55) hue-rotate(-5
 #call.on .ic-end{display:block}
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .3s;z-index:8}
 .scrim.open{opacity:1;pointer-events:auto}
-.sheet{position:fixed;left:0;right:0;bottom:0;z-index:9;background:var(--sheet);border-top:1px solid var(--line);border-radius:24px 24px 0 0;padding:14px 20px calc(22px + env(safe-area-inset-bottom));transform:translateY(112%);transition:transform .34s cubic-bezier(.32,.72,.24,1);max-height:82dvh;overflow-y:auto}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:9;background:var(--sheet);border-top:1px solid var(--line);border-radius:24px 24px 0 0;padding:14px 20px calc(22px + env(safe-area-inset-bottom));transform:translateY(112%);transition:transform .34s cubic-bezier(.32,.72,.24,1);max-height:88dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin}
 .sheet.open{transform:translateY(0)}
 .grab{width:38px;height:4px;border-radius:99px;background:#2E3542;margin:0 auto 16px}
 .sheet h2{font-size:15px;font-weight:600;margin:0 0 10px}
@@ -351,7 +359,7 @@ textarea::placeholder{color:#8A94A6;opacity:1}
 .field label{display:block;color:var(--muted);font-size:12px;font-weight:600;margin-bottom:7px}
 select{width:100%;font:inherit;font-size:15px;color:var(--text);background:#0C0F14;border:1px solid var(--line);border-radius:12px;padding:11px}
 .volrow{display:flex;align-items:center;gap:12px}
-input[type=range]{flex:1;accent-color:var(--accent);height:30px;margin:0}
+input[type=range]{flex:1;accent-color:var(--accent);height:30px;margin:0;touch-action:pan-y}
 .volrow output{color:var(--muted);font-size:13px;min-width:40px;text-align:right}
 .small{color:var(--faint);font-size:12.5px;line-height:1.55;margin:0 0 10px;overflow-wrap:anywhere;white-space:pre-wrap}
 #status{color:#C7CEDA}
@@ -371,7 +379,7 @@ button:focus-visible,textarea:focus-visible,select:focus-visible,input:focus-vis
 body[data-mode="chat"] .stage,body[data-mode="chat"] .controls,body[data-mode="chat"] #heard{display:none}
 body[data-mode="call"] #chatView{display:none}
 #chatView{position:fixed;inset:0;display:flex;flex-direction:column;padding-top:calc(64px + env(safe-area-inset-top))}
-#chatLog{flex:1;overflow-y:auto;padding:8px 16px 16px;display:flex;flex-direction:column;gap:14px;scrollbar-width:none}
+#chatLog{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;padding:8px 16px 16px;display:flex;flex-direction:column;gap:14px;scrollbar-width:none}
 #chatLog::-webkit-scrollbar{display:none}
 .chatEmpty{margin:auto;text-align:center;color:var(--faint);font-size:14px;line-height:1.6;padding:0 32px}
 .msg{max-width:88%;font-size:15px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -473,8 +481,8 @@ const CODE = ${JSON.stringify(esc)} || new URLSearchParams(location.hash.slice(1
 try{history.replaceState(null,"",location.pathname)}catch{}
 let queueId=null,timer=null,spokenQueueId=null;
 let callOn=false,callStream=null,callBusy=false,callCtx=null;
-let persona={id:"jarvis",name:"Calm Jarvis",rate:.95,pitch:.88,ack:"Okay, Sir. Working on it."};
-let speechSeq=0,ws=null,wsRetry=1000,turn={},audioEl=null,audioUnlocked=false,volume=1;
+let persona={id:"jarvis",name:"Calm Jarvis",rate:1.08,pitch:1,ack:"Okay, Sir. Working on it."};
+let speechSeq=0,ws=null,wsRetry=1000,turn={},audioEl=null,audioUnlocked=false,volume=1,pcOnline=null;
 const $=(id)=>document.getElementById(id);
 const STATES={idle:"Ready",listening:"Sun raha hoon",thinking:"Soch raha hoon",speaking:"Bol raha hoon",error:"Masla hai"};
 let heardTimer=null;
@@ -493,7 +501,9 @@ function renderLatency(){
 function splitSentences(text){
  const clean=String(text||"").split(/[ \\t\\r\\n]+/).join(" ").trim();if(!clean)return[];
  const parts=clean.match(/[^.!?]+[.!?]+|[^.!?]+$/g)||[clean];const out=[];
- for(let part of parts){part=part.trim();while(part.length>170){let cut=part.lastIndexOf(" ",170);if(cut<80)cut=170;out.push(part.slice(0,cut).trim());part=part.slice(cut).trim()}if(part)out.push(part)}
+ for(let part of parts){part=part.trim();while(part.length>180){let cut=part.lastIndexOf(" ",180);if(cut<80)cut=180;out.push(part.slice(0,cut).trim());part=part.slice(cut).trim()}
+  if(!part)continue;
+  if(out.length&&out[out.length-1].length+1+part.length<=180)out[out.length-1]+=" "+part;else out.push(part)}
  return out;
 }
 /* One reusable audio element, unlocked inside the first user tap.
@@ -550,7 +560,7 @@ function playBlob(blob,seq){
   let done=false;const finish=(ok)=>{if(done)return;done=true;URL.revokeObjectURL(url);resolve(ok&&seq===speechSeq)};
   audio.onplaying=()=>{if(!turn.playback_start)mark("playback_start")};
   audio.onended=()=>finish(true);audio.onerror=()=>finish(false);
-  audio.src=url;audio.volume=volume;
+  audio.src=url;audio.volume=volume;audio.playbackRate=persona.rate||1.08;try{audio.preservesPitch=true}catch{}
   audio.play().catch(()=>finish(false));
   setTimeout(()=>finish(false),45000);
  });
@@ -580,16 +590,16 @@ function connectWs(){
  try{
   const proto=location.protocol==="https:"?"wss:":"ws:";
   ws=new WebSocket(proto+"//"+location.host+"/remote/ws",["pc-agent",CODE]);
-  ws.onopen=()=>{wsRetry=1000;$("connLabel").textContent="Live";$("connPill").classList.add("live");$("conn").textContent="Live connection on hai. PC status yahin milega.";ws.send(JSON.stringify({type:"ping",at:Date.now()}))};
+  ws.onopen=()=>{wsRetry=1000;$("conn").textContent="Live connection on hai. PC status yahin milega.";ws.send(JSON.stringify({type:"ping",at:Date.now()}))};
   ws.onmessage=(ev)=>{let d={};try{d=JSON.parse(ev.data)}catch{};
-   if(d.type==="hello"||d.type==="pc_status"){$("conn").textContent=d.pc_online||d.online?"PC live connected hai.":"Phone live hai, PC abhi connected nahi."}
+   if(d.type==="hello"||d.type==="pc_status"){pcOnline=!!(d.pc_online||d.online);$("connLabel").textContent=pcOnline?"Live":"PC offline";$("connPill").classList.toggle("live",pcOnline);$("conn").textContent=pcOnline?"PC live connected hai.":"Phone live hai, PC abhi connected nahi. PC par PC Agent app khula rakho."}
    if(d.type==="queue_status"&&String(d.queue_id)===String(queueId)){$("status").textContent="Queue: "+d.status;poll()}
    if(d.type==="report")poll();
    if(d.type==="approval"&&String(d.queue_id)===String(queueId))poll();
    if(d.type==="persona"&&d.persona)applyPersona(d.persona,false);
    if(d.type==="latency"&&d.timings){Object.assign(turn,d.timings);renderLatency()}
   };
-  ws.onclose=()=>{$("connLabel").textContent="Offline";$("connPill").classList.remove("live");$("conn").textContent="Live connection band, dobara jor raha hoon\\u2026";setTimeout(connectWs,wsRetry);wsRetry=Math.min(15000,wsRetry*2)};
+  ws.onclose=()=>{$("connLabel").textContent="Reconnecting";$("connPill").classList.remove("live");$("conn").textContent="Live connection band, dobara jor raha hoon\\u2026";setTimeout(connectWs,wsRetry);wsRetry=Math.min(15000,wsRetry*2)};
   ws.onerror=()=>{try{ws.close()}catch{}};
  }catch{setTimeout(connectWs,wsRetry)}
 }
@@ -610,7 +620,7 @@ function micError(err){
 }
 async function openMic(){
  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("Is browser mein mic support nahi. Chrome ya Safari ka naya version use karo.");
- return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+ return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false,channelCount:1}});
 }
 /* Hold to talk */
 let media=null,micChunks=[],recStart=0,micHeld=false,micStarting=false;
@@ -622,7 +632,7 @@ async function startHold(){
   micChunks=[];recStart=Date.now();
   const types=["audio/webm;codecs=opus","audio/webm","audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/ogg;codecs=opus"];
   const mimeType=types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||"";
-  media=mimeType?new MediaRecorder(stream,{mimeType,audioBitsPerSecond:32000}):new MediaRecorder(stream);
+  media=mimeType?new MediaRecorder(stream,{mimeType,audioBitsPerSecond:64000}):new MediaRecorder(stream);
   media.ondataavailable=ev=>{if(ev.data&&ev.data.size)micChunks.push(ev.data)};
   media.onstop=async()=>{
    stream.getTracks().forEach(t=>t.stop());
@@ -976,7 +986,7 @@ $("chatMic").addEventListener("click",async()=>{
   const stream=await openMic();chatRecChunks=[];const started=Date.now();
   const types=["audio/webm;codecs=opus","audio/webm","audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/ogg;codecs=opus"];
   const mimeType=types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||"";
-  chatRec=mimeType?new MediaRecorder(stream,{mimeType,audioBitsPerSecond:32000}):new MediaRecorder(stream);
+  chatRec=mimeType?new MediaRecorder(stream,{mimeType,audioBitsPerSecond:64000}):new MediaRecorder(stream);
   chatRec.ondataavailable=ev=>{if(ev.data&&ev.data.size)chatRecChunks.push(ev.data)};
   chatRec.onstop=async()=>{
    stream.getTracks().forEach(t=>t.stop());$("chatMic").classList.remove("rec");
@@ -1342,7 +1352,7 @@ var index_default = {
       const res = await fetch("https://api.groq.com/openai/v1/audio/speech", { signal: AbortSignal.timeout(30000),
         method: "POST",
         headers: { Authorization: "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav" })
+        body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav", sample_rate: 24000 })
       });
       if (!res.ok) {
         return json({ ok: false, error: "tts_unavailable", fallback: "browser", persona: personaPublic(persona), timings: { tts_ms: Date.now() - started } }, 502);
@@ -1739,7 +1749,7 @@ var index_default = {
       const persona = await getPersona(env, body.persona);
       const text = String(body.text || "").trim().slice(0, 190);
       if (!text) return json({ ok: false, error: "text is required" }, 400);
-      const res = await fetch("https://api.groq.com/openai/v1/audio/speech", { signal: AbortSignal.timeout(30000), method: "POST", headers: { Authorization: "Bearer " + (env.GROQ_API_KEY || ""), "Content-Type": "application/json" }, body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav" }) });
+      const res = await fetch("https://api.groq.com/openai/v1/audio/speech", { signal: AbortSignal.timeout(30000), method: "POST", headers: { Authorization: "Bearer " + (env.GROQ_API_KEY || ""), "Content-Type": "application/json" }, body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav", sample_rate: 24000 }) });
       if (!res.ok) return json({ ok: false, error: "tts_unavailable", fallback: "windows-speech" }, 502);
       return new Response(res.body, { headers: { "content-type": "audio/wav", "cache-control": "no-store" } });
     }
