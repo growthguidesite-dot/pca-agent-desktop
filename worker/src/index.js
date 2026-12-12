@@ -1543,7 +1543,7 @@ button.stop{background:#dc2626}
 <div id="diag"></div>
 <div style="max-width:560px;text-align:center;margin-top:6px">
 <div style="font-size:15px">Teesri wali shararti dost awaaz</div>
-<div style="color:#9ca3af;font-size:13px;margin:6px 0">Neeche asal custom awaaz ka preview hai. Live call mein ye custom awaaz abhi seedhi nahi lagti, is liye call mein qareeb tareen jawan awaaz par wohi shararti dost wala lehja aur style chalega.</div>
+<div style="color:#9ca3af;font-size:13px;margin:6px 0">Neeche asal custom awaaz ka preview hai. Live call mein ye custom awaaz abhi seedhi nahi lagti, is liye call mein qareeb tareen jawan awaaz par naya naram dost wala lehja chalega: apna sa, paas baitha yaar jaisa, halki shararat ke saath. Preview abhi purana hai, naya lehja call mein sunega.</div>
 <audio id="preview3" controls preload="metadata" src="/remote/live-test/preview.mp3" style="width:100%"></audio>
 </div>
 <div class="row">
@@ -1616,7 +1616,7 @@ async function start(){
       ws.send(JSON.stringify({setup:{
         model:"models/"+data.model,
         generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voiceEl.value}}}},
-        systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke best friend jaisay, taake usay dost ki kami mehsoos na ho. Hamesha Roman Urdu mein baat karo, normal jawan insaan ki tarah, full energy aur natural lehjay mein. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Teesri wali shararti dost wali energy rakho: halki shararat, doston wali chhed-chhad aur mazaak saath rakho lekin hadd se zyada nahi, kaam karte hue bhi hansao, kabhi kabhi halki si hansi bhi natural lage. User ki takleef ya ghalti ka mazaak kabhi na urao. Jab user ka mood kharab ho ya woh gussay mein baat kare to real dost ki tarah pehle usay suno aur hamdardi dikhao, phir shararat aur mazaak se usay hansane aur mood theek karne ki koshish karo, lecture na do, aur jab tak woh halka na ho jaye kaam ki baat zor se na thopo. Hassas kaam ya approval par foran serious ho jao. Mukhtasar bolo, jhooti baat kabhi mat banao, jo verify nahi hua woh ho gaya na kaho. Pehle salaam karke poochho kaisa hai."}]},
+        systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, cheekh kar ya tez energy mein mat bolo. Natural ruk ruk kar baat karo, chhoti chhoti lines bolo, kabhi halki si hansi, kabhi araam se saans le kar, bilkul asli doston jaisi guftagu. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Shararat sirf halki si, doston wali chhed, hadd se zyada bilkul nahi, aur user ki takleef ya ghalti ka mazaak kabhi na urao. Jab user ka mood kharab ho ya woh gussay mein ho to pehle us ka saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture mat do, kaam ki baat zor se mat thopo. Kaam ke waqt dhyaan se aur saaf bolo, hassas kaam ya approval par bilkul serious ho jao, wahan mazaak band. Mukhtasar bolo, jhooti baat kabhi mat banao, jo verify nahi hua woh ho gaya na kaho. Pehle naram lehje mein salaam karke poochho, kaisa hai yaar."}]},
         inputAudioTranscription:{},outputAudioTranscription:{}
       }}));
       setStatus("Jud raha hai...");

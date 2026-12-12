@@ -724,8 +724,10 @@ test("gemini live spike: test page, token endpoint auth, mint via secret", async
   assert.ok(html.includes("Teesri wali shararti dost awaaz"), "chosen #3 style labelled on page");
   assert.ok(html.includes('src="/remote/live-test/preview.mp3"'), "custom #3 TTS preview player on page");
   assert.ok(html.includes("custom awaaz abhi seedhi nahi lagti"), "page honestly says custom voice is not directly in Live");
-  assert.ok(html.includes("Teesri wali shararti dost wali energy rakho"), "Live instruction matches #3 cheeky dost style");
-  assert.ok(html.includes("mood theek karne ki koshish karo"), "mood-lifting friend behaviour in instruction");
+  assert.ok(html.includes("paas baitha yaar"), "Live instruction: naram apna sa dost lehja, user feedback par");
+  assert.ok(html.includes("announcer ya overacting wala bilkul nahi"), "no announcer/overacting lehja");
+  assert.ok(html.includes("Preview abhi purana hai"), "page honestly says preview is old, naya lehja call mein");
+  assert.ok(html.includes("hansane ki koshish karo"), "mood-lifting friend behaviour in instruction");
   const preview = await worker.fetch(req("/remote/live-test/preview.mp3"), e);
   assert.equal(preview.status, 200);
   assert.match(preview.headers.get("content-type"), /audio\/mpeg/);
