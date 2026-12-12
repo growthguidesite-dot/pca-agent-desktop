@@ -1,0 +1,11 @@
+# PC Agent bridge backend — Windows laptop only.
+# The bridge itself is stdlib-only; these are the existing hands' deps.
+pyautogui==0.9.54
+pywinauto==0.6.8
+playwright==1.61.0
+sounddevice==0.5.2
+soundfile==0.13.1
+pywin32==311
+qrcode[pil]==8.2
+psutil==7.0.0
+numpy==2.3.5
