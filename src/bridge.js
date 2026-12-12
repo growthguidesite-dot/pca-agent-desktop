@@ -28,6 +28,7 @@
   var $ = function (s) { return document.querySelector(s); };
   var CIRC = 169.6, LIMITS = { cpu: 80, ram: 85, disk: 90 };
   var online = false, currentJob = null, pollTimer = null, seenEvents = 0;
+  var seenRemoteJobs = {};
 
   function api(path, opts) {
     opts = opts || {};
@@ -178,6 +179,30 @@
       if (["done", "failed", "stopped"].indexOf(job.status) >= 0) finishJob(job);
     }).catch(function () { /* transient; next poll retries */ });
   }
+  /* Remote-phone jobs: the phone queues commands through the Worker and
+     the backend runs them, but this UI only ever polled jobs it started
+     itself, so phone chat/tasks never appeared on the desktop. Discover
+     them and adopt the newest unseen one into the same activity view
+     (approval/stop then work from the desktop too). */
+  function discoverRemoteJobs() {
+    if (currentJob || document.visibilityState === "hidden") return;
+    api("/api/jobs").then(function (d) {
+      if (!d.ok || currentJob) return;
+      var remote = (d.jobs || []).filter(function (j) {
+        return j.source === "remote-phone" && !seenRemoteJobs[j.id];
+      });
+      if (!remote.length) return;
+      var job = remote[remote.length - 1];
+      /* Older unseen remote jobs are history; only show the newest. */
+      remote.forEach(function (j) { seenRemoteJobs[j.id] = true; });
+      currentJob = job.id;
+      var label = job.command === "__pc_agent_screen__"
+        ? "Phone se screen manga" : "Phone: " + job.command;
+      showActivity(label);
+      pollTimer = setInterval(pollJob, 500); pollJob();
+    }).catch(function () { /* backend offline; system tick reports it */ });
+  }
+  setInterval(discoverRemoteJobs, 2000);
   var form = $("#cmdform");
   form.addEventListener("submit", function (e) {
     e.preventDefault();

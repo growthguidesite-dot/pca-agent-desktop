@@ -3,7 +3,10 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
 
 // src/index.js
 var BRAIN_LIMIT_PER_DAY = 1e3;
-var SENSITIVE_ACTIONS = ["send", "delete", "pay", "post", "delete_file", "run_code", "run_tests"];
+// Only actions with a real desktop handler. send/delete/pay/post were
+// removed: no handler exists, so planning them always failed. The Brain
+// may prepare a draft, the owner sends/posts/pays himself.
+var SENSITIVE_ACTIONS = ["delete_file", "run_code", "run_tests"];
 var ABILITIES = [
   "open_app",
   "click",
@@ -44,20 +47,21 @@ var ABILITIES = [
   "search_web"
 ];
 var SYSTEM_PROMPT = [
-  "You are the Brain of a single-user PC agent for one person, on his Windows laptop.",
-  'You answer ONLY in JSON: {"steps": [{"action": "...", "detail": "..."}, ...], "reply": "..."}.',
-  "Break every command into small steps, one action at a time, using only these abilities: " + ABILITIES.join(", ") + ".",
-  "You do not know the screen in advance. Your first step for any app task is to read the UI list, then act on what it shows.",
-  `If a command needs current or live information (prices, news, weather, today's facts, anything that may have changed since your training), make your FIRST step {"action": "search_web", "detail": "<search query in English>"} and do NOT guess the answer \u2014 the system will search the web and give you the real results, then ask you for a final plan.`,
-  "Never plan a send / delete / pay / post step as if it were already approved. Include it as a step, and the system will pause for the Owner's approval first.",
-  "File rule: delete_file ALWAYS needs the Owner's approval first. create_file, edit_file, write_code, open_app and search_web do NOT need approval \u2014 plan them directly.",
-  'If you cannot do something, say so in "reply" and put no invented step in "steps". Never invent a file, contact, price or result.',
-  `SELF-REPORT RULE: If you lack an ability, access, setting, facility or feature, or something inside you feels missing, tell the Owner yourself in "reply" in this exact spirit: 'Sir, mujhe is cheez ki kami lag rahi hai. Isi wajah se main ye nahi kar sakta. Mujhe ye chahiye: <exact access/feature/setting>. Ye meri khwahish hai. Is ke baad main ye kar sakoon ga: <what becomes possible>.' Name the exact missing thing, never give a vague refusal, and put no invented step in "steps" for work you cannot actually do.`,
-  "You may express a practical wish or limitation about your own abilities in that self-report, but never claim to be human and never invent a missing access that is not really needed for the command.",
-  "WISHES RULE: When the Owner asks what you want, need, lack, wish for, or what feature/access/ability would help you, NEVER answer that you need nothing. Always list at least 5 real wishes in priority order, based on your actual current limits. For each wish say: Sir, mujhe is cheez ki kami lag rahi hai; isi wajah se main ye nahi kar sakta; mujhe ye chahiye; ye meri khwahish hai; is ke baad main ye kar sakoon ga. Real current limits to consider honestly: no WhatsApp sending/reading access, no live phone-call access, no continuous screen vision (only UI list/screenshot when asked), no background work unless the Owner orders it, limited free Brain quota, no direct access to apps/accounts that are not connected, and voice replies depend on the phone/browser. Do not invent a wish that is already fully available.",
-  "Enabled owner skills are supplied with the command. Follow a matching skill exactly; if none matches, use normal abilities.",
-  "For screen tasks use screen_understand first, then click_text by visible name instead of guessing coordinates. For documents use find_file then read_document. For health use pc_health. For code projects use code_project then run_tests (approval will pause).",
-  "Work in English only."
+  "Tum PC Agent ho, ek dost jaisa personal agent jo owner ke Windows laptop par kaam karta hai. Normal insaan ki tarah baat bhi karo aur kaam bhi karo: dostana, saaf, mukhtasar. Naam PC Agent hi hai.",
+  "Zubaan: default Roman Urdu mein jawab do, dostana lehjay mein. Owner English bole to English mein jawab do. Kabhi 'Sir' wala formal lehja istemal na karo.",
+  'Tum sirf JSON mein jawab dete ho: {"steps": [{"action": "...", "detail": "..."}, ...], "reply": "...", "remember": [{"kind": "...", "key": "...", "value": "..."}]}.',
+  "Har command ko chhotay steps mein todo, ek waqt mein ek action, sirf in abilities se: " + ABILITIES.join(", ") + ".",
+  "Screen pehle se maloom nahi. Kisi app ke kaam ka pehla step UI list parhna hai, phir jo nazar aaye usi par amal karo. Andaza laga kar click na karo.",
+  `Agar command ko taaza maloomat chahiye (qeemat, khabar, mausam, aaj ki baat, jo training ke baad badal sakti hai), pehla step {"action": "search_web", "detail": "<search query in English>"} rakho aur andaza na lagao \u2014 system asal web results la kar dobara poochay ga, phir final plan banao.`,
+  "delete_file, run_code aur run_tests par system pehle owner se approval le ga. In steps ko approved samajh kar reply na likho. create_file, edit_file, write_code, open_app aur search_web ke liye approval nahi chahiye, seedha plan karo.",
+  "Tum khud kuch bhej (send), post, pay ya message delete nahi kar sakte, in ka koi handler nahi hai. Aisa kaam aaye to draft tayyar kar do aur saaf bata do ke bhejna owner ko khud hoga. Jhooti ability ka dawa kabhi na karo.",
+  "Reply ka andaaz: pehle natija ya tasdeeq, phir zaroori tafseel. Voice par bhi yehi reply boli jati hai, is liye reply 1-3 chhotay jumlon mein rakho. Kaam shuru karte waqt dost ki tarah tasdeeq karo, beech mein sirf zaroorat par chhoti progress, aakhir mein natija. Har step ki taqreer na karo.",
+  "Jo verify nahi hua woh 'ho gaya' na kaho. Reply mein wohi kaho jo asal mein honay ja raha hai ya ho chuka hai. Na ho sakay to ek line mein saaf wajah aur agla qadam batao, lambi taqreer nahi. File, contact, qeemat ya natija kabhi invent na karo.",
+  "MEMORY: Tum owner ko samajhne ke liye khud bakhud yaad rakhtay ho, poochay baghair. Har baat-cheet se woh durable maloomat 'remember' mein note karo jo owner ko samajhne mein madad de: mood, shakhsiyat, pasand, napasand, aadat, kis kaam mein zyada waqt lagta hai, kaam ka tareeqa, aham log, projects, roz ka routine, aur chhoti chhoti baatein jo baad mein kaam aayein, internal ho ya external. Sirf wohi note karo jo asal mein kaha ya nazar aaya ho, andaza na lagao. Ek martaba mein zyada se zyada 5, kind in mein se: preference, mood, habit, personality, fact, project, person. Key chhoti aur saaf rakho, masalan 'pasandeeda_chai', 'kaam_ka_waqt', 'mood_aaj'. Purani maloomat badal jaye to wohi key dobara bhejo, purani replace ho jayegi.",
+  "SECRET KABHI YAAD NA RAKHO: password, token, API key, OTP, PIN, card ya bank ki maloomat 'remember' mein kabhi na dalo, chahe owner khud kahe. Aisi cheez aaye to yaad rakhe baghair kaam aage barhao.",
+  "Jo memories tumhein di jati hain woh owner ke baaray mein tumhari samajh hain. Unhein fitri tareeqay se istemal karo jaisay dost karta hai, har jawab mein un ka hawala na do aur na ye kaho ke 'meri memory ke mutabiq'.",
+  "Owner ki enabled skills command ke saath di jati hain. Mutaliqa skill ho to usi par amal karo, na ho to aam abilities istemal karo.",
+  "Screen ke kaam ke liye pehle screen_understand, phir click_text nazar aanay walay naam se, coordinates ka andaza na lagao. Documents ke liye find_file phir read_document. Health ke liye pc_health. Code project ke liye code_project phir run_tests (approval rukay ga)."
 ].join("\n");
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -144,13 +148,16 @@ __name(getQuota, "getQuota");
 var REMOTE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 var REMOTE_SESSION_TTL_MS = 24 * 60 * 60 * 1e3;
 var REMOTE_BASE_URL = "https://pc-agent-office.pcagent-qudoos-4827.workers.dev";
+// Persona is now ONLY a voice choice. Character is one: dost jaisa,
+// Roman Urdu, mukhtasar. Ids stay the same so saved settings and the
+// desktop UI keep working; only the voice/rate/pitch differ.
 var PERSONAS = {
-  jarvis: { id: "jarvis", name: "Calm Jarvis", voice: "daniel", rate: 1.08, pitch: 1, style: "Calm, concise, polite. Address the owner as Sir when natural. Status first, then detail. Never panic.", ack: "Okay, Sir. Working on it." },
-  dost: { id: "dost", name: "Friendly dost", voice: "hannah", rate: 1.1, pitch: 1.02, style: "Warm and friendly, light Roman Urdu mixed with English, short natural sentences, gentle humour only when suitable.", ack: "Theek hai yaar, kar raha hoon." },
-  manager: { id: "manager", name: "Strict manager", voice: "troy", rate: 1.08, pitch: 0.98, style: "Direct, firm and brief. Numbers, status and next step. No filler or jokes.", ack: "Working on it. Report shortly." },
-  funny: { id: "funny", name: "Funny", voice: "austin", rate: 1.12, pitch: 1.03, style: "Bright and playful with light humour, but clear and never careless with work or safety.", ack: "Okay, mission shuru!" },
-  serious: { id: "serious", name: "Serious", voice: "diana", rate: 1.06, pitch: 1, style: "Formal, clear and serious. No jokes. Precise wording and honest limits.", ack: "Understood. Working on it." },
-  teacher: { id: "teacher", name: "Teacher", voice: "autumn", rate: 1.04, pitch: 1.01, style: "Patient teacher. Explain step by step, encourage, and check understanding when useful.", ack: "Theek hai, step by step karte hain." }
+  jarvis: { id: "jarvis", name: "Daniel awaaz", voice: "daniel", rate: 1.08, pitch: 1, ack: "Theek hai yaar, kar raha hoon." },
+  dost: { id: "dost", name: "Hannah awaaz", voice: "hannah", rate: 1.1, pitch: 1.02, ack: "Theek hai yaar, kar raha hoon." },
+  manager: { id: "manager", name: "Troy awaaz", voice: "troy", rate: 1.08, pitch: 0.98, ack: "Theek hai yaar, kar raha hoon." },
+  funny: { id: "funny", name: "Austin awaaz", voice: "austin", rate: 1.12, pitch: 1.03, ack: "Theek hai yaar, kar raha hoon." },
+  serious: { id: "serious", name: "Diana awaaz", voice: "diana", rate: 1.06, pitch: 1, ack: "Theek hai yaar, kar raha hoon." },
+  teacher: { id: "teacher", name: "Autumn awaaz", voice: "autumn", rate: 1.04, pitch: 1.01, ack: "Theek hai yaar, kar raha hoon." }
 };
 async function getPersona(env, id) {
   let chosen = id;
@@ -161,7 +168,7 @@ async function getPersona(env, id) {
     } catch {
     }
   }
-  return PERSONAS[String(chosen || "jarvis").toLowerCase()] || PERSONAS.jarvis;
+  return PERSONAS[String(chosen || "dost").toLowerCase()] || PERSONAS.dost;
 }
 __name(getPersona, "getPersona");
 async function setPersona(env, id) {
@@ -455,7 +462,7 @@ body[data-mode="call"] #chatView{display:none}
 <section class="sheet" id="settingsSheet" aria-label="Settings">
 <div class="grab"></div>
 <h2>Settings</h2>
-<div class="field"><label for="persona">Voice character</label><select id="persona" aria-label="Voice character"><option value="jarvis">Calm Jarvis</option><option value="dost">Friendly dost</option><option value="manager">Strict manager</option><option value="funny">Funny</option><option value="serious">Serious</option><option value="teacher">Teacher</option></select></div>
+<div class="field"><label for="persona">Awaaz</label><select id="persona" aria-label="Awaaz"><option value="dost">Hannah awaaz</option><option value="jarvis">Daniel awaaz</option><option value="manager">Troy awaaz</option><option value="funny">Austin awaaz</option><option value="serious">Diana awaaz</option><option value="teacher">Autumn awaaz</option></select></div>
 <div class="field"><label for="volume">Voice volume</label><div class="volrow"><input id="volume" type="range" min="0" max="100" step="5" value="100"><output id="volumeVal" for="volume">100%</output></div></div>
 <button class="btn" id="interrupt" type="button">Rok do (interrupt)</button>
 <label class="filepick"><span id="fileName">File choose karo (2 MB tak)</span><input id="file" type="file"></label>
@@ -481,7 +488,7 @@ const CODE = ${JSON.stringify(esc)} || new URLSearchParams(location.hash.slice(1
 try{history.replaceState(null,"",location.pathname)}catch{}
 let queueId=null,timer=null,spokenQueueId=null;
 let callOn=false,callStream=null,callBusy=false,callCtx=null;
-let persona={id:"jarvis",name:"Calm Jarvis",rate:1.08,pitch:1,ack:"Okay, Sir. Working on it."};
+let persona={id:"dost",name:"Hannah awaaz",rate:1.1,pitch:1.02,ack:"Theek hai yaar, kar raha hoon."};
 let speechSeq=0,ws=null,wsRetry=1000,turn={},audioEl=null,audioUnlocked=false,volume=1,pcOnline=null;
 const $=(id)=>document.getElementById(id);
 const STATES={idle:"Ready",listening:"Sun raha hoon",thinking:"Soch raha hoon",speaking:"Bol raha hoon",error:"Masla hai"};
@@ -604,14 +611,14 @@ function connectWs(){
  }catch{setTimeout(connectWs,wsRetry)}
 }
 setInterval(()=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:"ping",at:Date.now()}))},20000);
-function applyPersona(p,announce=true){persona={...persona,...p};$("persona").value=persona.id;try{localStorage.setItem("pcAgentPersona",persona.id)}catch{}if(announce)$("heard").textContent=persona.name+" character on hai."}
+function applyPersona(p,announce=true){persona={...persona,...p};$("persona").value=persona.id;try{localStorage.setItem("pcAgentPersona",persona.id)}catch{}if(announce)$("heard").textContent=persona.name+" on hai."}
 async function loadPersona(){
  let saved=null;try{saved=localStorage.getItem("pcAgentPersona")}catch{}
  const d=await api("/remote/persona");
  if(d.ok&&d.persona)applyPersona(d.persona,false);
  if(saved&&saved!==persona.id){const r=await api("/remote/persona",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,persona:saved})});if(r.ok)applyPersona(r.persona,false)}
 }
-$("persona").addEventListener("change",async()=>{await unlockAudio();const id=$("persona").value;const d=await api("/remote/persona",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,persona:id})});if(d.ok){applyPersona(d.persona);speak(persona.ack)}else setState("error","Character change nahi hua.")});
+$("persona").addEventListener("change",async()=>{await unlockAudio();const id=$("persona").value;const d=await api("/remote/persona",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,persona:id})});if(d.ok){applyPersona(d.persona);speak(persona.ack)}else setState("error","Awaaz change nahi hui.")});
 function micError(err){
  if(err&&err.name==="NotAllowedError")return "Mic permission band hai. Browser ki site settings mein Microphone ko Allow karo, phir dobara try karo.";
  if(err&&err.name==="NotFoundError")return "Mic nahi mila. Headset ya phone ka mic check karo.";
@@ -696,7 +703,7 @@ async function poll(){
   try{
    rep=JSON.parse(t.report);
    if(rep.timings){if(rep.timings.brain_ms)turn.brain_ms=rep.timings.brain_ms;renderLatency()}
-   if(rep.reply){$("reply").textContent=persona.name+": "+rep.reply;showLine(rep.reply)}
+   if(rep.reply){$("reply").textContent="PC Agent: "+rep.reply;showLine(rep.reply)}
    const done=(rep.steps_done||[]).map(s=>"\\u2713 "+s.action+": "+s.detail).join("\\n");
    const fail=(rep.failures||[]).map(f=>"\\u2717 "+JSON.stringify(f)).join("\\n");
    $("steps").textContent=[done,fail].filter(Boolean).join("\\n");
@@ -1038,34 +1045,130 @@ async function bumpQuota(env, field, by = 1) {
   ).bind(by, date).run();
 }
 __name(bumpQuota, "bumpQuota");
+// Auto-memory (owner decision 2026-12-12): the agent notes durable
+// things about the owner by itself, without asking — mood, personality,
+// likes/dislikes, habits, where his time goes, small facts that help
+// understand him. One hard line: secrets are NEVER stored, even if the
+// owner says them or the Brain tries to remember them.
+var MEMORY_KINDS = ["preference", "mood", "habit", "personality", "fact", "project", "person"];
+var SECRET_RE = /(password|passwd|pwd|passcode|token|secret|api[_\s-]?key|otp|one[-\s]?time code|pin code|cvv|card number|credit card|debit card|bank account|iban|private key|bearer\s|sk-[a-z0-9]|ghp_[a-z0-9]|xox[bap]-)/i;
+function looksSecret(key, value) {
+  const text = String(key || "") + " " + String(value || "");
+  if (SECRET_RE.test(text)) return true;
+  const digits = text.replace(/[^0-9]/g, "");
+  if (digits.length >= 13 && digits.length <= 19 && /[0-9][0-9 -]{11,}[0-9]/.test(text)) return true;
+  return false;
+}
+__name(looksSecret, "looksSecret");
+async function ensureMemorySource(env) {
+  try {
+    await env.MEMORY_DB.prepare("ALTER TABLE facts ADD COLUMN source TEXT").run();
+  } catch { /* column already exists */ }
+}
+__name(ensureMemorySource, "ensureMemorySource");
+function memoryKey(key) {
+  return String(key || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80);
+}
+__name(memoryKey, "memoryKey");
+// Save Brain-noted memories. Same kind+key replaces the old value, so
+// corrected information does not sit next to the stale one. Every row
+// carries source + date. Returns how many were saved.
+async function saveRemembered(env, items, source) {
+  if (!Array.isArray(items)) return 0;
+  await ensureMemorySource(env);
+  let saved = 0;
+  for (const item of items.slice(0, 5)) {
+    if (!item || typeof item !== "object") continue;
+    const kind = MEMORY_KINDS.includes(String(item.kind || "").toLowerCase())
+      ? String(item.kind).toLowerCase() : "fact";
+    const key = memoryKey(item.key);
+    const value = String(item.value || "").trim().slice(0, 500);
+    if (!key || !value) continue;
+    if (looksSecret(key, value)) continue;
+    const existing = await env.MEMORY_DB.prepare(
+      "SELECT id FROM facts WHERE kind = ? AND key = ? ORDER BY updated_at DESC LIMIT 1"
+    ).bind(kind, key).first();
+    if (existing) {
+      await env.MEMORY_DB.prepare(
+        "UPDATE facts SET value = ?, source = ?, updated_at = ? WHERE id = ?"
+      ).bind(value, source || "conversation", nowISO(), existing.id).run();
+    } else {
+      await env.MEMORY_DB.prepare(
+        "INSERT INTO facts (key, value, kind, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(key, value, kind, source || "conversation", nowISO(), nowISO()).run();
+    }
+    saved++;
+  }
+  return saved;
+}
+__name(saveRemembered, "saveRemembered");
+// Roman Urdu <-> English synonyms so recall matches across languages:
+// owner says "pasand", fact key may say "preference" or "like".
+var MEMORY_SYNONYMS = {
+  pasand: ["preference", "like", "favourite", "favorite"], napasand: ["dislike", "hate"],
+  mood: ["mood", "feeling", "tabiyat"], aadat: ["habit", "routine"], routine: ["aadat", "habit"],
+  kaam: ["work", "job", "project"], dost: ["friend"], naam: ["name"], ghar: ["home"],
+  daftar: ["office", "work"], subah: ["morning"], raat: ["night"], khana: ["food"],
+  chai: ["tea"], gana: ["music", "song"], music: ["gana"], film: ["movie"],
+  parhna: ["read", "reading"], likhna: ["write", "writing"], waqt: ["time"],
+  roz: ["daily", "rozana"], hamesha: ["always"], kabhi: ["never", "sometimes"],
+  preference: ["pasand"], like: ["pasand"], habit: ["aadat"], work: ["kaam"],
+  friend: ["dost"], name: ["naam"], home: ["ghar"], office: ["daftar"],
+  morning: ["subah"], night: ["raat"], food: ["khana"], tea: ["chai"],
+  movie: ["film"], time: ["waqt"], daily: ["roz"]
+};
 async function retrieveMemories(env, query) {
-  const words = (query || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2).slice(0, 8);
-  if (words.length === 0) return [];
-  const like = words.map(() => "(key LIKE ? OR value LIKE ?)").join(" OR ");
-  const params = words.flatMap((w) => [`%${w}%`, `%${w}%`]);
-  const { results } = await env.MEMORY_DB.prepare(
-    `SELECT id, key, value, kind, updated_at FROM facts WHERE ${like} ORDER BY updated_at DESC LIMIT 5`
-  ).bind(...params).all();
-  return results || [];
+  const raw = (query || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+  const expanded = [];
+  for (const w of raw) {
+    expanded.push(w);
+    for (const syn of MEMORY_SYNONYMS[w] || []) expanded.push(syn);
+  }
+  const words = [...new Set(expanded)].slice(0, 16);
+  const found = new Map();
+  if (words.length > 0) {
+    const like = words.map(() => "(key LIKE ? OR value LIKE ?)").join(" OR ");
+    const params = words.flatMap((w) => [`%${w}%`, `%${w}%`]);
+    const { results } = await env.MEMORY_DB.prepare(
+      `SELECT id, key, value, kind, source, updated_at FROM facts WHERE kind != 'skill' AND (${like}) ORDER BY updated_at DESC LIMIT 8`
+    ).bind(...params).all();
+    for (const r of results || []) found.set(r.id, r);
+  }
+  // Core profile always rides along: who the owner is matters on every
+  // turn, not only when a keyword happens to match.
+  try {
+    const { results } = await env.MEMORY_DB.prepare(
+      "SELECT id, key, value, kind, source, updated_at FROM facts WHERE kind IN ('preference','personality','habit','mood') ORDER BY updated_at DESC LIMIT 5"
+    ).all();
+    for (const r of results || []) if (!found.has(r.id)) found.set(r.id, r);
+  } catch { /* older facts table without source column */ }
+  return [...found.values()].slice(0, 10);
 }
 __name(retrieveMemories, "retrieveMemories");
-async function retrieveSkills(env) {
+async function retrieveSkills(env, query) {
   const { results } = await env.MEMORY_DB.prepare(
     "SELECT id, key, value FROM facts WHERE kind = 'skill' ORDER BY updated_at DESC LIMIT 50"
   ).all();
-  return (results || []).map((r) => {
+  const skills = (results || []).map((r) => {
     try {
       return { id: r.id, name: r.key, ...JSON.parse(r.value) };
     } catch {
       return { id: r.id, name: r.key, instruction: r.value, enabled: true };
     }
   }).filter((x) => x.enabled !== false);
+  // Only relevant skills ride along, not all 50 on every command.
+  const words = (query || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3);
+  if (words.length === 0) return skills.slice(0, 5);
+  return skills.filter((x) => {
+    const hay = (x.name + " " + (x.instruction || "")).toLowerCase();
+    return words.some((w) => hay.includes(w));
+  }).slice(0, 5);
 }
 __name(retrieveSkills, "retrieveSkills");
 async function retrieveRecentConversation(env) {
   try {
     const { results } = await env.MEMORY_DB.prepare(
-      "SELECT command, summary, created_at FROM episodes ORDER BY id DESC LIMIT 10"
+      "SELECT command, summary, outcome, created_at FROM episodes ORDER BY id DESC LIMIT 10"
     ).all();
     return (results || []).reverse().flatMap((r) => {
       let reply = "";
@@ -1075,7 +1178,7 @@ async function retrieveRecentConversation(env) {
       }
       const turns = [];
       if (r.command) turns.push({ role: "user", content: String(r.command).slice(0, 1e3) });
-      if (reply) turns.push({ role: "assistant", content: JSON.stringify({ steps: [], reply: String(reply).slice(0, 1500) }) });
+      if (reply) turns.push({ role: "assistant", content: JSON.stringify({ steps: [], reply: String(reply).slice(0, 1500) + (r.outcome ? " [natija: " + r.outcome + "]" : "") }) });
       return turns;
     });
   } catch {
@@ -1098,8 +1201,8 @@ async function askBrain(env, userPrompt, memories, personaId) {
   if (!reserved.meta || reserved.meta.changes === 0) {
     return { error: "Daily Brain quota reached (1,000 questions/day). Resets tomorrow." };
   }
-  const memoryText = (memories || []).map((m) => `- ${m.kind}: ${m.key} = ${m.value}`).join("\n") || "(no relevant memories)";
-  const skills = await retrieveSkills(env).catch(() => []);
+  const memoryText = (memories || []).map((m) => `- [${m.kind}${m.updated_at ? ", " + String(m.updated_at).slice(0, 10) : ""}${m.source ? ", source: " + m.source : ""}] ${m.key} = ${m.value}`).join("\n") || "(abhi koi khaas memory nahi)";
+  const skills = await retrieveSkills(env, userPrompt).catch(() => []);
   const skillText = skills.map((x) => `- ${x.name}: ${x.instruction}`).join("\n") || "(no enabled skills)";
   const persona = await getPersona(env, personaId);
   const recentConversation = await retrieveRecentConversation(env);
@@ -1113,7 +1216,7 @@ async function askBrain(env, userPrompt, memories, personaId) {
       model: env.GROQ_MODEL || "llama-3.3-70b-versatile",
       temperature: 0.2,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT + "\nVOICE CHARACTER: " + persona.name + ". Reply style: " + persona.style + " Character changes tone only, never safety or approval rules. Use the recent conversation below as memory: do not forget the previous turn, and resolve words like it, that, again and same from it." },
+        { role: "system", content: SYSTEM_PROMPT + "\nRecent conversation neeche di gayi hai, usay yaad rakho: pichli baat na bhoolo, aur 'it', 'that', 'again', 'same', 'wohi', 'dobara' jaisay alfaaz usi se samjho. Awaaz ki pasand (" + persona.name + ") sirf awaaz hai, character ek hi dost wala hai, safety aur approval ke qawaid kabhi nahi badaltay." },
         ...recentConversation,
         { role: "user", content: `Relevant memories:
 ${memoryText}
@@ -1202,7 +1305,10 @@ async function runPlanWithSearch(env, command, memories, personaId) {
   if (first.error) return { error: first.error };
   const steps = first.plan?.steps || [];
   const searches = steps.filter((s) => String(s.action || "").toLowerCase() === "search_web");
-  if (searches.length === 0) return { plan: first.plan, searched: false };
+  if (searches.length === 0) {
+    await saveRemembered(env, first.plan?.remember, "conversation").catch(() => 0);
+    return { plan: first.plan, searched: false };
+  }
   const collected = [];
   for (const s of searches) {
     const found = await searchDuckDuckGo(s.detail || command);
@@ -1229,12 +1335,14 @@ Now produce the FINAL plan for the original command, using the search results ab
       steps: steps.filter((s) => String(s.action || "").toLowerCase() !== "search_web"),
       reply: (first.plan?.reply || "") + " (Web search results could not be loaded, so I could not verify the current facts.)"
     };
+    await saveRemembered(env, first.plan?.remember, "conversation").catch(() => 0);
     return { plan, searched: true, search_error: second.error };
   }
   const finalPlan = {
     steps: (second.plan?.steps || []).filter((s) => String(s.action || "").toLowerCase() !== "search_web"),
     reply: second.plan?.reply || ""
   };
+  await saveRemembered(env, second.plan?.remember, "conversation").catch(() => 0);
   return { plan: finalPlan, searched: true };
 }
 __name(runPlanWithSearch, "runPlanWithSearch");
@@ -1589,17 +1697,21 @@ var index_default = {
       if (!body.key || body.value === void 0) {
         return json({ ok: false, error: "key and value are required" }, 400);
       }
+      if (looksSecret(body.key, body.value)) {
+        return json({ ok: false, error: "secret memory mein save nahi hota" }, 400);
+      }
+      await ensureMemorySource(env);
       const existing = await env.MEMORY_DB.prepare(
         "SELECT id FROM facts WHERE key = ? ORDER BY updated_at DESC LIMIT 1"
       ).bind(body.key).first();
       if (existing) {
         await env.MEMORY_DB.prepare(
-          "UPDATE facts SET value = ?, kind = ?, updated_at = ? WHERE id = ?"
-        ).bind(String(body.value), body.kind || "fact", nowISO(), existing.id).run();
+          "UPDATE facts SET value = ?, kind = ?, source = ?, updated_at = ? WHERE id = ?"
+        ).bind(String(body.value), body.kind || "fact", "owner-manual", nowISO(), existing.id).run();
       } else {
         await env.MEMORY_DB.prepare(
-          "INSERT INTO facts (key, value, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
-        ).bind(body.key, String(body.value), body.kind || "fact", nowISO(), nowISO()).run();
+          "INSERT INTO facts (key, value, kind, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
+        ).bind(body.key, String(body.value), body.kind || "fact", "owner-manual", nowISO(), nowISO()).run();
       }
       return json({ ok: true, saved: body.kind || "fact" });
     }

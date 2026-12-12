@@ -98,6 +98,19 @@ class BridgeServerTest(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/command", self.auth(),
                                   {"command": "x" * 5000})[0], 400)
 
+    def test_jobs_list_includes_remote_phone_jobs(self):
+        # Desktop UI discovers phone jobs via GET /api/jobs; without it a
+        # phone command ran on the PC but never appeared in the app.
+        job = bridge._new_job("kya kar rahe ho", source="remote-phone",
+                              queue_id=424242)
+        status, _, body = self.req("GET", "/api/jobs", self.auth())
+        self.assertEqual(status, 200)
+        mine = [j for j in body["jobs"] if j["id"] == job["id"]]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]["source"], "remote-phone")
+        self.assertEqual(mine[0]["command"], "kya kar rahe ho")
+        self.assertNotIn("_stop_event", mine[0])
+
     def test_body_validation(self):
         self.assertEqual(self.req("POST", "/api/command", self.auth(),
                                   raw=b"not json")[0], 400)

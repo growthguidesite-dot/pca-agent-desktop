@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import worker, { RemoteHub } from "../src/index.js";
 
 function fakeDb() {
-  const tables = { sessions: [], queue: [], tasks: [], files: [], rate: new Map(), quota: new Map(), settings: new Map() };
+  const tables = { sessions: [], queue: [], tasks: [], files: [], facts: [], episodes: [], rate: new Map(), quota: new Map(), settings: new Map() };
   let nextId = 1;
   function prepare(sql) {
     let args = [];
@@ -16,9 +16,29 @@ function fakeDb() {
         if (sql.includes("FROM queue WHERE id")) return tables.queue.find(r => r.id === args[0]) || null;
         if (sql.includes("FROM quota_daily")) return tables.quota.get(args[0]) || null;
         if (sql.includes("FROM settings")) return tables.settings.has("voice_persona") ? { value: tables.settings.get("voice_persona") } : null;
+        if (sql.includes("FROM facts")) {
+          if (sql.includes("kind = ? AND key = ?")) return tables.facts.find(r => r.kind === args[0] && r.key === args[1]) || null;
+          if (sql.includes("kind='skill' AND key=?")) return tables.facts.find(r => r.kind === "skill" && r.key === args[0]) || null;
+          if (sql.includes("WHERE key = ?")) return tables.facts.find(r => r.key === args[0]) || null;
+          return null;
+        }
         return null;
       },
-      async all() { return { results: [] }; },
+      async all() {
+        if (sql.includes("FROM facts")) {
+          let rows = [...tables.facts];
+          if (sql.includes("kind = 'skill'") || sql.includes("kind='skill'")) rows = rows.filter(r => r.kind === "skill");
+          else if (sql.includes("kind IN")) rows = rows.filter(r => ["preference", "personality", "habit", "mood"].includes(r.kind));
+          else if (sql.includes("LIKE")) {
+            rows = rows.filter(r => r.kind !== "skill");
+            const terms = [...new Set(args.map(a => String(a).replace(/%/g, "").toLowerCase()))];
+            rows = rows.filter(r => terms.some(t => (r.key + " " + r.value).toLowerCase().includes(t)));
+          }
+          return { results: rows.slice().reverse() };
+        }
+        if (sql.includes("FROM episodes")) return { results: tables.episodes.slice().reverse() };
+        return { results: [] };
+      },
       async run() {
         if (sql.startsWith("CREATE") || sql.startsWith("ALTER")) return { meta: { changes: 0 } };
         if (sql.includes("INSERT INTO remote_sessions")) {
@@ -74,6 +94,32 @@ function fakeDb() {
           if (r) r.status = lit ? lit[1] : args[0];
           return { meta: { changes: r ? 1 : 0 } };
         }
+        if (sql.includes("INSERT INTO facts")) {
+          const hasSource = sql.includes("source");
+          const row = hasSource
+            ? { id: nextId++, key: args[0], value: args[1], kind: args[2], source: args[3], created_at: args[4], updated_at: args[5] }
+            : { id: nextId++, key: args[0], value: args[1], kind: args[2], source: null, created_at: args[3], updated_at: args[4] };
+          tables.facts.push(row); return { meta: { changes: 1, last_row_id: row.id } };
+        }
+        if (sql.includes("UPDATE facts SET")) {
+          const r = tables.facts.find(x => x.id === args[args.length - 1]);
+          if (r) {
+            r.value = args[0];
+            if (sql.includes("kind = ?")) r.kind = args[1];
+            if (sql.includes("source = ?")) r.source = sql.includes("kind = ?") ? args[2] : args[1];
+            r.updated_at = args[args.length - 2];
+          }
+          return { meta: { changes: r ? 1 : 0 } };
+        }
+        if (sql.includes("DELETE FROM facts")) {
+          const before = tables.facts.length;
+          tables.facts = tables.facts.filter(x => x.id !== args[0]);
+          return { meta: { changes: before - tables.facts.length } };
+        }
+        if (sql.includes("INSERT INTO episodes")) {
+          tables.episodes.push({ id: nextId++, command: args[0], summary: args[1], outcome: args[2], created_at: args[3] });
+          return { meta: { changes: 1 } };
+        }
         return { meta: { changes: 1 } };
       },
     };
@@ -84,7 +130,8 @@ function fakeDb() {
 
 function env() {
   const db = fakeDb();
-  return { OWNER_TOKEN: "owner-secret", GROQ_API_KEY: "groq-secret", SYSTEM_DB: db, MEMORY_DB: fakeDb(), _db: db };
+  const mem = fakeDb();
+  return { OWNER_TOKEN: "owner-secret", GROQ_API_KEY: "groq-secret", SYSTEM_DB: db, MEMORY_DB: mem, _db: db, _mem: mem };
 }
 const req = (path, opts = {}) => new Request("https://worker.example" + path, opts);
 const owner = { Authorization: "Bearer owner-secret", "Content-Type": "application/json" };
@@ -347,4 +394,112 @@ test("tts uses a valid Orpheus voice at 24kHz; page voice/scroll fixes", async (
   assert.ok(html.includes("touch-action:pan-y"), "sheet touch scrolling");
   assert.ok(html.includes("-webkit-overflow-scrolling:touch"), "sheet momentum scroll");
   assert.ok(html.includes("overscroll-behavior:contain"), "sheet scroll chaining contained");
+});
+
+test("brain: dost Roman Urdu prompt, fake abilities dropped, auto-memory with secret guard", async () => {
+  const e = env();
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  let plan = {
+    steps: [
+      { action: "send", detail: "WhatsApp par bhej do" },
+      { action: "pay", detail: "bill pay karo" },
+      { action: "open_app", detail: "Chrome" },
+    ],
+    reply: "Theek hai yaar, Chrome khol raha hoon.",
+    remember: [
+      { kind: "preference", key: "Pasandeeda Chai", value: "Adrak wali chai pasand hai" },
+      { kind: "mood", key: "mood_aaj", value: "Aaj thaka hua aur sust mood hai" },
+      { kind: "fact", key: "bank_password", value: "hunter2-secret" },
+      { kind: "fact", key: "card", value: "4111 1111 1111 1111" },
+      { kind: "fact", key: "api", value: "token sk-abcdefgh12345678" },
+    ],
+  };
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url: String(url), body: JSON.parse(opts.body) });
+    return Response.json({ choices: [{ message: { content: JSON.stringify(plan) } }] });
+  };
+  try {
+    const r = await worker.fetch(req("/brain", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({ prompt: "Chrome kholo, aur haan mujhe adrak wali chai pasand hai" }),
+    }), e);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    // Fake abilities never reach the desktop; no approval for them.
+    assert.deepEqual(body.plan.steps.map(s => s.action), ["open_app"]);
+    assert.equal(body.needs_approval, false);
+    assert.ok(!("remember" in body.plan), "remember stays server-side");
+    // Prompt: dost, Roman Urdu, no English-only, no wishes taqreer.
+    const system = calls[0].body.messages[0].content;
+    assert.match(system, /dost jaisa/);
+    assert.match(system, /Roman Urdu/);
+    assert.ok(!system.includes("Work in English only"));
+    assert.ok(!system.includes("WISHES RULE"));
+    assert.ok(!system.includes("SELF-REPORT"));
+    assert.match(system, /SECRET KABHI YAAD NA RAKHO/);
+    assert.ok(!system.includes("send, delete, pay, post"), "fake abilities not offered");
+    // Auto-memory saved without asking, with source; secrets refused.
+    const facts = e._mem.tables.facts;
+    assert.equal(facts.length, 2);
+    const chai = facts.find(f => f.key === "pasandeeda_chai");
+    assert.equal(chai.kind, "preference");
+    assert.equal(chai.source, "conversation");
+    assert.ok(chai.updated_at);
+    assert.ok(!JSON.stringify(facts).includes("hunter2"));
+    assert.ok(!JSON.stringify(facts).includes("4111"));
+    assert.ok(!JSON.stringify(facts).includes("sk-"));
+    // Same kind+key replaces, does not duplicate.
+    plan = { steps: [], reply: "Note kar liya yaar.",
+      remember: [{ kind: "preference", key: "pasandeeda_chai", value: "Ab doodh patti pasand hai" }] };
+    const r2 = await worker.fetch(req("/brain", {
+      method: "POST", headers: owner, body: JSON.stringify({ prompt: "ab doodh patti pasand hai" }),
+    }), e);
+    assert.equal(r2.status, 200);
+    const chaiRows = e._mem.tables.facts.filter(f => f.key === "pasandeeda_chai");
+    assert.equal(chaiRows.length, 1);
+    assert.match(chaiRows[0].value, /doodh patti/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("memory recall crosses Roman Urdu/English; profile always rides along; manual secret refused", async () => {
+  const e = env();
+  e._mem.tables.facts.push(
+    { id: 1, key: "favourite_drink", value: "Adrak chai", kind: "preference", source: "conversation", updated_at: "2026-12-12T00:00:00Z" },
+    { id: 2, key: "work_style", value: "Raat ko zyada kaam karta hai", kind: "habit", source: "conversation", updated_at: "2026-12-12T00:00:00Z" },
+    { id: 3, key: "random", value: "unrelated zzz", kind: "fact", source: null, updated_at: "2026-12-12T00:00:00Z" },
+  );
+  const r = await worker.fetch(req("/memory?query=" + encodeURIComponent("meri pasand kya hai"), { headers: owner }), e);
+  assert.equal(r.status, 200);
+  const keys = (await r.json()).memories.map(m => m.key);
+  assert.ok(keys.includes("favourite_drink"), "pasand -> favourite/preference synonym recall");
+  assert.ok(keys.includes("work_style"), "core profile (habit) included without keyword");
+  assert.ok(!keys.includes("random"), "unrelated fact not dragged in");
+  // Manual save: secret refused, normal fact saved with source.
+  const bad = await worker.fetch(req("/memory", {
+    method: "POST", headers: owner,
+    body: JSON.stringify({ key: "wifi_password", value: "abc12345" }),
+  }), e);
+  assert.equal(bad.status, 400);
+  assert.ok(!e._mem.tables.facts.some(f => f.key === "wifi_password"));
+  const good = await worker.fetch(req("/memory", {
+    method: "POST", headers: owner,
+    body: JSON.stringify({ key: "dost_ka_naam", value: "Ali", kind: "person" }),
+  }), e);
+  assert.equal(good.status, 200);
+  assert.equal(e._mem.tables.facts.find(f => f.key === "dost_ka_naam").source, "owner-manual");
+});
+
+test("persona is voice choice only; default dost voice, dost ack", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const d = await (await worker.fetch(req("/remote/persona", { headers: { "X-Remote-Code": pair.code } }), e)).json();
+  assert.equal(d.persona.id, "dost");
+  assert.equal(d.persona.ack, "Theek hai yaar, kar raha hoon.");
+  assert.ok(!("style" in d.persona), "no per-persona character style");
+  for (const p of d.personas) assert.match(p.name, /awaaz$/);
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  assert.ok(html.includes("Hannah awaaz"));
+  assert.ok(!html.includes("Calm Jarvis"));
+  assert.ok(!html.includes("Voice character"));
 });

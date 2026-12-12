@@ -895,6 +895,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send({"ok": True, "paired": bool(_remote_code["code"]),
                                    "code": _remote_code["code"],
                                    "expires_at": _remote_code["expires_at"]})
+            if path == "/api/jobs":
+                # Recent jobs (newest last) so the desktop UI can discover
+                # remote-phone jobs it did not start itself. Without this
+                # a phone command ran on the PC but never appeared in the
+                # desktop app, because the UI only polled its own job id.
+                with _jobs_lock:
+                    jobs = [_public_job(j) for j in _jobs.values()]
+                return self._send({"ok": True, "jobs": jobs[-20:]})
             if path.startswith("/api/jobs/"):
                 job = _jobs.get(path.rsplit("/", 1)[-1])
                 if not job:
