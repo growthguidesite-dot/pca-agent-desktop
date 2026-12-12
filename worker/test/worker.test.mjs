@@ -841,6 +841,15 @@ test("gemini live spike: test page, token endpoint auth, mint via secret", async
   assert.ok(html.includes("Preview abhi purana hai"), "page honestly says preview is old, naya lehja call mein");
   assert.ok(html.includes("Apni kami khud pehchan kar dost ki tarah"), "Live instruction: agent apni kami pehchan kar bata sakta hai");
   assert.ok(html.includes("khud ko access kabhi na do"), "Live instruction: access sirf approval se");
+  // Live-test page bhi asal call hai: pc_command tool + access hidayat,
+  // warna model wahan bhi "system access nahi hai" keh deta tha.
+  assert.ok(html.includes("PC_ACCESS_TEST"), "live-test: PC access hidayat");
+  assert.ok(html.includes("tumhare paas user ke asal PC ka access HAI"), "live-test: access hai");
+  assert.ok(html.includes('name:"pc_command"'), "live-test: pc_command tool declare");
+  assert.ok(html.includes("pcToolCommandTest"), "live-test: toolCall handler");
+  assert.ok(html.includes("/remote/command"), "live-test: kaam wohi queue se PC");
+  assert.ok(html.includes("/remote/approve"), "live-test: approval screen par hi");
+  assert.ok(html.includes("toolResponse"), "live-test: result bol kar bataya jata hai");
   assert.ok(html.includes("hansane ki koshish karo"), "mood-lifting friend behaviour in instruction");
   assert.ok(html.includes("HALKA DOSTANA ROAST"), "Live instruction: halka dostana roast");
   assert.ok(html.includes("Mirchi wala hissa kabhi kabhi aur bohat halka"), "Live roast level: mirchi bohat kam");
@@ -891,6 +900,16 @@ test("mobile call: Gemini Live primary, pc_command tool, purani pipeline fallbac
   assert.ok(script.includes("/remote/live-token"), "mobile call mints ephemeral token, real key kabhi phone par nahi");
   assert.ok(script.includes("BidiGenerateContentConstrained"), "Gemini Live websocket");
   assert.ok(script.includes("pc_command"), "PC kaam Live call se tool ke zariye");
+  // Call access defect: model "system access nahi hai" na kahe —
+  // access hidayat context ke baad, offline/pairing par asal wajah.
+  assert.ok(script.includes("PC_ACCESS_LIVE"), "mobile call: PC access hidayat");
+  assert.ok(script.includes("tumhare paas user ke asal PC ka access HAI"), "mobile: access hai, denial jhoot");
+  assert.ok(script.includes("ye kabhi mat kaho ke mere paas system access nahi hai"), "mobile: access denial mana");
+  assert.ok(script.includes("+PC_ACCESS_LIVE"), "mobile: PC_ACCESS context (khwahishen) ke baad lagta hai");
+  assert.ok(script.includes("pcOnline===false"), "mobile: PC offline maloom ho to queue mein nahi dalta");
+  assert.ok(script.includes("PC abhi offline hai yaar"), "mobile offline: asal wajah dost lehje mein");
+  assert.ok(script.includes("Pairing ka masla hai yaar"), "mobile pairing fail: dost wajah, raw English nahi");
+  assert.ok(script.includes("liveToolChain"), "mobile: tool calls ek ke baad ek, queue race nahi");
   assert.ok(script.includes("toolResponse"), "tool result wapas Live ko, ho gaya result ke baghair nahi");
   assert.ok(script.includes("poll(true)"), "tool reply dobara TTS se nahi bolta, Live khud bolta hai");
   assert.ok(script.includes("HALKA DOSTANA ROAST"), "mobile Live mein wohi dost lehja + halka roast");

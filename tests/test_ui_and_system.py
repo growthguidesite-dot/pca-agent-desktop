@@ -43,6 +43,26 @@ class NoDemoUiTest(unittest.TestCase):
         self.assertIn("BidiGenerateContentConstrained", live)
         self.assertIn("sc.interrupted", live)  # barge-in clears playback
         self.assertNotIn("GEMINI_API_KEY", live)
+        # Call access defect (2026-12-13): desktop call mein pc_command
+        # tool declare hi nahi tha, is liye model kehta tha "mere paas
+        # system access hi nahi hai". Ab wohi tool jo mobile call par
+        # hai: hukam /api/command job, approval call screen par, asal
+        # result toolResponse se wapas bol kar bataya jata hai.
+        self.assertIn('name: "pc_command"', live)
+        self.assertIn("functionDeclarations", live)
+        self.assertIn("msg.toolCall", live)
+        self.assertIn("toolResponse", live)
+        self.assertIn('bridge.api("/api/command"', live)
+        self.assertIn('"/approve"', live)
+        self.assertIn("tumhare paas user ke asal PC ka access HAI", live)
+        self.assertIn(
+            "ye kabhi mat kaho ke mere paas system access nahi hai", live)
+        # PC_ACCESS context (yaadein/khwahishen) ke BAAD lagta hai.
+        self.assertIn("+ PC_ACCESS", live)
+        self.assertLess(live.index("data.context"),
+                        live.index("+ PC_ACCESS"))
+        # Offline/backend fail par asal wajah, access denial nahi.
+        self.assertIn("access ki kami nahi", live)
         conf = (ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
         self.assertIn("wss://generativelanguage.googleapis.com", conf)
 
