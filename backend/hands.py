@@ -439,12 +439,25 @@ _SENSITIVE_NAMES = {
     "login data", "cookies", "sam", "system", "security",
 }
 
+def _collapse_windows_separators(target):
+    """JSON-escaped Windows path (C:\\\\Users\\\\testing) ya forward
+    slash (C:/Users/testing) ko single backslash par lao. Guard checks
+    is ke BAAD chalte hain, is liye ye safety kamzor nahi karta —
+    C:\\\\Windows\\\\... bhi collapse ho kar blocked list mein phansta
+    hai. Leading UNC yahan nahi chhedte, woh neeche reject hota hai."""
+    if re.match(r"^[A-Za-z]:", target):
+        return re.sub(r"\\{2,}", r"\\", target.replace("/", "\\"))
+    if "\\" in target and not target.startswith("\\\\"):
+        return re.sub(r"\\{2,}", r"\\", target)
+    return target
+
 def _normalised(path):
     target = str(path or "").strip()
     if not target:
         raise ValueError("A file path is needed.")
     if "\x00" in target or target.startswith(("\\\\", "//")):
         raise ValueError("Network/UNC paths are not allowed.")
+    target = _collapse_windows_separators(target)
     # Alternate data streams / drive-relative tricks: allow only a drive colon.
     rest = target[2:] if re.match(r"^[A-Za-z]:", target) else target
     if ":" in rest:

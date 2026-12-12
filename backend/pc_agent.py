@@ -177,6 +177,25 @@ _FILE_OLD_KEYS = ("old", "old_text", "find", "search")
 _FILE_NEW_KEYS = ("new", "new_text", "replace", "replacement")
 
 
+def _normalize_file_path(path):
+    """Windows path ke separators theek karo, safety guard se pehle.
+
+    Brain kabhi JSON-escaped path bhejta hai (C:\\\\Users\\\\testing),
+    kabhi forward slash (C:/Users/testing). Dono ko single backslash
+    par lao taake Windows ko invalid naam na mile (WinError 123).
+    Leading UNC (\\\\) waisa hi chhoro — usay guard reject karta hai,
+    yahan chhupana nahi hai. Linux/POSIX path (forward slash, drive
+    letter nahi) bilkul nahi chhedo.
+    """
+    text = str(path or "").strip().strip("\"'")
+    if re.match(r"^[A-Za-z]:", text):
+        text = re.sub(r"\\{2,}", r"\\", text.replace("/", "\\"))
+    elif "\\" in text and not text.startswith("\\\\"):
+        # Relative Windows path: Documents\\\\testing\\\\hello.py
+        text = re.sub(r"\\{2,}", r"\\", text)
+    return text
+
+
 def _spec_from_mapping(spec):
     if not isinstance(spec, dict):
         return None
@@ -188,6 +207,8 @@ def _spec_from_mapping(spec):
             if spec.get(key) is not None:
                 out[field] = str(spec[key])
                 break
+    if out.get("path"):
+        out["path"] = _normalize_file_path(out["path"])
     return out if out.get("path", "").strip() else None
 
 
@@ -200,14 +221,24 @@ def _looks_like_path(text):
     return bool(re.fullmatch(r"[\w .()\-]+\.[A-Za-z0-9]{1,12}", text))
 
 
-def _extract_json_field(text, keys):
-    """Adhooray JSON se bhi field nikaalo, masalan band brace ghayab ho."""
+def _extract_json_field(text, keys, literal_backslashes=False):
+    """Adhooray JSON se bhi field nikaalo, masalan band brace ghayab ho.
+
+    Path ke liye literal_backslashes=True: Windows path mein single
+    backslash separator hai, JSON escape nahi. Warna \\testing ka \\t
+    tab aur \\runneradmin ka \\r carriage-return ban jata hai aur
+    Windows WinError 123 deta hai (CI run #26). Sirf escaped separator
+    (\\\\) aur escaped quote kholo, baqi backslash waisa hi rakho.
+    Content ke liye aam JSON unescape hi sahi hai (\\n = nayi line).
+    """
     for key in keys:
         match = re.search(
             r"[\"']" + re.escape(key) + r"[\"']\s*:\s*\"((?:\\.|[^\"\\])*)\"?",
             text, re.S)
         if match:
             raw = match.group(1)
+            if literal_backslashes:
+                return re.sub(r'\\(\\|"|/)', r"\1", raw)
             try:
                 return json.loads('"' + raw + '"')
             except Exception:
@@ -258,10 +289,12 @@ def parse_file_spec(detail, step=None):
                 return spec
         except Exception:
             pass
-    # 4) Adhoora JSON: path/content regex se.
-    path = _extract_json_field(text, _FILE_PATH_KEYS)
+    # 4) Adhoora JSON: path/content regex se. Path literal rakho,
+    # warna \testing ka \t tab ban kar Windows par fail hota hai.
+    path = _extract_json_field(text, _FILE_PATH_KEYS,
+                               literal_backslashes=True)
     if path and _looks_like_path(path):
-        spec = {"path": path.strip()}
+        spec = {"path": _normalize_file_path(path)}
         for keys, field in ((_FILE_CONTENT_KEYS, "content"),
                             (_FILE_OLD_KEYS, "old"), (_FILE_NEW_KEYS, "new")):
             value = _extract_json_field(text, keys)
@@ -276,20 +309,20 @@ def parse_file_spec(detail, step=None):
         content = labelled.group(2)
         if raw_text.endswith("\n") and content and not content.endswith("\n"):
             content += "\n"
-        return {"path": labelled.group(1).strip().strip("\"'"),
+        return {"path": _normalize_file_path(labelled.group(1)),
                 "content": content}
     # 6) Pehli line path, baqi content. Ya sirf path (khaali file).
     first, _, rest = text.partition("\n")
     if _looks_like_path(first):
         if raw_text.endswith("\n") and rest and not rest.endswith("\n"):
             rest += "\n"
-        return {"path": first.strip().strip("\"'"), "content": rest}
+        return {"path": _normalize_file_path(first), "content": rest}
     # 7) "path | content" ya "path :: content".
     for sep in ("|", "::"):
         if sep in text:
             left, _, right = text.partition(sep)
             if _looks_like_path(left):
-                return {"path": left.strip().strip("\"'"),
+                return {"path": _normalize_file_path(left),
                         "content": right.strip()}
     return None
 

@@ -16,6 +16,7 @@ os.environ.setdefault("APPDATA", tempfile.mkdtemp(prefix="pca-test-"))
 os.environ.setdefault("PC_AGENT_BRIDGE_TOKEN", "test-bridge-token")
 
 import bridge  # noqa: E402
+import hands  # noqa: E402
 import pc_agent  # noqa: E402
 
 
@@ -69,6 +70,59 @@ class CreateFileParsingTest(unittest.TestCase):
         detail = '{"path": "%s", "content": "print(\'Hello World\')\\n"' % p
         result = pc_agent.do_step({"action": "create_file", "detail": detail})
         self.assert_file(result, p, "print('Hello World')\n")
+
+    def test_windows_path_adhoora_json_backslash_kharab_na_ho(self):
+        # CI run #26 (Windows): adhooray JSON mein single-backslash
+        # Windows path tha; \testing ka \t tab ban gaya aur create_file
+        # WinError 123 par fail hua. Linux par temp path forward-slash
+        # hota hai is liye ye wahan pakda nahi gaya — is liye Windows
+        # path yahan seedha likh kar har OS par test karo.
+        win = (r"C:\Users\runneradmin\AppData\Local\Temp"
+               r"\tmp123\testing\hello.py")
+        detail = ('{"path": "%s", "content": '
+                  '"print(\'Hello World\')\\n"' % win)
+        spec = pc_agent.parse_file_spec(detail)
+        self.assertEqual(spec["path"], win)
+        self.assertNotIn("\t", spec["path"])
+        self.assertNotIn("\r", spec["path"])
+        self.assertEqual(spec["content"], "print('Hello World')\n")
+
+    def test_windows_path_doubled_backslash_normalize(self):
+        # JSON-escaped path adhooray JSON mein: doubled separator
+        # single ho jaye, warna Windows invalid naam deta hai.
+        detail = (r'{"path": "C:\\Users\\runneradmin\\testing\\hello.py", '
+                  r'"content": "x\n"')
+        spec = pc_agent.parse_file_spec(detail)
+        self.assertEqual(
+            spec["path"],
+            r"C:\Users\runneradmin\testing\hello.py")
+        # Sahi JSON aur alag fields mein bhi doubled path normalize ho.
+        spec = pc_agent.parse_file_spec(
+            "", {"path": r"C:\\Users\\testing\\a.py", "content": "x=1\n"})
+        self.assertEqual(spec["path"], r"C:\Users\testing\a.py")
+        # Forward slash wala drive path bhi backslash par aaye.
+        spec = pc_agent.parse_file_spec(
+            "", {"path": "C:/Users/testing/b.py", "content": "y=2\n"})
+        self.assertEqual(spec["path"], r"C:\Users\testing\b.py")
+        # POSIX path bilkul na chhedo.
+        spec = pc_agent.parse_file_spec(
+            "", {"path": "/tmp/testing/c.py", "content": "z=3\n"})
+        self.assertEqual(spec["path"], "/tmp/testing/c.py")
+
+    def test_hands_guard_doubled_backslash_aur_safety(self):
+        self.assertEqual(
+            hands._collapse_windows_separators(
+                r"C:\\Users\\testing\\hello.py"),
+            r"C:\Users\testing\hello.py")
+        self.assertEqual(
+            hands._collapse_windows_separators("C:/Users/testing/hello.py"),
+            r"C:\Users\testing\hello.py")
+        # Collapse safety kamzor na kare: doubled Windows folder bhi
+        # blocked list mein phanse, UNC ab bhi reject ho.
+        with self.assertRaises(ValueError):
+            hands._guarded_path(r"C:\\Windows\\System32\\evil.py")
+        with self.assertRaises(ValueError):
+            hands._guarded_path(r"\\server\share\evil.py")
 
     def test_code_fence_aur_single_quote(self):
         p = self.path()
