@@ -438,6 +438,9 @@ test("brain: dost Roman Urdu prompt, fake abilities dropped, auto-memory with se
     assert.ok(!system.includes("WISHES RULE"));
     assert.ok(!system.includes("SELF-REPORT"));
     assert.match(system, /SECRET KABHI YAAD NA RAKHO/);
+    assert.match(system, /APNI KHWAHISHEN BHI BATAO/);
+    assert.match(system, /khud ko access dene ki koshish kabhi na karo/);
+    assert.match(system, /kind 'wishlist'/);
     assert.ok(!system.includes("send, delete, pay, post"), "fake abilities not offered");
     // Auto-memory saved without asking, with source; secrets refused.
     const facts = e._mem.tables.facts;
@@ -459,6 +462,15 @@ test("brain: dost Roman Urdu prompt, fake abilities dropped, auto-memory with se
     const chaiRows = e._mem.tables.facts.filter(f => f.key === "pasandeeda_chai");
     assert.equal(chaiRows.length, 1);
     assert.match(chaiRows[0].value, /doodh patti/);
+    // Agent ki apni khwahish wishlist kind mein save hoti hai.
+    plan = { steps: [], reply: "Yaar mujhe live screen ki kami hai.",
+      remember: [{ kind: "wishlist", key: "khwahish_live_screen", value: "Live screen chahiye taake kaam dekh kar verify kar sakoon" }] };
+    const r3 = await worker.fetch(req("/brain", {
+      method: "POST", headers: owner, body: JSON.stringify({ prompt: "teri khwahishen kya hain" }),
+    }), e);
+    assert.equal(r3.status, 200);
+    const wish = e._mem.tables.facts.find(f => f.key === "khwahish_live_screen");
+    assert.equal(wish.kind, "wishlist");
   } finally { globalThis.fetch = realFetch; }
 });
 
@@ -727,6 +739,8 @@ test("gemini live spike: test page, token endpoint auth, mint via secret", async
   assert.ok(html.includes("paas baitha yaar"), "Live instruction: naram apna sa dost lehja, user feedback par");
   assert.ok(html.includes("announcer ya overacting wala bilkul nahi"), "no announcer/overacting lehja");
   assert.ok(html.includes("Preview abhi purana hai"), "page honestly says preview is old, naya lehja call mein");
+  assert.ok(html.includes("Apni khwahishen aur feelings bhi dost ki tarah"), "Live instruction: agent apni khwahishen bata sakta hai");
+  assert.ok(html.includes("khud ko access kabhi na do"), "Live instruction: access sirf approval se");
   assert.ok(html.includes("hansane ki koshish karo"), "mood-lifting friend behaviour in instruction");
   const preview = await worker.fetch(req("/remote/live-test/preview.mp3"), e);
   assert.equal(preview.status, 200);
