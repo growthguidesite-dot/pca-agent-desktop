@@ -33,6 +33,7 @@ import socket
 import ssl
 import struct
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -195,6 +196,45 @@ class _StoppedByOwner(Exception):
     pass
 
 
+SCREEN_COMMAND = "__pc_agent_screen__"
+
+
+def _queue_stopped(queue_id):
+    try:
+        rows = pc_agent._req("GET", "/queue").get("queue", [])
+    except Exception:
+        return False
+    return any(str(r.get("id")) == str(queue_id)
+               and r.get("status") == "stopped" for r in rows or [])
+
+
+def _upload_screenshot_to_phone(path):
+    """Downscale a screenshot to JPEG and send it to the phone via the
+    Worker's existing to-phone file store. Returns attachment dict/None."""
+    try:
+        from PIL import Image
+        with Image.open(path) as img:
+            img = img.convert("RGB")
+            img.thumbnail((1280, 1280))
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=72)
+            data = buf.getvalue()
+            if len(data) > 1_800_000:
+                img.thumbnail((900, 900))
+                buf = io.BytesIO()
+                img.save(buf, "JPEG", quality=55)
+                data = buf.getvalue()
+        name = "pc-screen-%d.jpg" % int(time.time())
+        reply = pc_agent._req("POST", "/files/to-phone", {
+            "name": name,
+            "data": base64.b64encode(data).decode("ascii")})
+        if reply.get("ok") and reply.get("id") is not None:
+            return {"id": reply["id"], "name": name, "kind": "screenshot"}
+    except Exception:
+        pass
+    return None
+
+
 def _run_job(job):
     with _run_lock:  # sequential: one command at a time
         if job["_stop_event"].is_set():
@@ -206,16 +246,27 @@ def _run_job(job):
         job["started_at"] = time.time(); job["timings"]["pc_started_at"] = int(job["started_at"]*1000)
         _event(job, "step", "Thinking…")
         task_id = None
+        attachments = []
         try:
-            shortcut = features.get_shortcut(job["command"])
-            effective = shortcut["command"] if shortcut.get("ok") else job["command"]
-            reply = pc_agent._req(
-                "POST", "/command",
-                {"command": effective, "source": job["source"]})
-            task_id = reply.get("task_id"); job["timings"].update(reply.get("timings") or {}); job["timings"]["brain_done_at"] = int(time.time()*1000)
-            job["quota"] = reply.get("quota")
-            plan = reply.get("plan") or {}
-            steps = plan.get("steps") or []
+            if job["command"].strip() == SCREEN_COMMAND:
+                # Screenshot-on-demand from phone Chat: no Brain round trip.
+                task_id = "screen-%d" % int(time.time() * 1000)
+                shot = os.path.join(tempfile.gettempdir(),
+                                    "pc-agent-screen.png")
+                plan = {"steps": [{"action": "screenshot",
+                                   "detail": shot}],
+                        "reply": "PC ki screen bhej di hai."}
+                steps = plan["steps"]
+            else:
+                shortcut = features.get_shortcut(job["command"])
+                effective = shortcut["command"] if shortcut.get("ok") else job["command"]
+                reply = pc_agent._req(
+                    "POST", "/command",
+                    {"command": effective, "source": job["source"]})
+                task_id = reply.get("task_id"); job["timings"].update(reply.get("timings") or {}); job["timings"]["brain_done_at"] = int(time.time()*1000)
+                job["quota"] = reply.get("quota")
+                plan = reply.get("plan") or {}
+                steps = plan.get("steps") or []
             if not isinstance(steps, list) or len(steps) > 50:
                 raise RuntimeError("Worker plan had too many steps.")
             if job["_stop_event"].is_set():
@@ -225,6 +276,9 @@ def _run_job(job):
             ask = _make_approval_callback(job)
             features.save_checkpoint(job["command"], steps, 0, task_id)
             for step_index, step in enumerate(steps):
+                if (job["queue_id"] is not None
+                        and _queue_stopped(job["queue_id"])):
+                    job["_stop_event"].set()
                 if job["_stop_event"].is_set():
                     failures.append({"step": step,
                                      "reason": "stopped by Owner"})
@@ -244,6 +298,10 @@ def _run_job(job):
                                      "reason": "stopped by Owner at approval"})
                     break
                 if result.get("ok"):
+                    if action == "screenshot" and result.get("path"):
+                        att = _upload_screenshot_to_phone(result["path"])
+                        if att:
+                            attachments.append(att)
                     done.append(step)
                     features.save_checkpoint(job["command"], steps, step_index + 1, task_id)
                     _event(job, "step", "Done: %s" % action)
@@ -269,7 +327,9 @@ def _run_job(job):
                     pc_agent._req("POST", "/report", {
                         "task_id": task_id, "command": job["command"],
                         "steps_done": done, "failures": failures,
-                        "outcome": outcome, "reply": answer, "timings": job["timings"]})
+                        "outcome": outcome, "reply": answer,
+                        "timings": job["timings"],
+                        "attachments": attachments})
                 except Exception:
                     pass
             if job["queue_id"] is not None:
@@ -485,7 +545,68 @@ def _live_ws_loop():
 
 
 # ---------------------------------------------------------------- system
-_last_cpu = {"total": None, "idle": None, "pct": 0.0}
+# Real readings only. psutil is preferred; without it, Windows uses
+# Win32 APIs via ctypes and Linux uses /proc. Anything unknown is
+# returned as None so the UI shows "—" instead of a fake 0%.
+_last_cpu = {"total": None, "idle": None, "pct": None}
+
+
+def _cpu_pct_from_times(prev_total, prev_idle, total, idle):
+    """Pure helper: CPU busy % between two (total, idle) samples."""
+    if prev_total is None or total <= prev_total:
+        return None
+    dt, di = total - prev_total, idle - prev_idle
+    return max(0.0, min(100.0, 100.0 * (1 - di / dt)))
+
+
+def _ram_pct(total, available):
+    if not total:
+        return None
+    return max(0.0, min(100.0, 100.0 * (1 - available / total)))
+
+
+def _windows_uptime_seconds():
+    import ctypes
+    return int(ctypes.windll.kernel32.GetTickCount64() // 1000)
+
+
+def _windows_ram_percent():
+    import ctypes
+
+    class _MemStatus(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+    status = _MemStatus()
+    status.dwLength = ctypes.sizeof(_MemStatus)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return _ram_pct(status.ullTotalPhys, status.ullAvailPhys)
+
+
+def _windows_cpu_times():
+    import ctypes
+
+    class _FileTime(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", ctypes.c_ulong),
+                    ("dwHighDateTime", ctypes.c_ulong)]
+
+        def value(self):
+            return (self.dwHighDateTime << 32) | self.dwLowDateTime
+
+    idle, kernel, user = _FileTime(), _FileTime(), _FileTime()
+    if not ctypes.windll.kernel32.GetSystemTimes(
+            ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+        return None
+    # kernel time includes idle time on Windows
+    return kernel.value() + user.value(), idle.value()
 
 
 def _cpu_percent():
@@ -494,45 +615,57 @@ def _cpu_percent():
         return float(psutil.cpu_percent(interval=None))
     except Exception:
         pass
-    try:  # Linux fallback (/proc/stat delta)
-        with open("/proc/stat", encoding="utf-8") as fh:
-            parts = [int(x) for x in fh.readline().split()[1:]]
-        idle, total = parts[3] + parts[4], sum(parts)
-        if _last_cpu["total"] is not None and total > _last_cpu["total"]:
-            dt, di = total - _last_cpu["total"], idle - _last_cpu["idle"]
-            _last_cpu["pct"] = max(0.0, min(100.0, 100.0 * (1 - di / dt)))
+    try:
+        if platform.system() == "Windows":
+            total, idle = _windows_cpu_times()
+        else:  # Linux /proc/stat delta
+            with open("/proc/stat", encoding="utf-8") as fh:
+                parts = [int(x) for x in fh.readline().split()[1:]]
+            idle, total = parts[3] + parts[4], sum(parts)
+        pct = _cpu_pct_from_times(_last_cpu["total"], _last_cpu["idle"],
+                                  total, idle)
+        if pct is not None:
+            _last_cpu["pct"] = pct
         _last_cpu["total"], _last_cpu["idle"] = total, idle
         return _last_cpu["pct"]
     except Exception:
-        return 0.0
+        return None
 
 
 def system_readings():
     cpu = _cpu_percent()
+    ram = disk = uptime = None
+    is_windows = platform.system() == "Windows"
     try:
         import psutil
         ram = float(psutil.virtual_memory().percent)
-        disk = float(psutil.disk_usage(
-            "C:\\" if platform.system() == "Windows" else "/").percent)
+        disk = float(psutil.disk_usage("C:\\" if is_windows else "/").percent)
         uptime = max(0, int(time.time() - psutil.boot_time()))
     except Exception:
-        ram = 0.0
         try:
-            with open("/proc/meminfo", encoding="utf-8") as fh:
-                info = {ln.split(":")[0]: int(ln.split()[1])
-                        for ln in fh if ":" in ln}
-            ram = 100.0 * (1 - info["MemAvailable"] / info["MemTotal"])
+            if is_windows:
+                ram = _windows_ram_percent()
+                uptime = _windows_uptime_seconds()
+            else:
+                with open("/proc/meminfo", encoding="utf-8") as fh:
+                    info = {ln.split(":")[0]: int(ln.split()[1])
+                            for ln in fh if ":" in ln}
+                ram = _ram_pct(info["MemTotal"], info["MemAvailable"])
+                with open("/proc/uptime", encoding="utf-8") as fh:
+                    uptime = int(float(fh.read().split()[0]))
         except Exception:
             pass
-        usage = shutil.disk_usage("C:\\" if platform.system() == "Windows" else "/")
-        disk = 100.0 * usage.used / usage.total
         try:
-            with open("/proc/uptime", encoding="utf-8") as fh:
-                uptime = int(float(fh.read().split()[0]))
+            usage = shutil.disk_usage("C:\\" if is_windows else "/")
+            disk = 100.0 * usage.used / usage.total
         except Exception:
-            uptime = 0
-    return {"ok": True, "cpu": round(cpu), "ram": round(ram),
-            "disk": round(disk), "uptime_seconds": uptime,
+            disk = None
+
+    def _round(v):
+        return None if v is None else round(v)
+
+    return {"ok": True, "cpu": _round(cpu), "ram": _round(ram),
+            "disk": _round(disk), "uptime_seconds": uptime,
             "platform": platform.system()}
 
 
@@ -880,6 +1013,11 @@ class Handler(BaseHTTPRequestHandler):
                     buf = io.BytesIO()
                     img.save(buf)
                     qr_svg = buf.getvalue().decode()
+                    # qrcode's SVG starts with an XML declaration; the UI
+                    # only accepts a bare <svg> element, so strip the
+                    # prolog (otherwise QR silently falls back to URL).
+                    start = qr_svg.find("<svg")
+                    qr_svg = qr_svg[start:] if start >= 0 else None
                 except Exception:
                     qr_svg = None  # UI shows code + link instead
                 return self._send({"ok": True, "code": reply.get("code"),

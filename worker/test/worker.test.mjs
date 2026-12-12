@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import worker, { RemoteHub } from "../src/index.js";
 
 function fakeDb() {
-  const tables = { sessions: [], queue: [], rate: new Map(), quota: new Map(), settings: new Map() };
+  const tables = { sessions: [], queue: [], tasks: [], files: [], rate: new Map(), quota: new Map(), settings: new Map() };
   let nextId = 1;
   function prepare(sql) {
     let args = [];
@@ -54,9 +54,24 @@ function fakeDb() {
           if (r) { r.status = args[0]; r.approval = null; }
           return { meta: { changes: r ? 1 : 0 } };
         }
+        if (sql.includes("INSERT INTO tasks")) {
+          tables.tasks.push({ id: args[0], command: args[1], status: args[3], report: args[6] });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE tasks SET status")) {
+          const r = tables.tasks.find(x => x.id === args[args.length - 1]);
+          if (!r) return { meta: { changes: 0 } };
+          r.status = args[0]; if (sql.includes("report=?")) r.report = args[2];
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("INSERT INTO remote_files")) {
+          const row = { id: nextId++, name: args[0], data: args[1], direction: args[2] };
+          tables.files.push(row); return { meta: { changes: 1, last_row_id: row.id } };
+        }
         if (sql.includes("UPDATE queue SET status")) {
           const r = tables.queue.find(x => x.id === args[args.length - 1]);
-          if (r) r.status = args[0];
+          const lit = sql.match(/status='(\w+)'/);
+          if (r) r.status = lit ? lit[1] : args[0];
           return { meta: { changes: r ? 1 : 0 } };
         }
         return { meta: { changes: 1 } };
@@ -99,6 +114,39 @@ test("pairing code is 12 chars, hashed at rest, fragment URL", async () => {
   assert.equal(bad.status, 401);
 });
 
+test("legacy ?code= query is rejected; header/body/fragment flow works", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  // Query-string code no longer authenticates any API route.
+  assert.equal((await worker.fetch(req("/remote/persona?code=" + pair.code), e)).status, 401);
+  assert.equal((await worker.fetch(req("/remote/ws?code=" + pair.code), e)).status, 401);
+  const cmdQuery = await worker.fetch(req("/remote/command?code=" + pair.code, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ command: "hello" }),
+  }), e);
+  assert.equal(cmdQuery.status, 401);
+  // Old /remote?code= bookmark: re-pair page, code never embedded.
+  const old = await worker.fetch(req("/remote?code=" + pair.code), e);
+  const oldHtml = await old.text();
+  assert.equal(old.status, 200);
+  assert.ok(!oldHtml.includes(pair.code));
+  assert.match(oldHtml, /expire|Generate/i);
+  // Fragment page itself is served without any server-side code; the
+  // page script reads #code= locally (fragment never reaches server).
+  const page = await worker.fetch(req("/remote"), e);
+  const html = await page.text();
+  assert.equal(page.status, 200);
+  assert.ok(html.includes("location.hash"));
+  assert.ok(!html.includes(pair.code));
+  // Header and POST-body code still authenticate.
+  assert.equal((await worker.fetch(req("/remote/persona", { headers: { "X-Remote-Code": pair.code } }), e)).status, 200);
+  const cmd = await worker.fetch(req("/remote/command", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: pair.code, command: "hello" }),
+  }), e);
+  assert.equal(cmd.status, 200);
+});
+
 test("approval only while awaiting, single decision, claim is atomic", async () => {
   const e = env();
   const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
@@ -136,4 +184,91 @@ test("hub drops forged client events, answers ping only", async () => {
   assert.equal(JSON.parse(sent[0]).type, "pong");
   await hub.webSocketMessage(ws, "x".repeat(5000));
   assert.equal(sent.length, 1);
+});
+
+test("remote page: rendered script parses, mobile UI ids and states present", async () => {
+  const e = env();
+  const page = await worker.fetch(req("/remote"), e);
+  const html = await page.text();
+  assert.equal(page.status, 200);
+  // The page is a template literal in the Worker: escapes must survive
+  // rendering. A literal newline inside a JS string once killed the
+  // whole remote script (dead buttons, no voice) with a SyntaxError.
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script));
+  for (const id of ["call", "callLabel", "mic", "micLabel", "cmd", "send", "stop",
+    "interrupt", "approval", "yes", "no", "heard", "stateLabel", "levelBar",
+    "persona", "volume", "file", "upload", "downloads", "status", "reply"]) {
+    assert.ok(html.includes('id="' + id + '"'), "missing #" + id);
+  }
+  for (const state of ["listening", "thinking", "speaking", "error"]) {
+    assert.ok(html.includes('data-state="' + state + '"') || script.includes(state), state);
+  }
+  assert.ok(!html.includes("?code="), "page must never use query-string code");
+  assert.ok(html.includes("location.hash"), "code comes from fragment");
+  assert.ok(!/webkitSpeechRecognition|new SpeechRecognition/.test(script), "no mic-fighting recognition loop");
+  assert.ok(script.includes("audio/mp4"), "iOS MediaRecorder mime fallback");
+  assert.ok(script.includes("unlockAudio"), "audio unlock on user gesture");
+  // v3 minimal voice-orb: empty dark screen, orb, 3 small controls,
+  // everything else in sheets; no card wall / big text buttons.
+  for (const id of ["kbBtn", "settingsBtn", "cmdSheet", "settingsSheet", "scrim"]) {
+    assert.ok(html.includes('id="' + id + '"'), "missing v3 #" + id);
+  }
+  assert.ok(html.includes('class="orb"'), "center orb present");
+  assert.ok(html.includes('class="controls"'), "small bottom controls");
+  assert.ok(!html.includes('class="card"'), "no card wall in v3");
+  assert.ok(!html.includes("Start call</span>") || html.includes('class="sr" id="callLabel"'),
+    "call label is screen-reader only, no big button text");
+  assert.ok(script.includes("closeSheets") && script.includes("openSheet"), "sheet wiring");
+  // v4 two modes: Chat (ChatGPT-like) + Live Call (orb)
+  for (const id of ["modeChat", "modeCall", "chatView", "chatLog", "chatInput",
+    "chatSend", "chatMic", "chatFile", "chatStop", "screenBtn", "attachRow",
+    "attachName", "attachRemove", "clearChat", "imgViewer"]) {
+    assert.ok(html.includes('id="' + id + '"'), "missing v4 #" + id);
+  }
+  assert.ok(html.includes('data-mode="chat"'), "chat is default mode");
+  assert.ok(script.includes("pcAgentChatV1"), "chat history persisted");
+  assert.ok(!script.includes('localStorage.setItem("pcAgentChatV1",JSON.stringify(CODE'),
+    "pairing code never stored");
+  assert.ok(script.includes("__pc_agent_screen__"), "screen-on-demand command");
+  assert.ok(script.includes("/remote/stop"), "chat stop endpoint");
+  assert.ok(script.includes("chatApproval"), "inline chat approval card");
+});
+
+test("remote stop is session-bound; report carries screenshot attachments", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const cmd = await (await worker.fetch(req("/remote/command", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: pair.code, command: "__pc_agent_screen__" }),
+  }), e)).json();
+  const stopBad = await worker.fetch(req("/remote/stop", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: "AAAAAAAAAAAA", queue_id: cmd.queue_id }),
+  }), e);
+  assert.equal(stopBad.status, 401);
+  const stop = await worker.fetch(req("/remote/stop", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: pair.code, queue_id: cmd.queue_id }),
+  }), e);
+  assert.equal(stop.status, 200);
+  assert.equal(e._db.tables.queue[0].status, "stopped");
+  // PC uploads screenshot to phone store, then reports with attachment
+  const up = await (await worker.fetch(req("/files/to-phone", {
+    method: "POST", headers: owner,
+    body: JSON.stringify({ name: "pc-screen-1.jpg", data: Buffer.from("jpegbytes").toString("base64") }),
+  }), e)).json();
+  assert.equal(up.ok, true);
+  const rep = await worker.fetch(req("/report", {
+    method: "POST", headers: owner,
+    body: JSON.stringify({ task_id: "screen-1", command: "__pc_agent_screen__", outcome: "done",
+      reply: "Screen bhej di hai.", steps_done: [{ action: "screenshot", detail: "x" }],
+      attachments: [{ id: up.id, name: "pc-screen-1.jpg", kind: "screenshot" }, { id: "bad", name: "x" }] }),
+  }), e);
+  assert.equal(rep.status, 200);
+  const task = e._db.tables.tasks.find(t => t.id === "screen-1");
+  assert.ok(task, "screen task row created by report upsert");
+  const parsed = JSON.parse(task.report);
+  assert.equal(parsed.attachments.length, 1);
+  assert.equal(parsed.attachments[0].kind, "screenshot");
 });

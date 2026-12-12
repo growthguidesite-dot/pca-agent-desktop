@@ -276,8 +276,10 @@ async function validateRemoteCode(env, code, request) {
   return { session: { ...session, code: clean } };
 }
 function remoteCodeFrom(request, url, body) {
-  return request.headers.get("X-Remote-Code") || body?.code ||
-    url.searchParams.get("code") || "";
+  // Header or POST body only. Legacy ?code= query acceptance was removed:
+  // query strings land in logs/history/referrers. QR links carry the code
+  // in the #fragment, which the page reads locally and sends as a header.
+  return request.headers.get("X-Remote-Code") || body?.code || "";
 }
 __name(remoteCodeFrom, "remoteCodeFrom");
 __name(validateRemoteCode, "validateRemoteCode");
@@ -285,152 +287,199 @@ function remotePage(code) {
   const esc = String(code || "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#05070D">
+<meta name="theme-color" content="#000000">
 <title>PC Agent Remote</title>
 <style>
+:root{--text:#F5F7FA;--muted:#8A94A6;--faint:#565F6E;--line:rgba(255,255,255,.10);--sheet:#14181F;--accent:#2DD4BF;--danger:#F87171;--level:0}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html{scroll-behavior:smooth}
-body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:radial-gradient(600px 420px at 85% -80px,rgba(0,229,255,.16),transparent 60%),radial-gradient(520px 380px at -120px 32%,rgba(167,139,250,.12),transparent 60%),#05070D;color:#E9F1FF;margin:0;padding:0 14px calc(26px + env(safe-area-inset-bottom));min-height:100dvh}
-.wrap{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
-header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:11px;padding:calc(12px + env(safe-area-inset-top)) 2px 12px;background:linear-gradient(180deg,rgba(5,7,13,.96),rgba(5,7,13,.82) 75%,transparent);backdrop-filter:blur(10px)}
-.logo{width:42px;height:42px;flex:0 0 42px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#A5F3FC,#00E5FF 42%,#0369A1 78%);box-shadow:0 0 22px rgba(0,229,255,.55),inset 0 0 12px rgba(255,255,255,.35);color:#03202B}
-.logo svg{width:23px;height:23px}
-.htitle{flex:1;min-width:0}
-h1{font-size:19px;line-height:1.1;margin:0;letter-spacing:.01em}
-.htitle p{margin:3px 0 0;color:#8FA3BF;font-size:12.5px}
-.live{display:flex;align-items:center;gap:7px;color:#7DD3FC;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border:1px solid rgba(0,229,255,.35);border-radius:999px;padding:7px 10px;background:rgba(0,229,255,.07)}
-.live i{width:8px;height:8px;border-radius:50%;background:#2EE6A8;box-shadow:0 0 10px #2EE6A8;animation:pulse 1.8s infinite}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
-.card{background:linear-gradient(165deg,rgba(21,32,58,.92),rgba(8,12,24,.96));border:1px solid rgba(56,189,248,.18);border-radius:24px;padding:18px;box-shadow:0 18px 42px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.05)}
-.label{display:flex;align-items:center;gap:8px;color:#8FA3BF;font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;margin:0 0 14px}
-.label svg{width:17px;height:17px;color:#00E5FF}
-button{font:inherit;font-size:16.5px;font-weight:800;padding:14px 16px;border-radius:16px;border:0;background:linear-gradient(135deg,#22D3EE,#00B8D9);color:#03131A;min-height:56px;width:100%;display:flex;align-items:center;justify-content:center;gap:10px;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:transform .12s,filter .12s,box-shadow .12s}
-button:active{transform:scale(.975);filter:brightness(1.12)}
-button:focus-visible,a:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid rgba(0,229,255,.65);outline-offset:2px}
-button svg{width:22px;height:22px;flex:0 0 auto}
-button.secondary{background:rgba(30,41,59,.92);color:#E9F1FF;border:1px solid rgba(100,116,139,.45)}
-button.danger{background:linear-gradient(135deg,#EF4444,#B91C1C);color:#FFF1F2}
-.hero{text-align:center;padding-top:22px;overflow:hidden;position:relative}
-/* Orb copied from the PC app (web-desktop/src/index.html), scaled to 70% for mobile:
-   PC wrap 300px / orb 168px -> mobile wrap 210px / orb 118px. Same rings, particles,
-   gradients, glow, breathing, inner flow and state colours as the PC orb. */
-.orbwrap{width:210px;height:210px;margin:2px auto 10px;position:relative;display:grid;place-items:center}
-.particles{position:absolute;inset:0;animation:spin 26s linear infinite}
-.particles i{position:absolute;border-radius:50%;background:#00E5FF;box-shadow:0 0 8px #00E5FF}
-.particles i:nth-child(1){width:4px;height:4px;top:6%;left:52%}
-.particles i:nth-child(2){width:2px;height:2px;top:22%;left:88%;background:#A78BFA;box-shadow:0 0 8px #A78BFA}
-.particles i:nth-child(3){width:3px;height:3px;top:64%;left:96%}
-.particles i:nth-child(4){width:2px;height:2px;top:92%;left:60%;background:#7ff3ff;box-shadow:0 0 8px #7ff3ff}
-.particles i:nth-child(5){width:3px;height:3px;top:80%;left:14%}
-.particles i:nth-child(6){width:2px;height:2px;top:38%;left:2%;background:#A78BFA;box-shadow:0 0 8px #A78BFA}
-.particles i:nth-child(7){width:2px;height:2px;top:12%;left:20%}
-.particles i:nth-child(8){width:2px;height:2px;top:96%;left:30%;background:#A78BFA;box-shadow:0 0 6px #A78BFA}
-.ring{position:absolute;border-radius:50%;border:1px solid rgba(0,229,255,.22)}
-.ring.r1{inset:18px}
-.ring.r2{inset:36px;border-style:dashed;border-color:rgba(0,229,255,.14);animation:spin 40s linear infinite reverse}
-.ring.r3{inset:6px;border-color:rgba(167,139,250,.12)}
-.orb{position:relative;width:118px;height:118px;border-radius:50%;overflow:hidden;background:radial-gradient(circle at 38% 32%,rgba(255,255,255,.5),rgba(255,255,255,0) 34%),radial-gradient(circle at 50% 55%,#a5f6ff 0%,#22d3ee 34%,#0369a1 68%,#082f49 100%);box-shadow:0 0 31px rgba(0,229,255,.45),inset 0 0 24px rgba(255,255,255,.28),inset 0 -13px 24px rgba(3,40,70,.55);animation:breathe 3.6s ease-in-out infinite}
-.orb::before{content:"";position:absolute;inset:-30%;background:conic-gradient(from 0deg,transparent 0 62%,rgba(255,255,255,.5) 74%,transparent 88%);animation:flow 3.4s linear infinite}
-.orb::after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 50% 88%,rgba(255,255,255,.55),transparent 55%);animation:rise 2.6s ease-in-out infinite alternate}
-@keyframes flow{to{transform:rotate(360deg)}}
-@keyframes rise{from{opacity:.35;transform:translateY(6px)}to{opacity:.9;transform:translateY(-3px)}}
-/* Call on = PC "thinking/on call" state: violet orb + violet rings */
-body:has(#call.on) .orb{background:radial-gradient(circle at 38% 32%,rgba(255,255,255,.5),rgba(255,255,255,0) 34%),radial-gradient(circle at 50% 55%,#e9d5ff 0%,#A78BFA 36%,#5b21b6 70%,#2e1065 100%);box-shadow:0 0 31px rgba(167,139,250,.5),inset 0 0 24px rgba(255,255,255,.25),inset 0 -13px 24px rgba(46,16,101,.6)}
-body:has(#call.on) .ring{border-color:rgba(167,139,250,.3)}
-/* Approval waiting = PC "approval" state: amber orb, still, particles paused */
-body:has(#approval[style*="display: block"]) .orb{background:radial-gradient(circle at 38% 32%,rgba(255,255,255,.5),rgba(255,255,255,0) 34%),radial-gradient(circle at 50% 55%,#fef3c7 0%,#FFB703 38%,#b45309 72%,#451a03 100%);box-shadow:0 0 31px rgba(255,183,3,.45),inset 0 0 24px rgba(255,255,255,.25),inset 0 -13px 24px rgba(69,26,3,.6);animation:none}
-body:has(#approval[style*="display: block"]) .particles{animation-play-state:paused}
-@keyframes spin{to{transform:rotate(360deg)}}
-@keyframes spinr{to{transform:rotate(-360deg)}}
-@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
-#heard{font-size:16.5px;line-height:1.45;color:#CFFAFE;min-height:48px;margin:0 auto 16px;max-width:430px;background:rgba(0,229,255,.06);border:1px solid rgba(0,229,255,.14);border-radius:16px;padding:12px 14px;overflow-wrap:anywhere}
-#call{background:linear-gradient(135deg,#22C55E,#059669);color:#fff;font-size:20px;min-height:68px;border-radius:20px;box-shadow:0 12px 30px rgba(16,185,129,.35)}
-#call.on{background:linear-gradient(135deg,#EF4444,#B91C1C);box-shadow:0 12px 30px rgba(239,68,68,.35)}
-.callrow{display:grid;grid-template-columns:1fr;gap:12px;margin-top:12px}
-.vol{display:flex;align-items:center;gap:12px;background:rgba(15,23,42,.72);border:1px solid rgba(100,116,139,.35);border-radius:16px;padding:10px 14px;min-height:56px;text-align:left}
-.vol svg{width:23px;height:23px;color:#00E5FF;flex:0 0 auto}
-.vol label{flex:1;color:#CBD5E1;font-size:14px;font-weight:700}
-.vol output{font-weight:900;color:#67E8F9;min-width:34px;text-align:right}
-input[type=range]{width:100%;accent-color:#00E5FF;height:32px;margin:0;cursor:pointer}
-.grid{display:grid;grid-template-columns:1.35fr .85fr;gap:11px}
-#mic{background:linear-gradient(135deg,#14B8A6,#0F766E);color:#fff;min-height:64px;touch-action:none}
-#mic.rec{background:linear-gradient(135deg,#EF4444,#B91C1C);animation:pulse 1s infinite}
-textarea{width:100%;min-height:76px;max-height:180px;resize:vertical;font:inherit;font-size:16.5px;line-height:1.45;border-radius:16px;padding:14px;background:rgba(8,13,26,.9);color:#E9F1FF;border:1px solid rgba(100,116,139,.5);margin:12px 0}
-textarea::placeholder{color:#64748B}
-#approval{display:none;background:linear-gradient(165deg,rgba(124,45,18,.96),rgba(67,20,7,.96));border:1px solid rgba(251,191,36,.55);border-radius:24px;padding:18px;box-shadow:0 0 34px rgba(245,158,11,.25)}
-#approval .atitle{display:flex;gap:10px;align-items:center;font-size:18px;font-weight:900;color:#FDE68A;margin-bottom:6px}
-#approval .atitle svg{width:25px;height:25px}
-#approval p{margin:0 0 14px;color:#FFEDD5;line-height:1.45}
-#yes{background:linear-gradient(135deg,#22C55E,#059669);color:#fff}
-.filepick{display:flex;align-items:center;justify-content:center;gap:10px;min-height:62px;border:1.5px dashed rgba(0,229,255,.45);border-radius:16px;background:rgba(0,229,255,.05);color:#A5F3FC;font-weight:800;padding:12px;text-align:center;cursor:pointer;margin-bottom:11px;overflow-wrap:anywhere}
-.filepick svg{width:24px;height:24px;flex:0 0 auto}
+html,body{height:100%}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#000;color:var(--text);margin:0;overflow:hidden;-webkit-font-smoothing:antialiased}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.top{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:calc(14px + env(safe-area-inset-top)) 16px 0 20px;z-index:5}
+#connPill{display:flex;align-items:center;gap:7px;color:#9AA5B5;font-size:12px;font-weight:550;flex:none;padding-left:2px}
+#connPill i{width:7px;height:7px;border-radius:50%;background:#3A414D;display:block}
+#connPill.live i{background:var(--accent);box-shadow:0 0 8px rgba(45,212,191,.8)}
+.iconbtn{width:40px;height:40px;border-radius:50%;border:0;background:transparent;color:#D7DDE8;display:grid;place-items:center;cursor:pointer;padding:0;flex:none}
+.iconbtn svg{width:20px;height:20px;stroke:#D7DDE8}
+.stage{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-bottom:120px}
+.orbwrap{position:relative;width:150px;height:150px;display:grid;place-items:center}
+.orbwrap::before{content:"";position:absolute;width:270px;height:270px;border-radius:50%;background:radial-gradient(circle,rgba(45,212,191,.20) 0%,rgba(45,212,191,.08) 45%,rgba(45,212,191,0) 70%)}
+.orb{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 34% 30%,#E0FFFA 0%,#7EF0DC 18%,#2DD4BF 42%,#0E7C86 68%,#083B4D 88%,#04222E 100%);box-shadow:0 0 44px rgba(45,212,191,.30);animation:breathe 4.5s ease-in-out infinite;transition:filter .4s,opacity .4s}
+.orb::after{content:"";position:absolute;inset:12%;border-radius:50%;background:radial-gradient(circle at 68% 78%,rgba(56,189,248,.55),transparent 62%);filter:blur(6px)}
+#levelBar{position:absolute;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.5),transparent 70%);width:0%;aspect-ratio:1;pointer-events:none}
+@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.045)}}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.09)}}
+@keyframes swirl{from{transform:rotate(0deg) scale(1.02)}to{transform:rotate(360deg) scale(1.02)}}
+body[data-state="listening"] .orb{animation:pulse 1.6s ease-in-out infinite;box-shadow:0 0 56px rgba(45,212,191,.42)}
+body[data-state="thinking"] .orb{animation:swirl 7s linear infinite;filter:hue-rotate(28deg) saturate(1.15)}
+body[data-state="speaking"] .orb{animation:pulse .9s ease-in-out infinite;filter:hue-rotate(52deg)}
+body[data-state="error"] .orb{animation:none;filter:grayscale(.55) hue-rotate(-58deg) brightness(.75);box-shadow:0 0 46px rgba(248,113,113,.28)}
+#stateLabel{margin:52px 0 0;font-size:14px;font-weight:500;color:var(--muted);letter-spacing:.02em;min-height:20px}
+#heard{position:fixed;left:24px;right:24px;bottom:calc(118px + env(safe-area-inset-bottom));margin:0;text-align:center;color:#C7CEDA;font-size:15px;line-height:1.45;max-height:66px;overflow:hidden;opacity:0;transition:opacity .6s;overflow-wrap:anywhere}
+#heard.show{opacity:.92}
+.controls{position:fixed;left:0;right:0;bottom:calc(34px + env(safe-area-inset-bottom));display:flex;justify-content:center;align-items:center;gap:34px;z-index:5}
+.ctl{width:56px;height:56px;border-radius:50%;border:1px solid var(--line);background:rgba(255,255,255,.055);color:#D7DDE8;display:grid;place-items:center;cursor:pointer;padding:0;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.ctl svg{width:23px;height:23px;stroke:#E8ECF3;flex:none}
+.ctl svg.ic-fill{fill:#FFFFFF;stroke:none}
+#call svg.ic-end{width:24px;height:24px;fill:#FFFFFF;stroke:none}
+#call svg.ic-mic{stroke:#000000}
+.ctl:active{background:rgba(255,255,255,.13)}
+#call{width:56px;height:56px;background:#F5F7FA;color:#000;border:0}
+#call .ic-end{display:none}
+#call.on{background:#E5484D;color:#fff}
+#call.on .ic-mic{display:none}
+#call.on .ic-end{display:block}
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .3s;z-index:8}
+.scrim.open{opacity:1;pointer-events:auto}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:9;background:var(--sheet);border-top:1px solid var(--line);border-radius:24px 24px 0 0;padding:14px 20px calc(22px + env(safe-area-inset-bottom));transform:translateY(112%);transition:transform .34s cubic-bezier(.32,.72,.24,1);max-height:82dvh;overflow-y:auto}
+.sheet.open{transform:translateY(0)}
+.grab{width:38px;height:4px;border-radius:99px;background:#2E3542;margin:0 auto 16px}
+.sheet h2{font-size:15px;font-weight:600;margin:0 0 10px}
+#approval{z-index:10}
+#approvalText{color:#C7CEDA;font-size:14px;line-height:1.5;margin:0 0 16px;overflow-wrap:anywhere}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btn{font:inherit;font-size:14.5px;font-weight:600;padding:10px 13px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--text);cursor:pointer;min-height:42px}
+.btn.primary{background:#F5F7FA;color:#000;border:0}
+.btn:disabled{opacity:.45}
+#mic{width:100%;display:flex;align-items:center;justify-content:center;gap:9px;touch-action:none;user-select:none;-webkit-user-select:none}
+#mic svg{width:19px;height:19px}
+#mic.rec{background:#E5484D;color:#fff;border:0}
+textarea{width:100%;min-height:58px;resize:none;font:inherit;font-size:16px;line-height:1.4;border-radius:16px;padding:13px 14px;background:#0C0F14;color:var(--text);border:1px solid var(--line);margin:12px 0}
+textarea::placeholder{color:#8A94A6;opacity:1}
+#send{width:100%}
+.field{margin:0 0 16px}
+.field label{display:block;color:var(--muted);font-size:12px;font-weight:600;margin-bottom:7px}
+select{width:100%;font:inherit;font-size:15px;color:var(--text);background:#0C0F14;border:1px solid var(--line);border-radius:12px;padding:11px}
+.volrow{display:flex;align-items:center;gap:12px}
+input[type=range]{flex:1;accent-color:var(--accent);height:30px;margin:0}
+.volrow output{color:var(--muted);font-size:13px;min-width:40px;text-align:right}
+.small{color:var(--faint);font-size:12.5px;line-height:1.55;margin:0 0 10px;overflow-wrap:anywhere;white-space:pre-wrap}
+#status{color:#C7CEDA}
+#reply{color:#A5F3EA}
+#reply:empty,#steps:empty,#latency:empty,#filestatus:empty{display:none}
+.filepick{display:flex;align-items:center;justify-content:center;min-height:48px;border:1px dashed #2E3542;border-radius:14px;color:var(--muted);font-size:14px;font-weight:550;padding:10px;text-align:center;cursor:pointer;margin-bottom:10px;overflow-wrap:anywhere}
 .filepick input{position:absolute;opacity:0;width:1px;height:1px;overflow:hidden}
-#filestatus{color:#A5F3FC;line-height:1.45;margin:12px 2px 0;overflow-wrap:anywhere}
-#filestatus:empty{display:none}
-#downloads{display:flex;flex-direction:column;gap:9px;margin-top:12px}
+#upload,#interrupt{width:100%;margin-bottom:10px}
+#downloads{display:flex;flex-direction:column;gap:8px}
 #downloads:empty{display:none}
-#downloads a{display:flex;align-items:center;gap:10px;color:#A5F3FC;text-decoration:none;font-weight:750;background:rgba(0,229,255,.07);border:1px solid rgba(0,229,255,.2);border-radius:14px;padding:13px 14px;min-height:50px;overflow-wrap:anywhere}
-#status,#reply,#steps{white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(8,13,26,.82);border:1px solid rgba(56,189,248,.16);border-radius:16px;padding:14px;margin:10px 0;line-height:1.5;font-size:15.5px}
-#status{margin-top:0;color:#E0F2FE}
-#reply{color:#CFFAFE;border-color:rgba(46,230,168,.3)}
-#steps{color:#CBD5E1;font-size:14.5px}
-#reply:empty,#steps:empty{display:none}
-#persona{width:100%;font:inherit;font-weight:800;color:#E9F1FF;background:rgba(8,13,26,.9);border:1px solid rgba(56,189,248,.35);border-radius:14px;padding:13px;margin:12px 0 0}#latency{white-space:pre-wrap;color:#A5F3FC;background:rgba(8,13,26,.82);border:1px solid rgba(56,189,248,.16);border-radius:16px;padding:12px;margin:10px 0 0;font-size:13.5px;line-height:1.5}#latency:empty{display:none}#conn{color:#7DD3FC;font-size:13px;margin:10px 2px 0}#quota{display:flex;align-items:center;gap:8px;color:#7C8DA6;font-size:13px;margin:12px 2px 0;line-height:1.4}
-#quota svg{width:17px;height:17px;color:#A78BFA;flex:0 0 auto}
-footer{text-align:center;color:#52637A;font-size:12px;padding:2px 0 4px}
-@media (max-width:380px){body{padding-left:10px;padding-right:10px}.card{padding:15px;border-radius:21px}.grid{grid-template-columns:1fr 1fr}button{font-size:15.5px;padding:13px 10px}.live{padding:6px 8px}.htitle p{display:none}}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}html{scroll-behavior:auto}}
-</style></head><body><main class="wrap">
-<header><div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></div>
-<div class="htitle"><h1>PC Agent</h1><p>Phone se PC control karo</p></div>
-<div class="live"><i></i><span id="connLabel">Remote</span></div></header>
-
-<section class="card hero" aria-label="Call">
-<div class="orbwrap" aria-hidden="true"><div class="particles"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="ring r3"></div><div class="ring r1"></div><div class="ring r2"></div><div class="orb"></div></div>
-<p id="heard" role="status" aria-live="polite">Start call dabao, phir bolo.</p>
-<button id="call" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg><span id="callLabel">Start call</span></button>
-<div class="callrow">
-<button id="interrupt" class="secondary" type="button"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg><span>Interrupt / rok do</span></button>
-<div class="vol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5Z" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.4 5.6a9 9 0 0 1 0 12.8"/></svg><label for="volume">Voice volume<input id="volume" type="range" min="1" max="4" step="0.5" value="3"></label><output id="volumeVal" for="volume">3x</output></div>
-</div><label for="persona" style="display:block;margin-top:14px;color:#8FA3BF;font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase">Voice character</label><select id="persona" aria-label="Voice character"><option value="jarvis">Calm Jarvis</option><option value="dost">Friendly dost</option><option value="manager">Strict manager</option><option value="funny">Funny</option><option value="serious">Serious</option><option value="teacher">Teacher</option></select><p id="conn" role="status">Live connection check ho raha hai\u2026</p></section>
-
-<section class="card" aria-label="Command">
-<p class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m5 7 5 5-5 5M12.5 17H19"/></svg>Command</p>
-<div class="grid">
-<button id="mic" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span id="micLabel">Hold to talk</span></button>
-<button id="stop" class="secondary" type="button"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg><span>Stop</span></button>
+#downloads a{color:#7DD3FC;text-decoration:none;font-size:14px;background:#0C0F14;border:1px solid var(--line);border-radius:12px;padding:12px;overflow-wrap:anywhere}
+button:focus-visible,textarea:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* v4 Chat + Live Call */
+.modebar{position:absolute;left:50%;transform:translateX(-50%);display:flex;background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:999px;padding:3px}
+.modebar button{font:inherit;font-size:13px;font-weight:600;color:var(--muted);background:transparent;border:0;border-radius:999px;padding:6px 16px;cursor:pointer;min-height:32px}
+.modebar button.on{background:#F5F7FA;color:#000}
+body[data-mode="chat"] .stage,body[data-mode="chat"] .controls,body[data-mode="chat"] #heard{display:none}
+body[data-mode="call"] #chatView{display:none}
+#chatView{position:fixed;inset:0;display:flex;flex-direction:column;padding-top:calc(64px + env(safe-area-inset-top))}
+#chatLog{flex:1;overflow-y:auto;padding:8px 16px 16px;display:flex;flex-direction:column;gap:14px;scrollbar-width:none}
+#chatLog::-webkit-scrollbar{display:none}
+.chatEmpty{margin:auto;text-align:center;color:var(--faint);font-size:14px;line-height:1.6;padding:0 32px}
+.msg{max-width:88%;font-size:15px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}
+.msg.user{align-self:flex-end;background:#232A36;border-radius:20px 20px 6px 20px;padding:10px 14px}
+.msg.agent{align-self:flex-start;color:#E8ECF3;padding:2px 2px}
+.msg .steps{color:var(--faint);font-size:12.5px;line-height:1.6;margin-top:6px;white-space:pre-wrap}
+.msg img.shot{display:block;width:min(78vw,330px);max-width:100%;height:auto;border-radius:14px;border:1px solid var(--line);margin-top:8px;cursor:zoom-in}
+.filechip{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:999px;padding:6px 11px;font-size:12.5px;color:#C7CEDA;margin-bottom:6px;max-width:100%}
+.filechip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.filechip button{background:none;border:0;color:var(--muted);font-size:15px;cursor:pointer;padding:0 0 0 2px}
+.msg a.dl{color:#7DD3FC;text-decoration:none;font-size:14px}
+#chatApproval{align-self:stretch;background:var(--sheet);border:1px solid var(--line);border-radius:18px;padding:14px;display:none}
+#chatApproval.open{display:block}
+#chatApproval p{margin:0 0 12px;font-size:14px;color:#C7CEDA;line-height:1.5;overflow-wrap:anywhere}
+.composerWrap{padding:8px 12px calc(12px + env(safe-area-inset-bottom))}
+#attachRow{display:none;padding:0 4px 8px}
+#attachRow.show{display:block}
+.composer{display:flex;align-items:center;gap:2px;background:#171C25;border:1px solid var(--line);border-radius:26px;padding:6px 7px;min-height:52px}
+.composer .iconbtn{width:38px;height:38px;flex:none}
+.composer .iconbtn svg{width:20px;height:20px}
+#chatInput{flex:1;min-width:0;height:26px;min-height:26px;margin:0;background:transparent;border:0;color:var(--text);font:inherit;font-size:16px;line-height:1.35;padding:2px 4px;resize:none;max-height:110px;outline:none}
+#chatInput::placeholder{color:#8A94A6;opacity:1}
+#chatSend{width:38px;height:38px;flex:none;border-radius:50%;border:0;background:#F5F7FA;color:#000;display:grid;place-items:center;cursor:pointer;padding:0}
+#chatSend svg{width:18px;height:18px;stroke:#000000}
+#chatSend:disabled{opacity:.35}
+#chatMic.rec{color:#F87171}
+#chatStop{display:none;width:38px;height:38px;flex:none;border-radius:50%;border:1px solid var(--line);background:rgba(255,255,255,.07);color:var(--text);place-items:center;cursor:pointer;padding:0}
+#chatStop.show{display:grid}
+#chatStop svg{width:15px;height:15px;fill:#FFFFFF}
+#imgViewer{position:fixed;inset:0;background:rgba(0,0,0,.94);z-index:20;display:none;place-items:center;padding:16px}
+#imgViewer.open{display:grid}
+#imgViewer img{max-width:100%;max-height:100%;border-radius:10px}
+@media (prefers-reduced-motion:reduce){.orb{animation:none!important}.sheet,.scrim,#heard{transition:none}}
+</style></head><body data-state="idle" data-mode="chat">
+<h1 class="sr">PC Agent Remote</h1>
+<div class="top">
+<div id="connPill" role="status" aria-label="Connection"><i></i><span id="connLabel">Connecting</span></div>
+<div class="modebar" role="tablist" aria-label="Mode"><button id="modeChat" type="button" role="tab">Chat</button><button id="modeCall" type="button" role="tab">Call</button></div>
+<button class="iconbtn" id="settingsBtn" type="button" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></button>
 </div>
-<textarea id="cmd" placeholder="Command likho\u2026 misaal: Open VS Code" aria-label="Type a command"></textarea>
-<button id="send" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 16-7-5 16-3.5-6.5L4 12Z"/><path d="m11.5 14.5 8.5-9.5"/></svg><span>Send command</span></button>
-</section>
-
-<div id="approval" role="alertdialog" aria-label="Approval needed">
-<div class="atitle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 10v4.5M12 17.4v.1"/></svg>Approval needed</div>
-<p>Sensitive step hai. PC ko aage badhne doon?</p>
-<div class="grid"><button id="yes" type="button"><span>YES, do it</span></button><button id="no" class="danger" type="button"><span>NO, stop</span></button></div></div>
-
-<section class="card" aria-label="Files">
-<p class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h4l2 2.5h5A2.5 2.5 0 0 1 20 11v6.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-9Z"/></svg>File</p>
-<label class="filepick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V5m0 0-4 4m4-4 4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span id="fileName">File choose karo (2 MB tak)</span><input id="file" type="file"></label>
-<button id="upload" class="secondary" type="button"><span>Send file to PC</span></button>
-<p id="filestatus" role="status" aria-live="polite"></p><div id="downloads" aria-label="Files from PC"></div>
-</section>
-
-<section class="card" aria-label="Status">
-<p class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19V10M10 19V5M16 19v-8M21 19H3"/></svg>Status</p>
-<div id="status" role="status" aria-live="polite">Idle \u2014 command bhejo.</div><div id="reply"></div><div id="steps"></div><div id="latency" aria-label="Latency summary"></div>
-<p id="quota"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2Z"/></svg><span id="quotaText">Quota: \u2026</span></p>
-</section>
-<footer>PC Agent Remote \xB7 sirf tumhare PC ke liye</footer>
+<main class="stage" aria-label="Voice">
+<div class="orbwrap" aria-hidden="true"><div class="orb"></div><i id="levelBar"></i></div>
+<p id="stateLabel">Ready</p>
 </main>
+<main id="chatView" aria-label="Chat">
+<div id="chatLog" aria-live="polite"></div>
+<div class="composerWrap">
+<div id="attachRow"><span class="filechip"><span id="attachName"></span><button id="attachRemove" type="button" aria-label="Remove attachment">&times;</button></span></div>
+<div class="composer">
+<label class="iconbtn" for="chatFile" aria-label="Attach file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></label>
+<input id="chatFile" type="file" class="sr">
+<button class="iconbtn" id="screenBtn" type="button" aria-label="PC screen dekho"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20.5h6M12 16.5v4"/></svg></button>
+<textarea id="chatInput" rows="1" placeholder="Message likho&hellip;" aria-label="Message"></textarea>
+<button class="iconbtn" id="chatMic" type="button" aria-label="Bol kar likho"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
+<button id="chatStop" type="button" aria-label="Stop task"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+<button id="chatSend" type="button" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
+</div></div>
+</main>
+<div id="imgViewer" role="dialog" aria-label="Screen image"><img id="imgViewerImg" alt="PC screen"></div>
+<p id="heard" role="status" aria-live="polite"></p>
+<nav class="controls" aria-label="Controls">
+<button class="ctl" id="kbBtn" type="button" aria-label="Type a command"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg></button>
+<button class="ctl" id="call" type="button" aria-label="Start or end call"><svg class="ic-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><svg class="ic-end" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M12 15.5c-4.9 0-9.4-2.3-12-6.1C1.6 6.6 4.4 4.6 7.3 4.6c.8 0 1.5.5 1.8 1.2l.9 2.1c.3.7 0 1.5-.6 1.9l-1.1.8a12.6 12.6 0 0 0 7.4 0l-1.1-.8c-.6-.4-.9-1.2-.6-1.9l.9-2.1c.3-.7 1-1.2 1.8-1.2 2.9 0 5.7 2 7.3 4.8-2.6 3.8-7.1 6.1-12 6.1Z" transform="rotate(135 12 12)"/></svg><span class="sr" id="callLabel">Start call</span></button>
+<button class="ctl" id="stop" type="button" aria-label="Stop task"><svg class="ic-fill" viewBox="0 0 24 24" fill="#FFFFFF"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
+</nav>
+<div class="scrim" id="scrim"></div>
+<section class="sheet" id="cmdSheet" aria-label="Command">
+<div class="grab"></div>
+<button class="btn" id="mic" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span id="micLabel">Hold karke bolo</span></button>
+<textarea id="cmd" placeholder="Command likho&hellip;" aria-label="Type a command"></textarea>
+<button class="btn primary" id="send" type="button">Send</button>
+</section>
+<section class="sheet" id="settingsSheet" aria-label="Settings">
+<div class="grab"></div>
+<h2>Settings</h2>
+<div class="field"><label for="persona">Voice character</label><select id="persona" aria-label="Voice character"><option value="jarvis">Calm Jarvis</option><option value="dost">Friendly dost</option><option value="manager">Strict manager</option><option value="funny">Funny</option><option value="serious">Serious</option><option value="teacher">Teacher</option></select></div>
+<div class="field"><label for="volume">Voice volume</label><div class="volrow"><input id="volume" type="range" min="0" max="100" step="5" value="100"><output id="volumeVal" for="volume">100%</output></div></div>
+<button class="btn" id="interrupt" type="button">Rok do (interrupt)</button>
+<label class="filepick"><span id="fileName">File choose karo (2 MB tak)</span><input id="file" type="file"></label>
+<button class="btn" id="upload" type="button">Send file to PC</button>
+<p class="small" id="filestatus" role="status" aria-live="polite"></p>
+<div id="downloads" aria-label="Files from PC"></div>
+<p class="small" id="status" role="status" aria-live="polite">Idle</p>
+<p class="small" id="reply"></p>
+<p class="small" id="steps"></p>
+<p class="small" id="conn" role="status">Live connection check ho raha hai&hellip;</p>
+<p class="small" id="quota">Quota: &hellip;</p>
+<p class="small" id="latency" aria-label="Latency summary"></p>
+<button class="btn" id="clearChat" type="button">Chat history saaf karo</button>
+</section>
+<section class="sheet" id="approval" role="alertdialog" aria-label="Approval needed">
+<div class="grab"></div>
+<h2>Approval chahiye</h2>
+<p id="approvalText">Sensitive step hai. PC ko aage badhne doon?</p>
+<div class="row"><button class="btn" id="no" type="button">No, roko</button><button class="btn primary" id="yes" type="button">Yes, karo</button></div>
+</section>
 <script>
 const CODE = ${JSON.stringify(esc)} || new URLSearchParams(location.hash.slice(1)).get("code") || "";
 try{history.replaceState(null,"",location.pathname)}catch{}
-let queueId=null,timer=null,media=null,chunks=[],recStart=0,micHeld=false;
-let callOn=false,callStream=null,callBusy=false,spokenQueueId=null,currentAudio=null,currentCtx=null;
+let queueId=null,timer=null,spokenQueueId=null;
+let callOn=false,callStream=null,callBusy=false,callCtx=null;
 let persona={id:"jarvis",name:"Calm Jarvis",rate:.95,pitch:.88,ack:"Okay, Sir. Working on it."};
-let speechSeq=0,ws=null,wsRetry=1000,lastPong=0,turn={};
+let speechSeq=0,ws=null,wsRetry=1000,turn={},audioEl=null,audioUnlocked=false,volume=1;
 const $=(id)=>document.getElementById(id);
+const STATES={idle:"Ready",listening:"Sun raha hoon",thinking:"Soch raha hoon",speaking:"Bol raha hoon",error:"Masla hai"};
+let heardTimer=null;
+function showLine(msg){const h=$("heard");h.textContent=msg;h.classList.add("show");clearTimeout(heardTimer);heardTimer=setTimeout(()=>h.classList.remove("show"),7000)}
+function setState(s,msg){document.body.dataset.state=s;$("stateLabel").textContent=STATES[s]||s;if(msg)showLine(msg)}
 async function api(path,opts){opts=opts||{};opts.headers={...(opts.headers||{}),"X-Remote-Code":CODE};const r=await fetch(path,opts);const t=await r.text();try{return JSON.parse(t)}catch{return{ok:false,error:t.slice(0,200)}}}
 function mark(k){turn[k]=performance.now();renderLatency()}
 function renderLatency(){
@@ -439,28 +488,51 @@ function renderLatency(){
  if(turn.server_stt_ms)lines.push("Server STT: "+turn.server_stt_ms+" ms");
  if(turn.server_tts_ms)lines.push("Server TTS: "+turn.server_tts_ms+" ms");
  if(turn.brain_ms)lines.push("Brain: "+turn.brain_ms+" ms");
- if(lines.length)$("latency").textContent="Waqt / latency
-"+lines.join("
-");
+ if(lines.length)$("latency").textContent="Waqt / latency\\n"+lines.join("\\n");
 }
 function splitSentences(text){
- const clean=String(text||"").replace(/s+/g," ").trim();if(!clean)return[];
- const parts=clean.match(/[^.!?\u06D4]+[.!?\u06D4]+|[^.!?\u06D4]+$/g)||[clean];const out=[];
- for(let part of parts){part=part.trim();while(part.length>180){let cut=part.lastIndexOf(" ",180);if(cut<80)cut=180;out.push(part.slice(0,cut).trim());part=part.slice(cut).trim()}if(part)out.push(part)}
+ const clean=String(text||"").split(/[ \\t\\r\\n]+/).join(" ").trim();if(!clean)return[];
+ const parts=clean.match(/[^.!?]+[.!?]+|[^.!?]+$/g)||[clean];const out=[];
+ for(let part of parts){part=part.trim();while(part.length>170){let cut=part.lastIndexOf(" ",170);if(cut<80)cut=170;out.push(part.slice(0,cut).trim());part=part.slice(cut).trim()}if(part)out.push(part)}
  return out;
 }
-function stopSpeech(){speechSeq++;if(currentAudio){try{currentAudio.pause()}catch{}currentAudio=null}if(currentCtx){currentCtx.close().catch(()=>{});currentCtx=null}if("speechSynthesis" in window)speechSynthesis.cancel()}
+/* One reusable audio element, unlocked inside the first user tap.
+   Mobile browsers block playback that is not tied to a gesture, and a
+   fresh Audio() per sentence loses that unlock on iOS. */
+function ensureAudio(){
+ if(!audioEl){audioEl=new Audio();audioEl.playsInline=true;audioEl.preload="auto"}
+ audioEl.volume=volume;return audioEl;
+}
+async function unlockAudio(){
+ ensureAudio();
+ if("speechSynthesis" in window){try{speechSynthesis.getVoices()}catch{}}
+ if(audioUnlocked)return;
+ try{
+  audioEl.src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+  await audioEl.play();audioEl.pause();audioEl.removeAttribute("src");audioUnlocked=true;
+ }catch{/* a later tap can still unlock */}
+}
+function stopSpeech(){
+ speechSeq++;
+ if(audioEl){try{audioEl.pause()}catch{}}
+ if("speechSynthesis" in window)speechSynthesis.cancel();
+ if(document.body.dataset.state==="speaking")setState(callOn?"listening":"idle");
+}
 async function speak(text){
- const seq=++speechSeq;const sentences=splitSentences(text);if(!sentences.length)return;
- // Mic stays live for barge-in. Echo is handled by AEC + higher VAD threshold while speaking.
- let next=fetchSentence(sentences[0]);
+ const seq=++speechSeq;const sentences=splitSentences(text);if(!sentences.length)return true;
+ setState("speaking");
+ let next=fetchSentence(sentences[0]);let spoke=false;
  for(let i=0;i<sentences.length;i++){
-   if(seq!==speechSeq)return;
+   if(seq!==speechSeq)return false;
    const item=await next;
    if(i+1<sentences.length)next=fetchSentence(sentences[i+1]);
-   if(seq!==speechSeq)return;
-   if(item&&item.blob)await playBlob(item.blob,seq);else await speakBrowser(sentences[i],seq);
+   if(seq!==speechSeq)return false;
+   if(item&&item.blob){if(await playBlob(item.blob,seq))spoke=true}
+   else if(await speakBrowser(sentences[i],seq))spoke=true;
  }
+ if(seq===speechSeq)setState(callOn?"listening":"idle",spoke?undefined:"Awaaz nahi chal saki \\u2014 jawab upar likha hai. Volume aur silent mode check karo.");
+ if(seq===speechSeq&&!spoke)setState("error","Awaaz nahi chal saki \\u2014 jawab upar likha hai. Volume aur silent mode check karo.");
+ return spoke;
 }
 async function fetchSentence(text){
  try{
@@ -468,28 +540,48 @@ async function fetchSentence(text){
   const r=await fetch("/remote/tts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,text,persona:persona.id})});
   if(!r.ok)throw new Error("tts "+r.status);
   const ms=Number(r.headers.get("x-pc-agent-tts-ms")||0);if(ms){turn.server_tts_ms=ms;renderLatency()}
-  return{blob:await r.blob()};
+  const blob=await r.blob();if(!blob.size)throw new Error("empty tts");
+  return{blob};
  }catch{return null}
 }
-async function playBlob(blob,seq){
- const url=URL.createObjectURL(blob);const audio=new Audio(url);audio.volume=1;audio.playsInline=true;currentAudio=audio;
- await new Promise(resolve=>{const done=()=>resolve();audio.addEventListener("playing",()=>{if(!turn.playback_start)mark("playback_start")},{once:true});audio.addEventListener("ended",done,{once:true});audio.addEventListener("error",done,{once:true});audio.play().catch(done);setTimeout(done,30000)});
- URL.revokeObjectURL(url);if(currentAudio===audio)currentAudio=null;
+function playBlob(blob,seq){
+ return new Promise(resolve=>{
+  const url=URL.createObjectURL(blob);const audio=ensureAudio();
+  let done=false;const finish=(ok)=>{if(done)return;done=true;URL.revokeObjectURL(url);resolve(ok&&seq===speechSeq)};
+  audio.onplaying=()=>{if(!turn.playback_start)mark("playback_start")};
+  audio.onended=()=>finish(true);audio.onerror=()=>finish(false);
+  audio.src=url;audio.volume=volume;
+  audio.play().catch(()=>finish(false));
+  setTimeout(()=>finish(false),45000);
+ });
 }
+function pickVoice(){
+ if(!("speechSynthesis" in window))return null;
+ const voices=speechSynthesis.getVoices();
+ return voices.find(x=>/en[-_]/i.test(x.lang)&&/natural|neural|google|microsoft/i.test(x.name))
+   ||voices.find(x=>/en[-_]/i.test(x.lang))||voices[0]||null;
+}
+if("speechSynthesis" in window)speechSynthesis.onvoiceschanged=()=>pickVoice();
 function speakBrowser(text,seq){
  return new Promise(resolve=>{
-  if(seq!==speechSeq||!("speechSynthesis" in window)){resolve();return}
-  const u=new SpeechSynthesisUtterance(text);u.lang="en-US";u.rate=persona.rate||1;u.pitch=persona.pitch||1;u.volume=1;
-  const voices=speechSynthesis.getVoices();const v=voices.find(x=>/en[-_]/i.test(x.lang)&&/natural|neural|google|microsoft/i.test(x.name))||voices.find(x=>/en[-_]/i.test(x.lang));if(v)u.voice=v;
-  u.onstart=()=>{if(!turn.playback_start)mark("playback_start")};u.onend=resolve;u.onerror=resolve;speechSynthesis.speak(u);setTimeout(resolve,Math.max(3000,text.length*110));
+  if(seq!==speechSeq||!("speechSynthesis" in window)){resolve(false);return}
+  const u=new SpeechSynthesisUtterance(text);u.lang="en-US";u.rate=persona.rate||1;u.pitch=persona.pitch||1;u.volume=volume;
+  const v=pickVoice();if(v)u.voice=v;
+  let done=false;const finish=(ok)=>{if(done)return;done=true;resolve(ok&&seq===speechSeq)};
+  u.onstart=()=>{if(!turn.playback_start)mark("playback_start")};
+  u.onend=()=>finish(true);u.onerror=()=>finish(false);
+  speechSynthesis.speak(u);
+  /* Chrome can stall long utterances; resume nudges it along. */
+  const nudge=setInterval(()=>{if(done){clearInterval(nudge);return}try{speechSynthesis.resume()}catch{}},5000);
+  setTimeout(()=>finish(false),Math.max(6000,text.length*160));
  });
 }
 function connectWs(){
  try{
   const proto=location.protocol==="https:"?"wss:":"ws:";
   ws=new WebSocket(proto+"//"+location.host+"/remote/ws",["pc-agent",CODE]);
-  ws.onopen=()=>{wsRetry=1000;lastPong=Date.now();$("connLabel").textContent="Live";$("conn").textContent="Live connection on hai. PC status yahin milega.";ws.send(JSON.stringify({type:"ping",at:Date.now()}))};
-  ws.onmessage=(ev)=>{let d={};try{d=JSON.parse(ev.data)}catch{};lastPong=Date.now();
+  ws.onopen=()=>{wsRetry=1000;$("connLabel").textContent="Live";$("connPill").classList.add("live");$("conn").textContent="Live connection on hai. PC status yahin milega.";ws.send(JSON.stringify({type:"ping",at:Date.now()}))};
+  ws.onmessage=(ev)=>{let d={};try{d=JSON.parse(ev.data)}catch{};
    if(d.type==="hello"||d.type==="pc_status"){$("conn").textContent=d.pc_online||d.online?"PC live connected hai.":"Phone live hai, PC abhi connected nahi."}
    if(d.type==="queue_status"&&String(d.queue_id)===String(queueId)){$("status").textContent="Queue: "+d.status;poll()}
    if(d.type==="report")poll();
@@ -497,96 +589,129 @@ function connectWs(){
    if(d.type==="persona"&&d.persona)applyPersona(d.persona,false);
    if(d.type==="latency"&&d.timings){Object.assign(turn,d.timings);renderLatency()}
   };
-  ws.onclose=()=>{$("connLabel").textContent="Remote";$("conn").textContent="Live connection band, dobara jor raha hoon\u2026";setTimeout(connectWs,wsRetry);wsRetry=Math.min(15000,wsRetry*2)};
+  ws.onclose=()=>{$("connLabel").textContent="Offline";$("connPill").classList.remove("live");$("conn").textContent="Live connection band, dobara jor raha hoon\\u2026";setTimeout(connectWs,wsRetry);wsRetry=Math.min(15000,wsRetry*2)};
   ws.onerror=()=>{try{ws.close()}catch{}};
  }catch{setTimeout(connectWs,wsRetry)}
 }
 setInterval(()=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:"ping",at:Date.now()}))},20000);
-function applyPersona(p,announce=true){persona={...persona,...p};$("persona").value=persona.id;localStorage.setItem("pcAgentPersona",persona.id);if(announce)$("heard").textContent=persona.name+" character on hai."}
+function applyPersona(p,announce=true){persona={...persona,...p};$("persona").value=persona.id;try{localStorage.setItem("pcAgentPersona",persona.id)}catch{}if(announce)$("heard").textContent=persona.name+" character on hai."}
 async function loadPersona(){
- const saved=localStorage.getItem("pcAgentPersona");
+ let saved=null;try{saved=localStorage.getItem("pcAgentPersona")}catch{}
  const d=await api("/remote/persona");
  if(d.ok&&d.persona)applyPersona(d.persona,false);
  if(saved&&saved!==persona.id){const r=await api("/remote/persona",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,persona:saved})});if(r.ok)applyPersona(r.persona,false)}
 }
-$("persona").addEventListener("change",async()=>{const id=$("persona").value;const d=await api("/remote/persona",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,persona:id})});if(d.ok){applyPersona(d.persona);speak(persona.ack)}else $("heard").textContent="Character change nahi hua."});
-
-$("mic").addEventListener("pointerdown",async(e)=>{
- e.preventDefault();micHeld=true;stopSpeech();
+$("persona").addEventListener("change",async()=>{await unlockAudio();const id=$("persona").value;const d=await api("/remote/persona",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,persona:id})});if(d.ok){applyPersona(d.persona);speak(persona.ack)}else setState("error","Character change nahi hua.")});
+function micError(err){
+ if(err&&err.name==="NotAllowedError")return "Mic permission band hai. Browser ki site settings mein Microphone ko Allow karo, phir dobara try karo.";
+ if(err&&err.name==="NotFoundError")return "Mic nahi mila. Headset ya phone ka mic check karo.";
+ if(err&&err.name==="NotReadableError")return "Mic kisi aur app mein busy hai. Woh app band karke dobara try karo.";
+ return "Mic nahi khula: "+(err&&err.message||err);
+}
+async function openMic(){
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("Is browser mein mic support nahi. Chrome ya Safari ka naya version use karo.");
+ return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+}
+/* Hold to talk */
+let media=null,micChunks=[],recStart=0,micHeld=false,micStarting=false;
+async function startHold(){
+ if(micStarting||media)return;micStarting=true;stopSpeech();await unlockAudio();
  try{
-  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-  chunks=[];recStart=Date.now();
-  const types=["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg;codecs=opus"];
+  const stream=await openMic();
+  if(!micHeld){stream.getTracks().forEach(t=>t.stop());return}
+  micChunks=[];recStart=Date.now();
+  const types=["audio/webm;codecs=opus","audio/webm","audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/ogg;codecs=opus"];
   const mimeType=types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||"";
-  media=mimeType?new MediaRecorder(stream,{mimeType}):new MediaRecorder(stream);
-  media.ondataavailable=ev=>{if(ev.data&&ev.data.size)chunks.push(ev.data)};
+  media=mimeType?new MediaRecorder(stream,{mimeType,audioBitsPerSecond:32000}):new MediaRecorder(stream);
+  media.ondataavailable=ev=>{if(ev.data&&ev.data.size)micChunks.push(ev.data)};
   media.onstop=async()=>{
-   stream.getTracks().forEach(t=>t.stop());turn={};mark("mic_end");mark("upload_start");
-   const seconds=Math.max(1,Math.round((Date.now()-recStart)/1000)),type=media.mimeType||mimeType||"audio/webm";
-   const d=await transcribeBlob(new Blob(chunks,{type}),type,seconds);mark("stt_done");
-   if(d.ok){$("cmd").value=d.text||"";$("heard").textContent=d.text?"Heard: "+d.text:"Nothing heard \u2014 try again."}else $("heard").textContent="Could not transcribe: "+(d.error||"error");
+   stream.getTracks().forEach(t=>t.stop());
+   const heldMs=Date.now()-recStart,type=media.mimeType||mimeType||"audio/webm";
+   const blob=new Blob(micChunks,{type});media=null;
+   $("mic").classList.remove("rec");$("micLabel").textContent="Hold karke bolo";
+   if(heldMs<600||blob.size<1200){setState(callOn?"listening":"idle","Bohat chhoti recording thi. Button dabaye rakho aur phir bolo.");return}
+   turn={};mark("mic_end");mark("upload_start");setState("thinking","Sun liya, samajh raha hoon\\u2026");
+   const d=await transcribeBlob(blob,type,heldMs/1000);mark("stt_done");
+   if(d.ok&&(d.text||"").trim()){$("cmd").value=d.text.trim();setState("idle","Suna: "+d.text.trim()+" \\u2014 Send dabao, ya dobara bolo.")}
+   else if(d.ok)setState("error","Kuch suna nahi. Thoda zor se aur saaf bolo, ya command likh do.");
+   else setState("error","Transcribe nahi hua: "+(d.error||"error")+" \\u2014 dobara try karo.");
   };
-  media.start(250);if(!micHeld)media.stop();
-  $("mic").classList.add("rec");$("micLabel").textContent="Listening\u2026";$("heard").textContent="Listening\u2026 let go when done.";
- }catch(err){$("heard").textContent="Mic not available: "+err.message}
-});
-$("mic").addEventListener("pointerup",()=>{micHeld=false;if(media&&media.state!=="inactive")media.stop();$("mic").classList.remove("rec");$("micLabel").textContent="Hold to talk"});
+  media.start(250);
+  $("mic").classList.add("rec");$("micLabel").textContent="Sun raha hoon\\u2026 chhoro jab ho jaye";setState("listening","Bolo, main sun raha hoon.");
+ }catch(err){setState("error",micError(err))}
+ micStarting=false;
+}
+function endHold(){
+ micHeld=false;
+ if(media&&media.state!=="inactive")media.stop();
+ else{$("mic").classList.remove("rec");$("micLabel").textContent="Hold karke bolo"}
+}
+$("mic").addEventListener("pointerdown",e=>{e.preventDefault();try{$("mic").setPointerCapture(e.pointerId)}catch{}micHeld=true;startHold()});
+$("mic").addEventListener("pointerup",endHold);
+$("mic").addEventListener("pointercancel",endHold);
 $("send").addEventListener("click",async()=>{
- const command=$("cmd").value.trim();if(!command){$("status").textContent="Type or speak a command first.";return}
- turn={};mark("stt_done");await queueCommand(command);
+ await unlockAudio();closeSheets();
+ const command=$("cmd").value.trim();if(!command){$("status").textContent="Pehle command likho ya bolo.";return}
+ turn={};mark("stt_done");setState("thinking","PC ko bhej raha hoon\\u2026");
+ try{await queueCommand(command)}catch(err){setState("error",err.message);return}
  if(timer)clearInterval(timer);timer=setInterval(poll,10000);poll();
 });
-$("stop").addEventListener("click",()=>{stopSpeech();if(timer)clearInterval(timer);$("status").textContent="Stopped. PC apni queue sambhalega."});
+$("stop").addEventListener("click",()=>{stopSpeech();if(timer)clearInterval(timer);$("status").textContent="Rok diya. PC apni queue sambhalega.";setState(callOn?"listening":"idle")});
 async function queueCommand(command){
- $("status").textContent="Sending\u2026";
+ $("status").textContent="Bhej raha hoon\\u2026";
  const d=await api("/remote/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,command,persona:persona.id})});
- if(!d.ok)throw new Error(d.error||"Could not send");
+ if(!d.ok)throw new Error(d.error||"Command nahi gaya");
  queueId=d.queue_id;spokenQueueId=null;mark("queued");
+ if(typeof addChatMsg==="function"&&!chatSuppress&&command!=="__pc_agent_screen__"){addChatMsg("user",command);agentMsgFor(queueId);chatQueueId=queueId;$("chatStop").classList.add("show")}
  if(d.persona)applyPersona(d.persona,false);
- $("status").textContent="Queued \u2014 PC live push par chalega.";
+ $("status").textContent="PC ke paas gaya \\u2014 kaam shuru ho raha hai.";
  return d;
 }
 async function approve(val){
+ $("yes").disabled=true;$("no").disabled=true;
  const d=await api("/remote/approve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId,approved:val})});
- $("status").textContent=d.ok?(val?"Approved \u2014 PC aage badhega.":"Denied \u2014 PC rukega."):"Approval failed: "+(d.error||"error");
- $("approval").style.display="none";
+ $("yes").disabled=false;$("no").disabled=false;
+ $("status").textContent=d.ok?(val?"Approved \\u2014 PC aage badhega.":"Denied \\u2014 PC rukega."):"Approval fail: "+(d.error||"error");
+ if(d.ok){$("approval").classList.remove("open");const ca=$("chatApproval");if(ca)ca.classList.remove("open");$("scrim").classList.remove("open")}
 }
 $("yes").addEventListener("click",()=>approve(true));$("no").addEventListener("click",()=>approve(false));
 async function poll(){
  if(!queueId)return false;
  const d=await api("/remote/status?queue_id="+queueId);
  if(!d.ok){$("status").textContent="Status error: "+(d.error||"error");return false}
- if(d.quota)$("quotaText").textContent="Quota today \u2014 Brain: "+d.quota.brain_requests+" / "+d.quota.brain_limit+" (remaining "+d.quota.brain_remaining+"), voice: "+d.quota.voice_seconds+"s";
- const q=d.queue||{},t=d.task||{};
- $("status").textContent="Queue: "+(q.status||"?")+(t.status?" \u2014 Task: "+t.status:"");
+ if(d.quota)$("quota").textContent="Quota aaj \\u2014 Brain: "+d.quota.brain_requests+" / "+d.quota.brain_limit+" (baaki "+d.quota.brain_remaining+"), voice: "+d.quota.voice_seconds+"s";
+ const q=d.queue||{},t=d.task||{};let rep=null;
+ $("status").textContent="Queue: "+(q.status||"?")+(t.status?" \\u2014 Task: "+t.status:"");
  if(t.report){
   try{
-   const rep=JSON.parse(t.report);
+   rep=JSON.parse(t.report);
    if(rep.timings){if(rep.timings.brain_ms)turn.brain_ms=rep.timings.brain_ms;renderLatency()}
-   if(rep.reply)$("reply").textContent=persona.name+": "+rep.reply;
-   const done=(rep.steps_done||[]).map(s=>"\u2713 "+s.action+": "+s.detail).join("
-");
-   const fail=(rep.failures||[]).map(f=>"\u2717 "+JSON.stringify(f)).join("
-");
-   $("steps").textContent=[done,fail].filter(Boolean).join("
-");
+   if(rep.reply){$("reply").textContent=persona.name+": "+rep.reply;showLine(rep.reply)}
+   const done=(rep.steps_done||[]).map(s=>"\\u2713 "+s.action+": "+s.detail).join("\\n");
+   const fail=(rep.failures||[]).map(f=>"\\u2717 "+JSON.stringify(f)).join("\\n");
+   $("steps").textContent=[done,fail].filter(Boolean).join("\\n");
    if(rep.reply&&t.status==="done"&&spokenQueueId!==queueId){spokenQueueId=queueId;mark("reply_seen");await speak(rep.reply)}
   }catch{$("reply").textContent=t.report}
  }
- $("approval").style.display=d.needs_approval?"block":"none";
+ if(d.needs_approval&&q.command)$("approvalText").textContent="Command: "+q.command+" \\u2014 sensitive step hai. PC ko aage badhne doon?";
+ $("approval").classList.toggle("open",!!d.needs_approval);
+ $("scrim").classList.toggle("open",!!d.needs_approval&&document.body.dataset.mode==="call");
+ if(typeof syncChat==="function")syncChat(d,q,t,rep);
  const finished=["done","failed","stopped"].includes(t.status)||["done","failed","stopped"].includes(q.status);
  if(finished&&timer)clearInterval(timer);
+ if(finished&&document.body.dataset.state==="thinking")setState(callOn?"listening":"idle");
  return finished;
 }
 async function sendCommand(command){
- await queueCommand(command);$("status").textContent="Working on it\u2026";
- while(callOn){if(await poll())return;await new Promise(r=>setTimeout(r,2500))}
+ await queueCommand(command);setState("thinking","PC kaam kar raha hai\\u2026");
+ while(callOn){if(await poll())return;await new Promise(r=>setTimeout(r,2000))}
 }
 async function transcribeBlob(blob,type,seconds){
  const ext=type.includes("mp4")?"m4a":type.includes("ogg")?"ogg":type.includes("wav")?"wav":"webm";
- const fd=new FormData();fd.append("code",CODE);fd.append("audio",blob,"audio."+ext);fd.append("seconds",String(seconds));
+ const fd=new FormData();fd.append("code",CODE);fd.append("audio",blob,"audio."+ext);fd.append("seconds",String(Math.max(0.1,seconds)));
  const d=await api("/remote/stt",{method:"POST",body:fd});
  if(d.timings&&d.timings.stt_ms){turn.server_stt_ms=d.timings.stt_ms;renderLatency()}
+ if(d.quota)$("quota").textContent="Quota aaj \\u2014 Brain: "+d.quota.brain_requests+" / "+d.quota.brain_limit+" (baaki "+d.quota.brain_remaining+"), voice: "+d.quota.voice_seconds+"s";
  return d;
 }
 function encodeWav(samples,sampleRate){
@@ -601,97 +726,277 @@ function downsample(input,from,to){
  for(let i=0;i<out.length;i++){const start=Math.floor(i*ratio),end=Math.min(input.length,Math.floor((i+1)*ratio));let sum=0;for(let j=start;j<end;j++)sum+=input[j];out[i]=sum/Math.max(1,end-start)}
  return out;
 }
+/* Call loop: energy VAD with adaptive noise floor.
+   Silence window is 1.1s so a natural pause does not cut the sentence,
+   pre-roll keeps the first syllable, and barge-in needs sustained
+   speech above a higher threshold so the agent's own voice (echo)
+   does not interrupt itself. No simultaneous SpeechRecognition: on
+   mobile it fights getUserMedia for the mic and only understands
+   en-US, which broke Roman Urdu turns. */
 async function callLoop(){
- const ctx=new(window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+ const ctx=new(window.AudioContext||window.webkitAudioContext)();callCtx=ctx;await ctx.resume();
  const source=ctx.createMediaStreamSource(callStream),processor=ctx.createScriptProcessor(4096,1,1);
  const silent=ctx.createGain();silent.gain.value=0;source.connect(processor);processor.connect(silent);silent.connect(ctx.destination);
- let ring=[],ringSamples=0,speaking=false,speechSamples=[],lastVoice=0,speechStarted=0,noise=.006,partialTimer=null,recognition=null;
- const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
- function startPartial(){
-  if(!SR||recognition)return;
-  try{recognition=new SR();recognition.lang="en-US";recognition.interimResults=true;recognition.continuous=true;
-   recognition.onresult=e=>{let text="";for(const r of e.results)text+=r[0].transcript;if(text.trim())$("heard").textContent="Sun raha hoon: "+text.trim()};
-   recognition.onerror=()=>{};recognition.onend=()=>{recognition=null;if(callOn&&speaking)setTimeout(startPartial,250)};
-   recognition.start();
-  }catch{recognition=null}
- }
- function stopPartial(){if(recognition){try{recognition.stop()}catch{}recognition=null}}
+ let ring=[],ringSamples=0,speaking=false,speechSamples=[],lastVoice=0,speechStarted=0,noise=.004,bargeFrames=0;
  processor.onaudioprocess=async(e)=>{
   if(!callOn)return;
   const input=e.inputBuffer.getChannelData(0),now=Date.now();
-  let sum=0;for(const x of input)sum+=x*x;const rms=Math.sqrt(sum/input.length);
-  const agentSpeaking=!!currentAudio||("speechSynthesis" in window&&speechSynthesis.speaking);
-  const threshold=Math.max(agentSpeaking?.035:.012,noise*(agentSpeaking?5:2.6));
+  let sum=0,peak=0;for(const x of input){sum+=x*x;const a=Math.abs(x);if(a>peak)peak=a}
+  const rms=Math.sqrt(sum/input.length);
+  $("levelBar").style.width=Math.min(100,Math.round(rms*420))+"%";
+  const agentSpeaking=document.body.dataset.state==="speaking";
+  const threshold=Math.max(agentSpeaking?.028:.008,noise*(agentSpeaking?4:2.2));
   if(!speaking){
    ring.push(new Float32Array(input));ringSamples+=input.length;
-   while(ringSamples>ctx.sampleRate*.55&&ring.length>1){ringSamples-=ring[0].length;ring.shift()}
-   if(rms<threshold)noise=noise*.97+rms*.03;
+   while(ringSamples>ctx.sampleRate*.45&&ring.length>1){ringSamples-=ring[0].length;ring.shift()}
+   if(rms<threshold&&!agentSpeaking)noise=noise*.97+rms*.03;
    if(rms>threshold){
-    speaking=true;speechStarted=now;lastVoice=now;speechSamples=ring.slice();ring=[];ringSamples=0;
-    if(agentSpeaking)stopSpeech(); // barge-in: user bolte hi agent ruk gaya
-    $("heard").textContent="Listening\u2026";startPartial();
-   }
+    if(agentSpeaking){bargeFrames++;if(bargeFrames<3)return;stopSpeech()}
+    bargeFrames=0;speaking=true;speechStarted=now;lastVoice=now;speechSamples=ring.slice();ring=[];ringSamples=0;
+    setState("listening","Bolo, sun raha hoon\\u2026");
+   }else bargeFrames=0;
    return;
   }
   speechSamples.push(new Float32Array(input));
-  if(rms>threshold)lastVoice=now;
-  const done=now-lastVoice>450&&now-speechStarted>450;
+  if(rms>threshold*.8)lastVoice=now;
+  const done=now-lastVoice>1100&&now-speechStarted>700;
   const tooLong=now-speechStarted>30000;
   if(!done&&!tooLong)return;
-  speaking=false;stopPartial();
+  speaking=false;
   const chunks=speechSamples;speechSamples=[];ring=[];ringSamples=0;
   if(callBusy)return;callBusy=true;turn={};mark("mic_end");
   try{
    let total=0;for(const c of chunks)total+=c.length;
    const merged=new Float32Array(total);let off=0;for(const c of chunks){merged.set(c,off);off+=c.length}
-   const pcm=downsample(merged,ctx.sampleRate,16000),blob=encodeWav(pcm,16000),seconds=Math.max(1,Math.round(pcm.length/16000));
-   mark("upload_start");$("heard").textContent="Transcribing\u2026";
+   const pcm=downsample(merged,ctx.sampleRate,16000),blob=encodeWav(pcm,16000),seconds=pcm.length/16000;
+   mark("upload_start");setState("thinking","Samajh raha hoon\\u2026");
    const d=await transcribeBlob(blob,"audio/wav",seconds);mark("stt_done");
-   if(!d.ok)$("heard").textContent="Could not transcribe: "+(d.error||"error");
+   if(!d.ok)setState("error","Transcribe nahi hua: "+(d.error||"error")+" \\u2014 dobara bolo.");
    else if((d.text||"").trim()){
-    const text=d.text.trim();$("cmd").value=text;$("heard").textContent="Heard: "+text;
-    speak(persona.ack||"Okay, working on it.");await sendCommand(text);
-   }else $("heard").textContent="Call on \u2014 listening\u2026";
-  }catch(err){$("status").textContent="Call error: "+err.message}
+    const text=d.text.trim();$("cmd").value=text;setState("thinking","Suna: "+text);
+    await sendCommand(text);
+    if(callOn&&document.body.dataset.state!=="error")setState("listening","Bolo, sun raha hoon\\u2026");
+   }else setState("listening","Kuch suna nahi \\u2014 dobara bolo, main sun raha hoon.");
+  }catch(err){setState("error","Call error: "+err.message)}
   callBusy=false;
  };
- while(callOn)await new Promise(r=>setTimeout(r,500));
- stopPartial();try{processor.disconnect();source.disconnect();await ctx.close()}catch{}
+ while(callOn)await new Promise(r=>setTimeout(r,400));
+ $("levelBar").style.width="0%";
+ try{processor.disconnect();source.disconnect();await ctx.close()}catch{}
+ if(callCtx===ctx)callCtx=null;
 }
 $("call").addEventListener("click",async()=>{
+ await unlockAudio();
  if(callOn){
   callOn=false;stopSpeech();
   if(callStream)callStream.getTracks().forEach(t=>t.stop());
-  $("callLabel").textContent="Start call";$("call").classList.remove("on");$("heard").textContent="Call ended.";return;
+  $("callLabel").textContent="Start call";$("call").classList.remove("on");setState("idle","Call khatam. Dobara start kar sakte ho.");return;
  }
  try{
-  callOn=true;$("callLabel").textContent="End call";$("call").classList.add("on");$("heard").textContent="Call shuru ho rahi hai\u2026";
-  try{await speak("Hello. I am listening.")}catch{}
-  if(!callOn)return;
-  callStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  setState("thinking","Mic khol raha hoon\\u2026");
+  callStream=await openMic();
+  callOn=true;$("callLabel").textContent="End call";$("call").classList.add("on");
   const track=callStream.getAudioTracks()[0],settings=track&&track.getSettings?track.getSettings():{};
-  $("conn").textContent="Mic ready"+(settings.echoCancellation?" \xB7 echo cancel on":"")+(settings.noiseSuppression?" \xB7 noise cancel on":"")+". Live connection "+(ws&&ws.readyState===1?"on hai.":"jor raha hai\u2026");
-  $("heard").textContent="Call on \u2014 listening\u2026 English ya Roman Urdu bolo.";
+  $("conn").textContent="Mic ready"+(settings.echoCancellation?" \\u00B7 echo cancel on":"")+(settings.noiseSuppression?" \\u00B7 noise cancel on":"")+". Live connection "+(ws&&ws.readyState===1?"on hai.":"jor raha hai\\u2026");
+  setState("listening","Call on hai \\u2014 bolo, main sun raha hoon.");
   callLoop();
- }catch(err){callOn=false;$("callLabel").textContent="Start call";$("call").classList.remove("on");$("heard").textContent="Mic not available: "+err.message}
+  speak("Hello, I am listening.");
+ }catch(err){
+  callOn=false;$("callLabel").textContent="Start call";$("call").classList.remove("on");
+  setState("error",micError(err));
+ }
 });
-function interruptSpeech(){stopSpeech();$("heard").textContent="Interrupted \u2014 bolo, main sun raha hoon."}
-$("interrupt").addEventListener("click",interruptSpeech);
+$("interrupt").addEventListener("click",()=>{stopSpeech();setState(callOn?"listening":"idle","Rok diya \\u2014 bolo, main sun raha hoon.")});
 $("upload").addEventListener("click",async()=>{
  const f=$("file").files[0];if(!f){$("filestatus").textContent="Pehle file choose karo.";return}
  if(f.size>2*1024*1024){$("filestatus").textContent="File 2 MB se chhoti rakho.";return}
- const buf=new Uint8Array(await f.arrayBuffer());let bin="";buf.forEach(b=>bin+=String.fromCharCode(b));
- const d=await api("/remote/file",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,name:f.name,data:btoa(bin)})});
- $("filestatus").textContent=d.ok?"File PC ko bhej di. PC app Downloads/PC Agent Inbox mein save karegi.":("File nahi gayi: "+(d.error||"error"));
+ $("upload").disabled=true;$("filestatus").textContent="Bhej raha hoon\\u2026";
+ try{
+  const buf=new Uint8Array(await f.arrayBuffer());let bin="";const CH=32768;
+  for(let i=0;i<buf.length;i+=CH)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+CH));
+  const d=await api("/remote/file",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,name:f.name,data:btoa(bin)})});
+  $("filestatus").textContent=d.ok?"File PC ko bhej di. PC app Downloads/PC Agent Inbox mein save karegi.":("File nahi gayi: "+(d.error||"error"));
+ }catch(err){$("filestatus").textContent="File nahi gayi: "+err.message}
+ $("upload").disabled=false;
 });
 async function loadDownloads(){const d=await api("/remote/files");if(!d.ok)return;
- const escName=n=>String(n||"file").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
- $("downloads").innerHTML="";(d.files||[]).forEach(f=>{const a=document.createElement("a");a.href="#";a.textContent=f.name;a.onclick=async(e)=>{e.preventDefault();const r=await fetch("/remote/file/download?id="+encodeURIComponent(f.id),{headers:{"X-Remote-Code":CODE}});if(!r.ok)return;const u=URL.createObjectURL(await r.blob());const t=document.createElement("a");t.href=u;t.download=f.name;t.click();setTimeout(()=>URL.revokeObjectURL(u),5000)};$("downloads").appendChild(a)})}
-$("volume").addEventListener("input",()=>{$("volumeVal").textContent=$("volume").value+"x"});
+ $("downloads").innerHTML="";
+ if(downloadsBaseline===null){downloadsBaseline=new Set((d.files||[]).map(f=>String(f.id)))}
+ else if(typeof addChatMsg==="function"){(d.files||[]).slice().reverse().forEach(f=>{
+   if(!downloadsBaseline.has(String(f.id))&&!chatMsgs.some(x=>x.file&&String(x.file.id)===String(f.id))){
+    downloadsBaseline.add(String(f.id));
+    addChatMsg("agent",isImageName(f.name)?"PC se tasveer aayi hai:":"PC se file aayi hai:",{id:f.id,name:f.name,kind:isImageName(f.name)?"image":"file"});
+   }})}
+ (d.files||[]).forEach(f=>{const a=document.createElement("a");a.href="#";a.textContent=f.name;a.onclick=async(e)=>{e.preventDefault();const r=await fetch("/remote/file/download?id="+encodeURIComponent(f.id),{headers:{"X-Remote-Code":CODE}});if(!r.ok)return;const u=URL.createObjectURL(await r.blob());const t=document.createElement("a");t.href=u;t.download=f.name;t.click();setTimeout(()=>URL.revokeObjectURL(u),5000)};$("downloads").appendChild(a)})}
+try{const savedVol=localStorage.getItem("pcAgentVolume");if(savedVol!==null){$("volume").value=savedVol;volume=Number(savedVol)/100;$("volumeVal").textContent=savedVol+"%"}}catch{}
+$("volume").addEventListener("input",()=>{volume=Number($("volume").value)/100;$("volumeVal").textContent=$("volume").value+"%";if(audioEl)audioEl.volume=volume;try{localStorage.setItem("pcAgentVolume",$("volume").value)}catch{}});
 $("file").addEventListener("change",()=>{const f=$("file").files[0];$("fileName").textContent=f?f.name:"File choose karo (2 MB tak)"});
-connectWs();loadPersona();loadDownloads();setInterval(loadDownloads,30000);$("conn").textContent="Buttons ready hain. Start call dabao.";window.addEventListener("error",e=>{$("heard").textContent="Page error: "+e.message});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&callCtx&&callCtx.state==="suspended")callCtx.resume().catch(()=>{})});
+function closeSheets(){document.querySelectorAll(".sheet.open").forEach(s=>{if(s.id!=="approval")s.classList.remove("open")});if(!$("approval").classList.contains("open"))$("scrim").classList.remove("open")}
+function openSheet(id){closeSheets();$(id).classList.add("open");$("scrim").classList.add("open")}
+$("kbBtn").addEventListener("click",()=>{unlockAudio();openSheet("cmdSheet");setTimeout(()=>$("cmd").focus(),350)});
+$("settingsBtn").addEventListener("click",()=>openSheet("settingsSheet"));
+$("scrim").addEventListener("click",closeSheets);
+/* ---- v4 Chat mode (Call mode above is the orb screen) ---- */
+let chatMsgs=[],chatQueueId=null,chatSuppress=false,attachFile=null,chatRec=null,chatRecChunks=[],downloadsBaseline=null;
+const NL=String.fromCharCode(10);
+function saveChat(){try{localStorage.setItem("pcAgentChatV1",JSON.stringify(chatMsgs.slice(-60)))}catch{}}
+function loadChat(){try{chatMsgs=JSON.parse(localStorage.getItem("pcAgentChatV1")||"[]")}catch{chatMsgs=[]}if(!Array.isArray(chatMsgs))chatMsgs=[]}
+function isImageName(n){return /\.(png|jpe?g|gif|webp)$/i.test(String(n||""))}
+async function fetchFileBlob(id){const r=await fetch("/remote/file/download?id="+encodeURIComponent(id),{headers:{"X-Remote-Code":CODE}});if(!r.ok)throw new Error("file "+r.status);return r.blob()}
+function renderMsg(m){
+ const log=$("chatLog");const div=document.createElement("div");div.className="msg "+m.role;
+ if(m.file){const chip=document.createElement("span");chip.className="filechip";const sp=document.createElement("span");sp.textContent=m.file.name;chip.appendChild(sp);div.appendChild(chip);div.appendChild(document.createElement("br"))}
+ if(m.text){const t=document.createElement("span");t.textContent=m.text;div.appendChild(t)}
+ if(m.steps){const st=document.createElement("div");st.className="steps";st.textContent=m.steps;div.appendChild(st)}
+ if(m.file&&m.file.id&&(m.file.kind==="screenshot"||isImageName(m.file.name))){
+  const img=document.createElement("img");img.className="shot";img.alt=m.file.name;
+  img.addEventListener("click",()=>{$("imgViewerImg").src=img.src;$("imgViewer").classList.add("open")});
+  div.appendChild(img);
+  fetchFileBlob(m.file.id).then(b=>{img.src=URL.createObjectURL(b)}).catch(()=>{img.remove()});
+ }else if(m.file&&m.file.id){
+  const a=document.createElement("a");a.className="dl";a.href="#";a.textContent="Download: "+m.file.name;
+  a.addEventListener("click",async e=>{e.preventDefault();try{const u=URL.createObjectURL(await fetchFileBlob(m.file.id));const t=document.createElement("a");t.href=u;t.download=m.file.name;t.click();setTimeout(()=>URL.revokeObjectURL(u),5000)}catch{}});
+  div.appendChild(document.createElement("br"));div.appendChild(a);
+ }
+ log.appendChild(div);return div;
+}
+function renderChat(){
+ const log=$("chatLog");log.innerHTML="";
+ if(!chatMsgs.length){const e=document.createElement("div");e.className="chatEmpty";e.textContent="PC ko command likho, bolo, file bhejo, ya screen wala button dabao.";log.appendChild(e)}
+ chatMsgs.forEach(renderMsg);
+ const ap=document.createElement("div");ap.id="chatApproval";
+ const p=document.createElement("p");p.id="chatApprovalText";p.textContent="Approval chahiye";
+ const row=document.createElement("div");row.className="row";
+ const no=document.createElement("button");no.className="btn";no.type="button";no.id="chatNo";no.textContent="No, roko";
+ const yes=document.createElement("button");yes.className="btn primary";yes.type="button";yes.id="chatYes";yes.textContent="Yes, karo";
+ no.addEventListener("click",()=>approve(false));yes.addEventListener("click",()=>approve(true));
+ row.appendChild(no);row.appendChild(yes);ap.appendChild(p);ap.appendChild(row);log.appendChild(ap);
+ log.scrollTop=log.scrollHeight;
+}
+function addChatMsg(role,text,file){
+ const m={role:role,text:text||"",at:Date.now()};if(file)m.file=file;
+ chatMsgs.push(m);chatMsgs=chatMsgs.slice(-60);saveChat();renderChat();return m;
+}
+function agentMsgFor(qid){
+ let m=chatMsgs.find(x=>x.role==="agent"&&String(x.qid)===String(qid));
+ if(!m){m={role:"agent",text:"Soch raha hoon...",qid:qid,at:Date.now()};chatMsgs.push(m);saveChat();renderChat()}
+ return m;
+}
+function syncChat(d,q,t,rep){
+ if(!queueId)return;
+ const m=agentMsgFor(queueId);
+ const steps=[];
+ if(rep){(rep.steps_done||[]).forEach(s=>steps.push("Done: "+s.action));(rep.failures||[]).forEach(f=>steps.push("Fail: "+(f.reason||"")))}
+ if(steps.length)m.steps=steps.join(NL);
+ if(rep&&rep.reply)m.text=rep.reply;
+ else if(t&&t.status)m.text="Task: "+t.status;
+ else if(q&&q.status)m.text=q.status==="awaiting_approval"?"Approval ka intezar hai...":"PC kaam kar raha hai...";
+ if(rep&&Array.isArray(rep.attachments)){
+  rep.attachments.forEach(a=>{
+   if(a&&a.id&&!chatMsgs.some(x=>x.file&&String(x.file.id)===String(a.id))){
+    chatMsgs.push({role:"agent",text:a.kind==="screenshot"?"PC ki screen:":"File aayi hai:",file:{id:a.id,name:a.name||"file",kind:a.kind||""},at:Date.now()});
+   }
+  });
+ }
+ saveChat();
+ const sig=JSON.stringify([m.text,m.steps||"",chatMsgs.length,d.needs_approval?1:0]);
+ if(sig!==syncChat._sig){syncChat._sig=sig;renderChat()}
+ const ap=$("chatApproval");
+ if(ap){ap.classList.toggle("open",!!d.needs_approval);
+  if(d.needs_approval&&q&&q.command)$("chatApprovalText").textContent="Command: "+q.command+" - sensitive step hai. PC ko aage badhne doon?"}
+ const finished=["done","failed","stopped"].includes(t&&t.status)||["done","failed","stopped"].includes(q&&q.status);
+ $("chatStop").classList.toggle("show",!finished);
+ if(finished)chatQueueId=null;
+}
+function setMode(mode){
+ document.body.dataset.mode=mode;
+ $("modeChat").classList.toggle("on",mode==="chat");
+ $("modeCall").classList.toggle("on",mode==="call");
+ try{localStorage.setItem("pcAgentMode",mode)}catch{}
+ if(mode==="chat"){const log=$("chatLog");log.scrollTop=log.scrollHeight}
+}
+$("modeChat").addEventListener("click",()=>setMode("chat"));
+$("modeCall").addEventListener("click",()=>{unlockAudio();setMode("call")});
+$("imgViewer").addEventListener("click",()=>$("imgViewer").classList.remove("open"));
+$("clearChat").addEventListener("click",()=>{chatMsgs=[];saveChat();renderChat();closeSheets()});
+async function uploadChatFile(f){
+ const buf=new Uint8Array(await f.arrayBuffer());let bin="";const CH=32768;
+ for(let i=0;i<buf.length;i+=CH)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+CH));
+ const d=await api("/remote/file",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,name:f.name,data:btoa(bin)})});
+ if(!d.ok)throw new Error(d.error||"file nahi gayi");
+ return d;
+}
+async function sendChat(){
+ await unlockAudio();
+ const text=$("chatInput").value.trim();
+ if(!text&&!attachFile)return;
+ const f=attachFile;attachFile=null;$("attachRow").classList.remove("show");$("chatFile").value="";
+ $("chatInput").value="";$("chatInput").style.height="auto";
+ addChatMsg("user",text,f?{name:f.name}:null);
+ $("chatStop").classList.add("show");
+ try{
+  if(f){if(f.size>2*1024*1024)throw new Error("File 2 MB se chhoti rakho.");await uploadChatFile(f);
+   addChatMsg("agent","File PC ko bhej di. PC app Downloads/PC Agent Inbox mein save karegi.")}
+  if(text){chatSuppress=true;try{await queueCommand(text)}finally{chatSuppress=false}
+   chatQueueId=queueId;agentMsgFor(queueId);
+   if(timer)clearInterval(timer);timer=setInterval(poll,3000);poll()}
+  else $("chatStop").classList.remove("show");
+ }catch(err){addChatMsg("agent","Masla: "+err.message);$("chatStop").classList.remove("show")}
+}
+$("chatSend").addEventListener("click",sendChat);
+$("chatInput").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendChat()}});
+$("chatInput").addEventListener("input",()=>{const el=$("chatInput");el.style.height="auto";el.style.height=Math.min(120,el.scrollHeight)+"px"});
+$("chatFile").addEventListener("change",()=>{
+ const f=$("chatFile").files[0];if(!f)return;
+ if(f.size>2*1024*1024){addChatMsg("agent","File 2 MB se chhoti rakho.");$("chatFile").value="";return}
+ attachFile=f;$("attachName").textContent=f.name;$("attachRow").classList.add("show");$("chatInput").focus();
+});
+$("attachRemove").addEventListener("click",()=>{attachFile=null;$("chatFile").value="";$("attachRow").classList.remove("show")});
+$("screenBtn").addEventListener("click",async()=>{
+ await unlockAudio();addChatMsg("user","PC ki screen dikhao");$("chatStop").classList.add("show");
+ chatSuppress=true;
+ try{await queueCommand("__pc_agent_screen__")}catch(err){addChatMsg("agent","Masla: "+err.message);$("chatStop").classList.remove("show");return}
+ finally{chatSuppress=false}
+ chatQueueId=queueId;const m=agentMsgFor(queueId);m.text="Screen le raha hoon...";saveChat();renderChat();
+ if(timer)clearInterval(timer);timer=setInterval(poll,3000);poll();
+});
+$("chatStop").addEventListener("click",async()=>{
+ stopSpeech();
+ if(queueId){try{await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId})})}catch{}}
+ if(timer)clearInterval(timer);
+ $("chatStop").classList.remove("show");
+ addChatMsg("agent","Rok diya.");
+ setState(callOn?"listening":"idle");
+});
+$("chatMic").addEventListener("click",async()=>{
+ await unlockAudio();
+ if(chatRec&&chatRec.state!=="inactive"){chatRec.stop();return}
+ try{
+  const stream=await openMic();chatRecChunks=[];const started=Date.now();
+  const types=["audio/webm;codecs=opus","audio/webm","audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/ogg;codecs=opus"];
+  const mimeType=types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||"";
+  chatRec=mimeType?new MediaRecorder(stream,{mimeType,audioBitsPerSecond:32000}):new MediaRecorder(stream);
+  chatRec.ondataavailable=ev=>{if(ev.data&&ev.data.size)chatRecChunks.push(ev.data)};
+  chatRec.onstop=async()=>{
+   stream.getTracks().forEach(t=>t.stop());$("chatMic").classList.remove("rec");
+   const type=chatRec.mimeType||mimeType||"audio/webm";
+   const blob=new Blob(chatRecChunks,{type});chatRec=null;
+   if(blob.size<1200){addChatMsg("agent","Kuch suna nahi. Mic dabao, bolo, phir dobara dabao.");return}
+   const d=await transcribeBlob(blob,type,(Date.now()-started)/1000);
+   if(d.ok&&(d.text||"").trim()){$("chatInput").value=d.text.trim();$("chatInput").dispatchEvent(new Event("input"));$("chatInput").focus()}
+   else addChatMsg("agent",d.ok?"Kuch suna nahi, dobara bolo.":"Transcribe nahi hua: "+(d.error||"error"));
+  };
+  chatRec.start(250);$("chatMic").classList.add("rec");
+ }catch(err){addChatMsg("agent",micError(err))}
+});
+loadChat();renderChat();
+try{setMode(localStorage.getItem("pcAgentMode")==="call"?"call":"chat")}catch{setMode("chat")}
+connectWs();loadPersona();loadDownloads();setInterval(loadDownloads,30000);
+window.addEventListener("error",e=>{setState("error","Page error: "+e.message)});
 <\/script></body></html>`;
 }
+
 __name(remotePage, "remotePage");
 function remoteExpiredPage() {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
@@ -947,21 +1252,20 @@ var index_default = {
       return json({ ok: true, service: "pc-agent-office" });
     }
     if (request.method === "GET" && path === "/remote") {
-      const code = url.searchParams.get("code") || "";
-      if (code) {
-        const check = await validateRemoteCode(env, code, request);
-        if (check.error) {
-          return new Response(remoteExpiredPage(), {
-            status: 200,
-            headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store, max-age=0", "referrer-policy": "no-referrer" }
-          });
-        }
+      // QR links carry the code in the #fragment (never sent to the
+      // server); the page reads it locally and sends it as a header.
+      // Legacy /remote?code= links are no longer accepted: the query
+      // code is never validated or embedded, and an old bookmark gets
+      // the re-pair page instead of a working remote.
+      if (url.searchParams.has("code")) {
+        return new Response(remoteExpiredPage(), {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store, max-age=0", "referrer-policy": "no-referrer" }
+        });
       }
-      // New QR links carry the code in the #fragment (never sent to the
-      // server); the page reads it locally. API calls still validate it.
-      return new Response(remotePage(code), {
+      return new Response(remotePage(""), {
         status: 200,
-        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store, max-age=0" }
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store, max-age=0", "referrer-policy": "no-referrer" }
       });
     }
     if (request.method === "GET" && path === "/remote/ws") {
@@ -1069,7 +1373,9 @@ var index_default = {
       if (!row) return json({ ok: false, error: "file not found" }, 404);
       const bytes = Uint8Array.from(atob(row.data), (c) => c.charCodeAt(0));
       const safeName = String(row.name || "file").replace(/[^A-Za-z0-9._ -]/g, "_").slice(0, 120) || "file";
-      return new Response(bytes, { headers: { "content-type": "application/octet-stream", "x-content-type-options": "nosniff", "cache-control": "no-store", "content-disposition": 'attachment; filename="' + safeName + '"' } });
+      const ext = safeName.toLowerCase().split(".").pop();
+      const ctype = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", pdf: "application/pdf", txt: "text/plain" }[ext] || "application/octet-stream";
+      return new Response(bytes, { headers: { "content-type": ctype, "x-content-type-options": "nosniff", "cache-control": "no-store", "content-disposition": 'attachment; filename="' + safeName + '"' } });
     }
     if (request.method === "POST" && path === "/remote/command") {
       const body = await request.json().catch(() => ({}));
@@ -1142,6 +1448,23 @@ var index_default = {
       }
       await hubBroadcast(env, { type: "approval", queue_id: queueId, approved: body.approved });
       return json({ ok: true, approved: body.approved });
+    }
+    if (request.method === "POST" && path === "/remote/stop") {
+      const body = await request.json().catch(() => ({}));
+      const check = await validateRemoteCode(env, remoteCodeFrom(request, url, body), request);
+      if (check.error) return json({ ok: false, error: check.error }, check.status);
+      const queueId = parseInt(body.queue_id, 10);
+      if (!queueId) return json({ ok: false, error: "queue_id is required" }, 400);
+      try { await env.SYSTEM_DB.prepare("ALTER TABLE queue ADD COLUMN session_id INTEGER").run(); } catch {}
+      const queue = await env.SYSTEM_DB.prepare("SELECT status, session_id, task_id FROM queue WHERE id = ?").bind(queueId).first();
+      if (!queue) return json({ ok: false, error: "queue item not found" }, 404);
+      if (queue.session_id != null && queue.session_id !== check.session.id) {
+        return json({ ok: false, error: "queue item belongs to another session" }, 403);
+      }
+      await env.SYSTEM_DB.prepare("UPDATE queue SET status='stopped' WHERE id=? AND status IN ('queued','running','awaiting_approval')").bind(queueId).run();
+      if (queue.task_id) await env.SYSTEM_DB.prepare("UPDATE tasks SET status='stopped', finished_at=? WHERE id=?").bind(nowISO(), queue.task_id).run();
+      await hubBroadcast(env, { type: "queue_status", queue_id: queueId, status: "stopped" });
+      return json({ ok: true, stopped: true });
     }
     if (!(await isAuthed(request, env))) {
       return json({ ok: false, error: "unauthorised: Owner token required" }, 401);
@@ -1362,15 +1685,26 @@ var index_default = {
     if (request.method === "POST" && path === "/report") {
       const body = await request.json().catch(() => ({}));
       if (!body.task_id) return json({ ok: false, error: "task_id is required" }, 400);
+      const attachments = (Array.isArray(body.attachments) ? body.attachments : [])
+        .filter((a) => a && Number.isFinite(Number(a.id)))
+        .slice(0, 10)
+        .map((a) => ({ id: Number(a.id), name: String(a.name || "file").slice(0, 200), kind: String(a.kind || "file").slice(0, 40) }));
       const reportText = JSON.stringify({
         steps_done: body.steps_done || [],
         failures: body.failures || [],
         reply: body.reply || "",
-        timings: body.timings || null
+        timings: body.timings || null,
+        attachments
       });
-      await env.SYSTEM_DB.prepare(
+      const upd = await env.SYSTEM_DB.prepare(
         "UPDATE tasks SET status=?, finished_at=?, report=? WHERE id=?"
       ).bind(body.outcome || "done", nowISO(), reportText, body.task_id).run();
+      if (!upd.meta || upd.meta.changes === 0) {
+        // e.g. screenshot-on-demand task created on the PC, not via /command
+        await env.SYSTEM_DB.prepare(
+          "INSERT INTO tasks (id, command, source, status, created_at, finished_at, report) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        ).bind(body.task_id, body.command || "", "remote-phone", body.outcome || "done", nowISO(), nowISO(), reportText).run();
+      }
       await env.MEMORY_DB.prepare(
         "INSERT INTO episodes (command, summary, outcome, created_at) VALUES (?, ?, ?, ?)"
       ).bind(body.command || "", reportText.slice(0, 2e3), body.outcome || "done", nowISO()).run();

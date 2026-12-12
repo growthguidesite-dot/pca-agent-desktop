@@ -109,44 +109,13 @@
   .chat-actions{
     flex:none; display:flex; gap:8px; padding:12px 14px; border-bottom:1px solid var(--line); background:var(--panel2);
   }
-  .btn-newchat{
-    width:44px; height:44px; flex:none; border-radius:11px; background:linear-gradient(90deg,#0284c7,#06b6d4); color:#fff;
-    display:grid; place-items:center;
-    box-shadow:0 0 12px rgba(0,229,255,.22);
-  }
-  .btn-newchat svg{width:20px;height:20px}
+  .chat-hint{flex:1; color:var(--faint); font-size:13px; line-height:1.35}
   .btn-clearchat{
-    width:44px; height:44px; flex:none; padding:0; border-radius:11px; border:1px solid var(--line); color:var(--dim);
+    height:36px; flex:none; padding:0 14px; font-weight:600; border-radius:11px; border:1px solid var(--line); color:var(--dim);
     display:grid; place-items:center; background:var(--panel);
   }
   .btn-clearchat svg{width:18px;height:18px}
   .btn-clearchat:hover{color:var(--red); border-color:rgba(255,59,92,.5)}
-  /* ---------- voice call ---------- */
-  .callbtn{
-    display:flex; align-items:center; gap:8px; height:44px; padding:0 16px; border-radius:999px;
-    border:1px solid rgba(46,230,168,.55); color:var(--green); font-weight:700; letter-spacing:.05em;
-    font-size:15px; transition:.2s; min-width:44px;
-  }
-  .callbtn svg{width:18px; height:18px; filter:drop-shadow(0 0 5px rgba(46,230,168,.8))}
-  .callbtn:hover{background:rgba(46,230,168,.1)}
-  .callbtn.oncall{opacity:.4; pointer-events:none}
-  .callbar{
-    display:none; flex:none; align-items:center; gap:11px; padding:12px 14px;
-    border-bottom:1px solid rgba(255,59,92,.4); background:rgba(255,59,92,.06);
-  }
-  .callbar.show{display:flex; animation:slidein .3s ease}
-  .call-mic{width:38px; height:38px; border-radius:50%; background:rgba(255,59,92,.16); display:grid; place-items:center; color:var(--red); flex:none; animation:pulse 1.4s infinite}
-  .call-mic svg{width:19px; height:19px}
-  .call-info{flex:1; min-width:0}
-  .call-info b{display:block; font-size:15.5px; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-  .call-info .mono{font-size:12px; color:var(--faint)}
-  .btn-endcall{
-    height:44px; padding:0 16px; border-radius:999px; background:var(--red); color:#fff;
-    font-weight:700; font-size:15px; letter-spacing:.03em; display:flex; align-items:center; gap:8px;
-    box-shadow:0 0 14px rgba(255,59,92,.35); flex:none;
-  }
-  .btn-endcall svg{width:17px; height:17px; transform:rotate(135deg)}
-
   /* ---------- orb ---------- */
   .orbwrap{position:relative; width:300px; height:300px; margin-top:8px; display:grid; place-items:center; flex:none}
   .particles{position:absolute; inset:0; animation:spin 26s linear infinite}
@@ -269,10 +238,16 @@
   }
   .cmdbox textarea::placeholder{color:var(--faint)}
   /* Mic and Send: identical compact size, same line, perfectly level */
-  .micbtn,.sendbtn{
-    width:38px; height:38px; min-width:38px; min-height:38px; padding:0;
+  .micbtn{
+    width:42px; height:42px; min-width:42px; min-height:42px; padding:0;
     border-radius:50%; display:grid; place-items:center; flex:none; align-self:center;
   }
+  .sendbtn,.btn-stop{
+    height:42px; padding:0 18px; border-radius:999px; flex:none; align-self:center;
+    font-weight:700; font-size:15px;
+  }
+  .btn-stop{color:#fff; background:var(--red); border:1px solid var(--red)}
+  .sendbtn:disabled,.btn-stop:disabled,.btn-approve:disabled,.btn-reject:disabled{opacity:.45; pointer-events:none}
   .micbtn{color:var(--cyan); border:1px solid var(--line); background:var(--panel2)}
   .micbtn svg{width:17px; height:17px; filter:drop-shadow(0 0 5px rgba(0,229,255,.8))}
   .micbtn.live{color:#fff;background:#be123c;border-color:var(--red); animation:pulse 1.2s infinite}
@@ -412,6 +387,17 @@
   .memitem .del:hover{color:var(--red)}
   .memitem .del svg{width:18px;height:18px}
 
+
+  /* ---------- auto-update banner (small, unobtrusive) ---------- */
+  .updbanner{position:fixed; right:18px; bottom:18px; z-index:60; display:none;
+    align-items:center; gap:10px; padding:10px 14px; border-radius:12px;
+    background:var(--panel,#1a1d24); border:1px solid var(--line,#2a2e38);
+    color:var(--text,#e8eaf0); font-size:13px; box-shadow:0 8px 28px rgba(0,0,0,.45)}
+  .updbanner.show{display:flex}
+  .updbanner button{border:0; border-radius:8px; padding:6px 12px; cursor:pointer;
+    background:var(--cyan); color:#04202b; font-weight:600; font-size:13px}
+  .updbanner button:disabled{opacity:.55; cursor:default}
+  .updbanner .updx{background:transparent; color:var(--dim); padding:6px 4px}
   .toast{
     position:fixed; left:50%; bottom:calc(24px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
     transform:translateX(-50%) translateY(20px); background:var(--panel2); border:1px solid var(--cyan);
@@ -441,8 +427,6 @@
     .subbtn{width:auto}
     .setbody{padding:20px 16px 36px}
     .topbar .status span.lbl{display:none}
-    .callbtn{width:44px; padding:0; justify-content:center}
-    .callbtn .calltxt{display:none}
     .topbar{gap:8px; padding:0 10px}
     .quota{padding:6px 9px; gap:7px}
   }
@@ -478,12 +462,8 @@
       <div class="quota" title="Brain quota today">
         <svg class="ic" viewBox="0 0 24 24"><path d="M12 3a7 7 0 0 1 7 7c0 2.4-1.2 4.2-2.6 5.4-.9.8-1.4 1.8-1.4 3.1H9c0-1.3-.5-2.3-1.4-3.1C6.2 14.2 5 12.4 5 10a7 7 0 0 1 7-7Z"/><path d="M9.5 21h5"/></svg>
         <div class="qbar"><div class="qfill" id="qfill"></div></div>
-        <span class="mono"><span id="qused">742</span><span> / 1000</span></span>
+        <span class="mono"><span id="qused">—</span><span> / 1000</span></span>
       </div>
-      <button class="callbtn" id="btnCall" aria-label="Start voice call" title="Voice call">
-        <svg class="ic" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-        <span class="calltxt">Call</span>
-      </button>
       <button class="iconbtn" id="btnModel" aria-label="Model" title="Model">
         <svg class="ic" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/></svg>
       </button>
@@ -546,24 +526,8 @@
           </div>
 
           <div class="chat-actions">
-            <button class="btn-newchat" id="btnNewChat" type="button" aria-label="New Chat" title="New Chat">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-            </button>
-            <button class="btn-clearchat" id="btnClearChat" type="button" aria-label="Clear chat" title="Clear chat only — memory stays">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6V4h5v2M6.5 6.5l1 13h9l1-13"/></svg>
-            </button>
-          </div>
-
-          <div class="callbar" id="callbar">
-            <span class="call-mic"><svg class="ic" viewBox="0 0 24 24"><rect x="9" y="2.8" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.8 21h6.4"/></svg></span>
-            <div class="call-info">
-              <b id="callStatus">Listening…</b>
-              <span class="mono">ON CALL · <span id="callTimer">00:00</span> · MIC ON</span>
-            </div>
-            <button class="btn-endcall" id="btnEndCall">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-              End Call
-            </button>
+            <span class="chat-hint">Command likho ya mic dabaa kar bolo. Koi task khud nahi chalega.</span>
+            <button class="btn-clearchat" id="btnClearChat" type="button" title="Clear chat only — memory stays">Clear</button>
           </div>
 
           <div class="chatlog" id="chatlog">
@@ -578,7 +542,6 @@
                 <span class="act-ic" id="actIcon"><span class="act-spin"></span></span>
                 <span id="actLabel">Thinking…</span>
                 <span class="act-elapsed mono" id="actElapsed"></span>
-                <button type="button" class="btn-reject" id="btnStop" hidden>Stop</button>
               </div>
               <div class="act-plan mono" id="actPlan"></div>
               <ul class="act-steps" id="actSteps"></ul>
@@ -589,11 +552,11 @@
                 </div>
                 <p id="approvalText">This step needs your OK before it runs.</p>
                 <div class="a-btns">
-                  <button class="btn-reject" id="btnReject">
+                  <button type="button" class="btn-reject" id="btnReject">
                     <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
                     Reject
                   </button>
-                  <button class="btn-approve" id="btnApprove">
+                  <button type="button" class="btn-approve" id="btnApprove">
                     <svg class="ic" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg>
                     Approve
                   </button>
@@ -609,11 +572,12 @@
 
           <form class="cmdbox" id="cmdform">
             <div class="cmdrow">
-              <button type="button" class="micbtn" id="micbtn" aria-label="Voice command" title="Voice">
+              <button type="button" class="micbtn" id="micbtn" aria-label="Voice command, hold to talk" title="Hold to talk">
                 <svg class="ic" viewBox="0 0 24 24"><rect x="9" y="2.8" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.8 21h6.4"/></svg>
               </button>
-              <textarea id="cmdinput" rows="1" placeholder="Type a command…" aria-label="Command"></textarea>
-              <button type="submit" class="sendbtn" aria-label="Send" title="Send">
+              <textarea id="cmdinput" rows="1" placeholder="Command likho… (Enter = Send)" aria-label="Command"></textarea>
+              <button type="button" class="btn-stop" id="btnStop" hidden>Stop</button>
+              <button type="submit" class="sendbtn" id="btnSend" aria-label="Send command" title="Send">Send
                 <svg class="ic" viewBox="0 0 24 24"><path d="M21 3 10.2 13.8M21 3l-6.8 18-3.4-7.2L3.6 10.4 21 3Z"/></svg>
               </button>
             </div>
@@ -690,6 +654,11 @@
               <div class="grow"><b>Text size</b><small>Interface font size</small></div>
               <select class="sel" aria-label="Text size"><option>Medium</option><option>Large</option><option>Small</option></select>
             </div>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5"/><path d="M4 19.5h16"/></svg>
+              <div class="grow"><b>App update</b><small id="updStatus">Version 0.2.0 · auto-update on hai</small></div>
+              <button class="btn-ghost" id="btnCheckUpdate" type="button">Update check karo</button>
+            </div>
           </section>
 
           <section class="setsec" id="sec-voice">
@@ -739,7 +708,7 @@
               <div>
                 <small style="color:var(--faint); letter-spacing:.2em; font-weight:600">PAIRING CODE</small>
                 <div class="paircode" id="paircode">— — —</div>
-                <p style="color:var(--dim); font-size:15px; margin:10px 0 16px">Expires in <span class="mono" id="pairtimer">09:41</span> · phone polls status every few seconds, steps show live on both screens.</p>
+                <p style="color:var(--dim); font-size:15px; margin:10px 0 16px">Expires in <span class="mono" id="pairtimer">—</span> · phone polls status every few seconds, steps show live on both screens.</p>
                 <button class="btn-ghost" id="btnNewCode">
                   <svg class="ic" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3.5V8h-4.5"/></svg>
                   New code
@@ -757,12 +726,7 @@
             <p class="sub">What the agent has learned about you. Learning is memory — facts it keeps, not training.</p>
             <div class="srow"><div class="grow"><b>Add / edit memory</b><small>Same key dobara save karne se purani memory update ho jayegi.</small></div></div>
             <div style="display:grid;gap:10px;margin:12px 0"><input id="memKey" placeholder="Memory key, e.g. favourite-folder" aria-label="Memory key"><textarea id="memValue" placeholder="Memory likho…" aria-label="Memory value" style="min-height:70px"></textarea><button class="btn-ghost" id="btnSaveMemory" type="button">Save memory</button></div>
-            <div id="memlist">
-              <div class="memitem"><span class="grow">Laptop stays awake on charger — Sleep set to Never</span><button class="del" aria-label="Delete memory"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6V4h5v2M6.5 6.5l1 13h9l1-13"/></svg></button></div>
-              <div class="memitem"><span class="grow">Prefers icon-first screens with very little text</span><button class="del" aria-label="Delete memory"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6V4h5v2M6.5 6.5l1 13h9l1-13"/></svg></button></div>
-              <div class="memitem"><span class="grow">Ask before delete, send, pay or post — always</span><button class="del" aria-label="Delete memory"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6V4h5v2M6.5 6.5l1 13h9l1-13"/></svg></button></div>
-              <div class="memitem"><span class="grow">Commands run one by one, in order — never in parallel</span><button class="del" aria-label="Delete memory"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6V4h5v2M6.5 6.5l1 13h9l1-13"/></svg></button></div>
-            </div>
+            <div id="memlist"><div class="memitem"><span class="grow">Loading…</span></div></div>
           </section>
 
           <section class="setsec" id="sec-skills">
@@ -800,25 +764,30 @@
   </div>
 </div>
 
+<div class="updbanner" id="updBanner" role="status">
+  <span id="updText"></span>
+  <button id="updInstall" type="button">Update karo</button>
+  <button class="updx" id="updDismiss" type="button" aria-label="Band karo">✕</button>
+</div>
 <div class="toast" id="toast" role="status"></div>
 
 <script>
 (function(){
   "use strict";
+  /* Navigation + chrome only. ALL task/command/approval/mic/pairing/
+     system behaviour lives in bridge.js against the real backend.
+     There is deliberately NO simulated task engine in the shipped UI:
+     nothing runs unless the user sends a command or a real remote
+     queue item arrives. */
   var $ = function(s, c){ return (c||document).querySelector(s); };
   var $$ = function(s, c){ return Array.prototype.slice.call((c||document).querySelectorAll(s)); };
-
-  /* ---------- toast ---------- */
   var toastEl = $("#toast"), toastT = null;
   function toast(msg){
-    toastEl.innerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg>';
-    toastEl.appendChild(document.createTextNode(String(msg)));
+    toastEl.textContent = String(msg);
     toastEl.classList.add("show");
     clearTimeout(toastT);
     toastT = setTimeout(function(){ toastEl.classList.remove("show"); }, 2600);
   }
-
-  /* ---------- view switching ---------- */
   function showView(name){
     $$(".view").forEach(function(v){ v.classList.remove("on"); });
     $("#view-" + name).classList.add("on");
@@ -832,28 +801,20 @@
   }
   $$(".railbtn").forEach(function(b){
     b.addEventListener("click", function(){
-      var v = b.getAttribute("data-view"), sec = b.getAttribute("data-sec"), sc = b.getAttribute("data-scroll");
       railActive(b);
-      showView(v);
+      showView(b.getAttribute("data-view"));
+      var sec = b.getAttribute("data-sec");
       if (sec) showSection(sec);
-      if (sc){
-        var target = $("#sidechat");
-        if (target) setTimeout(function(){ target.scrollIntoView({behavior:"smooth", block:"start"}); }, 60);
-      }
     });
   });
   $$(".subbtn").forEach(function(b){
     b.addEventListener("click", function(){ showSection(b.getAttribute("data-sec")); });
   });
-
-  /* ---------- switches ---------- */
   $$(".switch").forEach(function(sw){
     sw.addEventListener("click", function(){
       sw.setAttribute("aria-checked", sw.getAttribute("aria-checked") === "true" ? "false" : "true");
     });
   });
-
-  /* ---------- top bar buttons ---------- */
   var muted = false;
   $("#btnMute").addEventListener("click", function(){
     muted = !muted;
@@ -863,370 +824,64 @@
     toast(muted ? "Sound off" : "Sound on");
   });
   $("#btnModel").addEventListener("click", function(){ toast("Brain: Llama 3.3 70B · Groq free"); });
-  var phoneBtn = $("#btnPhone");
-  phoneBtn.addEventListener("click", function(){
+  $("#btnPhone").addEventListener("click", function(){
     showView("settings"); showSection("remote");
     railActive(document.querySelector('.railbtn[data-sec="general"]'));
-    phoneBtn.classList.add("linked");
   });
-
-  /* Real system readings are supplied by bridge.js from the local
-     Python backend every second. No simulated values are shown here. */
-
-  /* ---------- demo task engine ---------- */
-  var TASKS = {
-    chrome:    { plan: "Open Chrome and check the start page", steps: ["Open Chrome", "Load start page", "Read page title", "Verify it loaded"], doing: ["Opening Chrome…", "Loading start page…", "Reading page title…", "Verifying it loaded…"], approveAt: 1, approveText: "Opening a web page in Chrome. Run this step?", report: "Chrome is open and the start page has loaded. The page title was read back and matches — Chrome is ready to use." },
-    downloads: { plan: "Tidy the Downloads folder", steps: ["Scan Downloads folder", "Group files by type", "Move installers aside", "Verify folder"], doing: ["Checking downloads…", "Grouping files by type…", "Moving installers aside…", "Verifying folder…"], approveAt: 2, approveText: "Moving files inside Downloads. Run this step?", report: "Downloads folder is tidied. Files were grouped by type and the installers were moved aside — the folder was checked again afterwards and is in order." },
-    health:    { plan: "Run a full system health check", steps: ["Read CPU and memory", "Check disk space", "Check battery and temperature", "Verify all readings"], doing: ["Reading CPU and memory…", "Checking disk space…", "Checking battery and temperature…", "Verifying readings…"], approveAt: -1, approveText: "", report: "System health check complete. CPU and memory, disk space, battery and temperature were all read — every reading is within its normal range and nothing needs attention." },
-    note:      { plan: "Create a note on the desktop", steps: ["Create note file", "Write the text", "Save the file", "Verify it exists"], doing: ["Creating note file…", "Writing the text…", "Saving the file…", "Verifying it exists…"], approveAt: 2, approveText: "Saving a new file on the desktop. Run this step?", report: "Your note is on the desktop. The file was created, the text was written and saved, and the file is there on the desktop ready to open." },
-    custom:    { plan: "Run your command", steps: ["Understand the command", "Prepare the steps", "Do the work", "Verify the result"], doing: ["Understanding the command…", "Preparing the steps…", "Doing the work…", "Verifying the result…"], approveAt: 2, approveText: "This step changes something on the PC. Run it?", report: "Your command is complete. The plan was followed step by step and the result was checked — the work you asked for is done." }
-  };
-  var orbwrap = $("#orbwrap"), orbstate = $("#orbstate");
-  var chatlog = $("#chatlog"), chatempty = $("#chatempty"), recentList = $("#recentList");
-  var activity = $("#activity"), actHead = $("#actHead"), actIcon = $("#actIcon"), actLabel = $("#actLabel"), actElapsed = $("#actElapsed"), actPlan = $("#actPlan"), actSteps = $("#actSteps");
-  var usermsg = $("#usermsg"), userbubble = $("#userbubble");
-  var approval = $("#approval"), approvalText = $("#approvalText");
-  var reportBody = $("#reportBody"), stopped = $("#stopped");
-  var running = false, timers = [], approveResolve = null, used = 742, curLabel = "";
-
-  var ACT_SPIN = '<span class="act-spin"></span>';
-  var ACT_DOT = '<span class="act-dot"></span>';
-  var ACT_OK = '<svg class="ic ok" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg>';
-  var ACT_BAD = '<svg class="ic bad" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-  function setAct(mode, label){
-    actIcon.innerHTML = mode === "done" ? ACT_OK : mode === "stop" ? ACT_BAD : mode === "approval" ? ACT_DOT : ACT_SPIN;
-    actLabel.textContent = label;
-    actHead.classList.toggle("done", mode === "done");
-  }
-  function scrollChat(){ if (chatlog) chatlog.scrollTop = chatlog.scrollHeight; }
-  function addRecent(text, ok){
-    if (!recentList) return; /* Recent/History list was removed — finished tasks no longer build a history panel */
-    var now = new Date();
-    var hh = String(now.getHours()).padStart(2, "0"), mm = String(now.getMinutes()).padStart(2, "0");
-    var item = document.createElement("button");
-    item.type = "button";
-    item.className = "recent-item";
-    item.innerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/></svg>' +
-      '<span class="r-txt"></span><span class="r-meta' + (ok ? " ok" : "") + '">' + (ok ? "Done" : "Stopped") + " · " + hh + ":" + mm + "</span>";
-    item.querySelector(".r-txt").textContent = text;
-    recentList.insertBefore(item, recentList.firstChild);
-    /* ChatGPT-style history: no dropdown, no 4-item cap — the list just
-       keeps growing and you scroll the chat panel to reveal older chats
-       below. A generous safety cap only prevents an endless DOM. */
-    while (recentList.children.length > 40) recentList.removeChild(recentList.lastChild);
-  }
-
-  function setOrb(state, label){
-    orbwrap.setAttribute("data-state", state);
-    orbstate.innerHTML = "<b>" + label + "</b>";
-  }
-  function clearTimers(){ timers.forEach(clearTimeout); timers = []; }
-  function later(fn, ms){ timers.push(setTimeout(fn, ms)); }
-
-  function waitApproval(text){
-    return new Promise(function(res){
-      approveResolve = res;
-      approvalText.textContent = text;
-      approval.classList.add("show");
-      setOrb("approval", "Waiting for approval");
-      setAct("approval", "Waiting for your approval…");
-      scrollChat();
-    });
-  }
-  $("#btnApprove").addEventListener("click", function(){
-    approval.classList.remove("show");
-    if (approveResolve){ approveResolve(true); approveResolve = null; }
-  });
-  $("#btnReject").addEventListener("click", function(){
-    approval.classList.remove("show");
-    if (approveResolve){ approveResolve(false); approveResolve = null; }
-  });
-
-  function runTask(key, customText){
-    if (running) return;
-    var task = TASKS[key] || TASKS.custom;
-    running = true;
-    clearTimers();
-    approval.classList.remove("show");
-    stopped.classList.remove("show");
-    reportBody.textContent = "";
-    actElapsed.textContent = "";
-    $$(".chip").forEach(function(c){ c.disabled = true; });
-
-    curLabel = customText ? customText : task.plan;
-    chatempty.style.display = "none";
-    activity.hidden = false;
-    activity.classList.remove("finished");
-    usermsg.hidden = false;
-    userbubble.textContent = curLabel;
-    actPlan.innerHTML = "<b>PLAN</b> · " + escapeHtml(task.plan);
-    var html = "";
-    task.steps.forEach(function(s, i){ html += '<li class="act-step" data-i="' + i + '" style="display:none"><svg class="ic" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg><span>' + s + '</span><span class="st-time"></span></li>'; });
-    actSteps.innerHTML = html;
-    var stepEls = $$(".act-step", actSteps);
-    setAct("run", "Thinking…");
-    setOrb("thinking", "Thinking");
-    scrollChat();
-    used += 1; $("#qused").textContent = used; $("#qfill").style.width = (used / 10) + "%";
-
-    var t0 = Date.now();
-    function finish(ok){
-      running = false;
-      $$(".chip").forEach(function(c){ c.disabled = false; });
-      var secs = ((Date.now() - t0) / 1000).toFixed(1);
-      actElapsed.textContent = secs + "s";
-      addRecent(curLabel, ok);
-      if (ok){
-        /* Final answer — this is the ONLY thing that stays under the
-           user's message once work ends. It states the task's actual
-           result / completed plan in words, as a proper reply. */
-        reportBody.textContent = (key === "custom" && customText)
-          ? "Done — \u201C" + customText + "\u201D is complete. " + task.report
-          : task.report;
-        setOrb("done", "Done");
-        later(function(){ setOrb("idle", "Ready"); }, 3200);
-      } else {
-        setOrb("idle", "Ready");
-        reportBody.textContent = "Task stopped at your word. Completed steps were left as they were.";
-        stopped.classList.add("show");
-      }
-      /* Answer has arrived — remove ALL background processing lines
-         (Thinking head, PLAN line, Run / per-step lines, Verify line).
-         Under the user's message, only the final answer set above
-         (reportBody) remains visible. Processing is visible ONLY
-         while work is running. */
-      activity.classList.add("finished");
-      scrollChat();
-    }
-    function runStep(i){
-      if (i >= stepEls.length){ finish(true); return; }
-      var el = stepEls[i];
-      setAct("run", task.doing[i]);
-      setOrb("thinking", task.steps[i]);
-      var dur = 850 + Math.random() * 500;
-      later(function(){
-        function complete(){
-          el.style.display = "";
-          el.querySelector(".st-time").textContent = (dur / 1000).toFixed(1) + "s";
-          scrollChat();
-          runStep(i + 1);
-        }
-        if (i === task.approveAt){
-          waitApproval(task.approveText).then(function(ok){
-            if (!ok){
-              el.style.display = "";
-              el.classList.add("stop");
-              el.querySelector("svg").outerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-              finish(false);
-              return;
-            }
-            setAct("run", task.doing[i]);
-            setOrb("thinking", task.steps[i]);
-            later(complete, 500);
-          });
-        } else {
-          complete();
-        }
-      }, dur);
-    }
-    later(function(){ runStep(0); }, 500);
-  }
-  function escapeHtml(s){
-    return s.replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; });
-  }
-
-  $$(".chip").forEach(function(c){
-    c.addEventListener("click", function(){ runTask(c.getAttribute("data-task")); });
-  });
-  $("#cmdform").addEventListener("submit", function(e){
-    e.preventDefault();
-    var v = $("#cmdinput").value.trim();
-    if (!v) return;
-    $("#cmdinput").value = "";
-    runTask("custom", v);
-  });
-
-  /* ---------- New Chat (+) & Clear Chat ----------
-     New Chat: starts a fresh conversation — current chat view clears,
-     history (Recent) stays, memory stays.
-     Clear Chat: wipes the chat view AND the Recent/Today list only.
-     Memory is NEVER touched by either button — #memlist in Settings
-     is left exactly as it was. */
-  function resetChatView(){
-    clearTimers();
-    approval.classList.remove("show");
-    stopped.classList.remove("show");
-    reportBody.textContent = "";
-    actSteps.innerHTML = "";
-    actPlan.textContent = "";
-    actElapsed.textContent = "";
-    activity.classList.remove("finished");
-    activity.hidden = true;
-    usermsg.hidden = true;
-    userbubble.textContent = "";
-    chatempty.style.display = "";
-    var inp = $("#cmdinput"); if (inp) inp.value = "";
-    if (!running) setOrb("idle", "Ready");
-    if (chatlog) chatlog.scrollTop = 0;
-  }
-  var btnNewChat = $("#btnNewChat");
-  if (btnNewChat) btnNewChat.addEventListener("click", function(){
-    if (running){ toast("Wait — a task is still running"); return; }
-    resetChatView();
-    toast("New chat started — history & memory kept");
-    var inp2 = $("#cmdinput"); if (inp2) inp2.focus();
-  });
-  var btnClearChat = $("#btnClearChat");
-  if (btnClearChat) btnClearChat.addEventListener("click", function(){
-    if (running){ toast("Wait — a task is still running"); return; }
-    resetChatView();
-    if (recentList) recentList.innerHTML = "";
-    var recentBox = $("#recent");
-    if (recentBox) recentBox.style.display = "none";
-    /* Deliberately NOT touching memory: Settings → Memory (#memlist) stays intact. */
-    toast("Chat cleared — memory is NOT cleared");
-  });
-  /* Clicking a Recent item re-opens its title in the composer (history is browsable by scrolling, ChatGPT-style). */
-  if (recentList) recentList.addEventListener("click", function(e){
-    var item = e.target.closest ? e.target.closest(".recent-item") : null;
-    if (!item) return;
-    var t = item.querySelector(".r-txt");
-    if (t && !running){
-      var inp3 = $("#cmdinput"); if (inp3){ inp3.value = t.textContent.trim(); inp3.focus(); }
-    }
-  });
-  /* When a new task is added after Clear, show the Recent box again */
-  var _origAddRecent = addRecent;
-  addRecent = function(text, ok){
-    var rb = $("#recent"); if (rb) rb.style.display = "";
-    _origAddRecent(text, ok);
-  };
-
-  /* ---------- mic (visual demo) ---------- */
-  var mic = $("#micbtn"), listening = false;
-  mic.addEventListener("click", function(){
-    listening = !listening;
-    mic.classList.toggle("live", listening);
-    if (listening){
-      setOrb("thinking", "Listening");
-      setTimeout(function(){
-        if (listening){
-          listening = false; mic.classList.remove("live");
-          $("#cmdinput").value = "Open Chrome";
-          setOrb("idle", "Ready");
-          toast("Heard: Open Chrome — press Send");
-        }
-      }, 2200);
-    } else {
-      setOrb("idle", "Ready");
-    }
-  });
-
-  /* ---------- voice call ----------
-     Starts ONLY when the user taps Call — no wake word, no background
-     listening. While on call the agent keeps listening, runs what it
-     hears, and speaks its reply on the same call, until the user taps
-     End Call. (Preview simulates the hearing loop; the desktop app wires
-     the real mic + speech in the same loop.) */
-  var btnCall = $("#btnCall"), callbar = $("#callbar"), callStatus = $("#callStatus"), callTimer = $("#callTimer");
-  var callOn = false, callTimers = [], callTick = null, callWait = null, callSec = 0, callIdx = 0;
-  var CALL_LINES = [
-    { heard: "Check my system health", task: "health" },
-    { heard: "Open Chrome", task: "chrome" },
-    { heard: "Tidy my downloads", task: "downloads" }
-  ];
-  function callLater(fn, ms){ callTimers.push(setTimeout(fn, ms)); }
-  function speak(text){
-    if (muted) return;
-    try {
-      if ("speechSynthesis" in window){
-        window.speechSynthesis.cancel();
-        var u = new SpeechSynthesisUtterance(text);
-        u.lang = "en-US"; u.rate = 1.03;
-        window.speechSynthesis.speak(u);
-      }
-    } catch(e){}
-  }
-  function callListen(){
-    if (!callOn) return;
-    callStatus.textContent = "Listening…";
-    callLater(function(){
-      if (!callOn) return;
-      var line = CALL_LINES[callIdx % CALL_LINES.length]; callIdx++;
-      callStatus.textContent = "Heard: “" + line.heard + "”";
-      speak("Okay. " + line.heard + ".");
-      callLater(function(){
-        if (!callOn) return;
-        if (!running) runTask(line.task);
-        callStatus.textContent = "Working on it…";
-        callWait = setInterval(function(){
-          if (!callOn){ clearInterval(callWait); callWait = null; return; }
-          if (!running){
-            clearInterval(callWait); callWait = null;
-            speak(TASKS[line.task].plan + " — done.");
-            callLater(callListen, 1400);
-          }
-        }, 600);
-      }, 1500);
-    }, 3400);
-  }
-  btnCall.addEventListener("click", function(){
-    if (callOn) return;
-    callOn = true;
-    callSec = 0;
-    callTimer.textContent = "00:00";
-    callbar.classList.add("show");
-    btnCall.classList.add("oncall");
-    callStatus.textContent = "Listening…";
-    setOrb("thinking", "On call");
-    speak("Call started. I am listening.");
-    callTick = setInterval(function(){
-      callSec++;
-      callTimer.textContent = String(Math.floor(callSec / 60)).padStart(2, "0") + ":" + String(callSec % 60).padStart(2, "0");
-    }, 1000);
-    callLater(callListen, 600);
-    toast("Call started — mic is on");
-  });
-  $("#btnEndCall").addEventListener("click", function(){
-    if (!callOn) return;
-    callOn = false;
-    callTimers.forEach(clearTimeout); callTimers = [];
-    if (callTick){ clearInterval(callTick); callTick = null; }
-    if (callWait){ clearInterval(callWait); callWait = null; }
-    try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch(e){}
-    callbar.classList.remove("show");
-    btnCall.classList.remove("oncall");
-    if (!running) setOrb("idle", "Ready");
-    toast("Call ended — mic is off");
-  });
-
-  /* ---------- remote pairing ---------- */
-  var pairSecs = 581;
-  setInterval(function(){
-    pairSecs = pairSecs > 0 ? pairSecs - 1 : 599;
-    $("#pairtimer").textContent = String(Math.floor(pairSecs / 60)).padStart(2, "0") + ":" + String(pairSecs % 60).padStart(2, "0");
-  }, 1000);
-  $("#btnNewCode").addEventListener("click", function(){
-    var code = String(Math.floor(100 + Math.random() * 900)) + " " + String(Math.floor(100 + Math.random() * 900));
-    $("#paircode").textContent = code;
-    pairSecs = 599;
-    toast("New pairing code ready");
-  });
-  $("#btnRevoke").addEventListener("click", function(){
-    phoneBtn.classList.remove("linked");
-    toast("Phone access revoked");
-  });
-
-  /* ---------- memory + danger (preview only) ---------- */
-  $$("#memlist .del").forEach(function(d){
-    d.addEventListener("click", function(){
-      d.closest(".memitem").remove();
-      toast("Memory deleted");
-    });
-  });
-  $("#btnWipe").addEventListener("click", function(){ toast("Preview only — nothing was erased"); });
-  $("#btnReset").addEventListener("click", function(){ toast("Preview only — settings unchanged"); });
+  /* Danger-zone actions have no backend endpoint yet — say so honestly
+     instead of pretending (no fake success). */
+  var wipe = $("#btnWipe"), reset = $("#btnReset");
+  if (wipe) wipe.addEventListener("click", function(){ toast("Erase abhi available nahi hai — kuch delete nahi hua"); });
+  if (reset) reset.addEventListener("click", function(){ toast("Reset abhi available nahi hai — settings waisi ki waisi hain"); });
 })();
+
+  /* ---------- auto-update ---------- */
+  (function(){
+    var invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+    var banner = $("#updBanner"), txt = $("#updText"), btn = $("#updInstall"),
+        status = $("#updStatus"), checkBtn = $("#btnCheckUpdate");
+    if (!invoke || !banner) { if (status) status.textContent = "Auto-update sirf installed app mein chalta hai"; return; }
+    function setStatus(s){ if (status) status.textContent = s; }
+    function showBanner(s, withBtn){
+      txt.textContent = s; btn.style.display = withBtn ? "" : "none";
+      banner.classList.add("show");
+    }
+    $("#updDismiss").addEventListener("click", function(){ banner.classList.remove("show"); });
+    function check(manual){
+      if (manual) { setStatus("Update check ho raha hai…"); checkBtn.disabled = true; }
+      return invoke("check_for_update").then(function(info){
+        if (manual) checkBtn.disabled = false;
+        if (info && info.available) {
+          setStatus("Naya version " + info.version + " available hai (abhi " + info.current + ")");
+          showBanner("Update available: v" + info.version, true);
+        } else {
+          setStatus("Version " + (info ? info.current : "0.2.0") + " · sab se naya version hai");
+          if (manual) toast("App up to date hai");
+        }
+      }).catch(function(e){
+        if (manual) { checkBtn.disabled = false; setStatus("Update check nahi ho saka: " + e); }
+        /* startup check failures stay silent (offline / no release yet) */
+      });
+    }
+    btn.addEventListener("click", function(){
+      btn.disabled = true; showBanner("Update download ho raha hai… 0%", false);
+      setStatus("Update download ho raha hai…");
+      invoke("install_update").catch(function(e){
+        btn.disabled = false;
+        showBanner("Update nahi ho saka: " + e, true);
+        setStatus("Update nahi ho saka: " + e);
+      });
+    });
+    if (checkBtn) checkBtn.addEventListener("click", function(){ check(true); });
+    var listen = window.__TAURI__.event && window.__TAURI__.event.listen;
+    if (listen) listen("update-progress", function(ev){
+      var d = ev && ev.payload; if (!d) return;
+      var pct = d.total ? Math.min(100, Math.round(d.downloaded * 100 / d.total)) : null;
+      var s = "Update download ho raha hai…" + (pct === null ? "" : " " + pct + "%");
+      showBanner(s, false); setStatus(s);
+    });
+    setTimeout(function(){ check(false); }, 4000);
+  })();
 </script>
 <script src="bridge.js"></script>
 </body>

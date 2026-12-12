@@ -298,3 +298,52 @@ class ExtraHardeningTest(unittest.TestCase):
                     "http://0x7f000001/", "http://0177.0.0.1/"):
             with self.assertRaises(ValueError, msg=url):
                 hands.validate_browse_url(url)
+
+
+class RemoteScreenTest(unittest.TestCase):
+    def test_screenshot_upload_downscales_and_posts(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "shot.png")
+            Image.new("RGB", (2400, 1200), (20, 40, 60)).save(path)
+            calls = []
+            orig = pc_agent._req
+            pc_agent._req = lambda m, p, b=None: calls.append((m, p, b)) or {"ok": True, "id": 7}
+            try:
+                att = bridge._upload_screenshot_to_phone(path)
+            finally:
+                pc_agent._req = orig
+            self.assertEqual(att["id"], 7)
+            self.assertEqual(att["kind"], "screenshot")
+            self.assertTrue(att["name"].endswith(".jpg"))
+            import base64 as _b64
+            raw = _b64.b64decode(calls[0][2]["data"])
+            self.assertLess(len(raw), 1_900_000)
+            self.assertEqual(calls[0][1], "/files/to-phone")
+
+    def test_screen_command_skips_brain_and_reports_attachment(self):
+        calls = []
+        def fake_req(method, path, body=None):
+            calls.append((method, path, body))
+            if path == "/files/to-phone":
+                return {"ok": True, "id": 9}
+            return {"ok": True}
+        orig_req, orig_step = pc_agent._req, pc_agent.do_step
+        pc_agent._req = fake_req
+        pc_agent.do_step = lambda step, approval_callback=None, stop_event=None: {
+            "ok": True, "path": __file__}
+        orig_upload = bridge._upload_screenshot_to_phone
+        bridge._upload_screenshot_to_phone = lambda p: {
+            "id": 9, "name": "pc-screen.jpg", "kind": "screenshot"}
+        try:
+            job = bridge._new_job(bridge.SCREEN_COMMAND,
+                                  source="remote-phone", queue_id=3)
+            bridge._run_job(job)
+        finally:
+            pc_agent._req, pc_agent.do_step = orig_req, orig_step
+            bridge._upload_screenshot_to_phone = orig_upload
+        self.assertEqual(job["status"], "done")
+        paths = [c[1] for c in calls]
+        self.assertNotIn("/command", paths)  # no Brain round trip
+        report = [c for c in calls if c[1] == "/report"][0][2]
+        self.assertEqual(report["attachments"][0]["kind"], "screenshot")

@@ -35,7 +35,9 @@
       opts.headers = Object.assign({ "Content-Type": "application/json",
         "X-PC-Agent-Bridge": "1", "X-PC-Agent-Token": bridgeToken },
         opts.headers || {});
-      return fetch(BASE + path, opts).then(function (r) { return r.json(); });
+      return fetch(BASE + path, opts).then(function (r) {
+        return r.json().then(function (d) { d._httpStatus = r.status; return d; });
+      });
     });
   }
   function toast(msg) {
@@ -52,6 +54,11 @@
   function setLens(key, pct) {
     var ring = document.querySelector('[data-lens="' + key + '"]');
     var num = document.querySelector('[data-num="' + key + '"]');
+    if (pct == null || isNaN(pct)) {  /* unknown: show —, never a fake number */
+      if (ring) ring.style.strokeDashoffset = CIRC;
+      if (num) num.textContent = "—";
+      return;
+    }
     pct = Math.max(0, Math.min(100, Math.round(pct)));
     if (ring) ring.style.strokeDashoffset = (CIRC * (1 - pct / 100)).toFixed(1);
     if (num) num.textContent = pct + "%";
@@ -63,23 +70,31 @@
     return h + ":" + String(m).padStart(2, "0") + ":" + String(ss).padStart(2, "0");
   }
 
-  /* (a) real system readings, every second */
+  /* (a) real system readings every 2s while the window is visible */
+  function clearSystem() {
+    ["cpu", "ram", "disk"].forEach(function (k) { setLens(k, null); });
+    var up = $("#uptime"); if (up) up.textContent = "—";
+    var ring = document.querySelector('[data-lens="up"]');
+    if (ring) ring.style.strokeDashoffset = CIRC;
+  }
   function tickSystem() {
+    if (document.visibilityState === "hidden") return;
     api("/api/system").then(function (d) {
-      if (!d.ok) return;
+      if (!d.ok) { clearSystem(); return; }
       online = true; setStatus("ONLINE", true);
       setLens("cpu", d.cpu); setLens("ram", d.ram); setLens("disk", d.disk);
-      var up = $("#uptime"); if (up) up.textContent = fmtUp(d.uptime_seconds);
+      var up = $("#uptime");
+      if (up) up.textContent = d.uptime_seconds == null ? "—" : fmtUp(d.uptime_seconds);
       var ring = document.querySelector('[data-lens="up"]');
       if (ring) {
-        var pct = Math.min(100, d.uptime_seconds / 864);
+        var pct = d.uptime_seconds == null ? 0 : Math.min(100, d.uptime_seconds / 864);
         ring.style.strokeDashoffset = (CIRC * (1 - pct / 100)).toFixed(1);
         var lens = ring.closest(".lens");
         if (lens) lens.classList.toggle("danger", d.uptime_seconds >= 86400);
       }
     }).catch(function () {
       if (online) toast("Bridge offline — start the desktop app again");
-      online = false; setStatus("OFFLINE", false);
+      online = false; setStatus("OFFLINE", false); clearSystem();
     });
   }
   /* (c) real quota */
@@ -93,7 +108,7 @@
     }).catch(function () { /* not configured yet — keep last value */ });
   }
   tickSystem(); tickQuota();
-  setInterval(tickSystem, 1000);
+  setInterval(tickSystem, 2000);
   setInterval(tickQuota, 15000);
 
   /* (b)+(e) command → live step lines → approval card → final answer only */
@@ -128,6 +143,7 @@
   function finishJob(job) {
     clearInterval(pollTimer); pollTimer = null; currentJob = null;
     showStop(false);
+    var send = $("#btnSend"); if (send) send.disabled = false;
     $("#approval").classList.remove("show");
     $("#activity").classList.add("finished"); /* step lines disappear */
     $("#reportBody").textContent = job.answer || job.error || "Done.";
@@ -150,8 +166,9 @@
         if (ev.kind === "step") addStepLine(ev.text);
       });
       seenEvents = (job.events || []).length;
-      if (job.approval) {
+      if (job.status === "awaiting_approval" && job.approval) {
         $("#approvalText").textContent = job.approval.question;
+        $("#btnApprove").disabled = false; $("#btnReject").disabled = false;
         $("#approval").classList.add("show");
         $("#orbwrap").setAttribute("data-state", "approval");
         $("#orbstate").innerHTML = "<b>Waiting for approval</b>";
@@ -163,11 +180,12 @@
   }
   var form = $("#cmdform");
   form.addEventListener("submit", function (e) {
-    e.preventDefault(); e.stopImmediatePropagation();
+    e.preventDefault();
     var input = $("#cmdinput"), v = input.value.trim();
     if (!v || currentJob) return;
     if (!online) { toast("Backend is not ready yet — wait a moment or reopen the app"); return; }
     input.value = "";
+    $("#btnSend").disabled = true;
     showActivity(v);
     api("/api/command", { method: "POST", body: JSON.stringify({ command: v }) })
       .then(function (d) {
@@ -179,17 +197,39 @@
         finishJob({ status: "failed",
           answer: "Bridge is offline. The desktop shell starts it — reopen the app." });
       });
-  }, true);
+  });
+  $("#cmdinput").addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (form.requestSubmit) form.requestSubmit();
+      else form.dispatchEvent(new Event("submit", { cancelable: true }));
+    }
+  });
   function decide(approved) {
-    if (!currentJob) return;
-    $("#approval").classList.remove("show");
+    if (!currentJob) { toast("Koi task approval ka wait nahi kar raha"); return; }
+    $("#btnApprove").disabled = true; $("#btnReject").disabled = true;
     api("/api/jobs/" + currentJob + "/approve",
-        { method: "POST", body: JSON.stringify({ approved: approved }) });
+        { method: "POST", body: JSON.stringify({ approved: approved }) })
+      .then(function (d) {
+        if (d.ok) {
+          $("#approval").classList.remove("show");
+          toast(approved ? "Approved — kaam aage badh raha hai" : "Rejected — ye step nahi chalega");
+          $("#orbstate").innerHTML = "<b>Working</b>";
+        } else {
+          /* e.g. 409: job no longer awaiting (already decided/stopped) */
+          toast(d.error || "Approval nahi gaya — dobara try karo");
+          $("#btnApprove").disabled = false; $("#btnReject").disabled = false;
+        }
+        pollJob();
+      })
+      .catch(function () {
+        toast("Bridge offline — approval nahi gaya");
+        $("#btnApprove").disabled = false; $("#btnReject").disabled = false;
+      });
   }
   var stopBtn = $("#btnStop");
-  if (stopBtn) stopBtn.addEventListener("click", function (e) {
-    e.preventDefault(); e.stopImmediatePropagation();
-    if (!currentJob) return;
+  if (stopBtn) stopBtn.addEventListener("click", function () {
+    if (!currentJob) { toast("Koi task chal hi nahi raha"); return; }
     stopBtn.disabled = true;
     api("/api/jobs/" + currentJob + "/stop",
         { method: "POST", body: "{}" }).then(function (d) {
@@ -197,19 +237,15 @@
       stopBtn.disabled = false;
       pollJob();
     }).catch(function () { stopBtn.disabled = false; toast("Bridge offline"); });
-  }, true);
-  /* Capture phase: the preview's demo approval handlers must not also fire. */
-  $("#btnApprove").addEventListener("click", function (e) {
-    e.stopImmediatePropagation(); decide(true);
-  }, true);
-  $("#btnReject").addEventListener("click", function (e) {
-    e.stopImmediatePropagation(); decide(false);
-  }, true);
+  });
+  /* Wired exactly once, to the real backend job. */
+  $("#btnApprove").addEventListener("click", function () { decide(true); });
+  $("#btnReject").addEventListener("click", function () { decide(false); });
 
   /* (d) push-to-talk mic → Worker STT → same command field */
   var mic = $("#micbtn"), recording = false;
   function micDown(e) {
-    e.preventDefault(); e.stopImmediatePropagation();
+    e.preventDefault();
     if (recording) return;
     api("/api/mic/start", { method: "POST", body: "{}" }).then(function (d) {
       if (!d.ok) { toast(d.error || "Microphone unavailable"); return; }
@@ -219,7 +255,7 @@
     }).catch(function () { toast("Bridge offline — mic unavailable"); });
   }
   function micUp(e) {
-    e.preventDefault(); e.stopImmediatePropagation();
+    e.preventDefault();
     if (!recording) return;
     recording = false; mic.classList.remove("live");
     $("#orbstate").innerHTML = "<b>Transcribing</b>";
@@ -233,9 +269,10 @@
       tickQuota();
     }).catch(function () { toast("Bridge offline — mic unavailable"); });
   }
-  mic.addEventListener("pointerdown", micDown, true);
-  mic.addEventListener("pointerup", micUp, true);
-  mic.addEventListener("click", function (e) { e.stopImmediatePropagation(); }, true);
+  mic.addEventListener("pointerdown", micDown);
+  mic.addEventListener("pointerup", micUp);
+  mic.addEventListener("pointerleave", micUp);
+  mic.addEventListener("pointercancel", micUp);
 
   /* (f) settings: load + save (token write-only) */
   function loadSettings() {
@@ -364,7 +401,7 @@
       if (!d.ok) { toast(d.error || "Pairing failed — check Settings"); return; }
       $("#paircode").textContent = d.code;
       var box = $("#qrbox");
-      var svgOk = d.qr_svg && /^<svg[\s>]/.test(d.qr_svg) &&
+      var svgOk = d.qr_svg && /^(<\?xml[^>]*\?>\s*)?<svg[\s>]/.test(d.qr_svg) &&
         !/<script|\son\w+\s*=|href\s*=\s*["']?\s*javascript:/i.test(d.qr_svg);
       if (box && svgOk) box.innerHTML = d.qr_svg;
       else if (box) {
@@ -391,17 +428,30 @@
       toast("Pairing code ready — scan with your phone");
     }).catch(function () { toast("Bridge offline — pairing unavailable"); });
   }
-  $("#btnNewCode").addEventListener("click", function (e) {
-    e.stopImmediatePropagation(); pair();
-  }, true);
-  $("#btnRevoke").addEventListener("click", function (e) {
-    e.stopImmediatePropagation();
+  $("#btnNewCode").addEventListener("click", function () { pair(); });
+  $("#btnRevoke").addEventListener("click", function () {
     api("/api/remote/revoke", { method: "POST", body: "{}" }).then(function (d) {
       toast(d.ok ? "Phone access revoked" : (d.error || "Revoke failed"));
       $("#paircode").textContent = "— — —";
       var phone = $("#btnPhone"); if (phone) phone.classList.remove("linked");
     }).catch(function () { toast("Bridge offline"); });
-  }, true);
+  });
+
+  /* Clear chat: view only, never memory; not while a job runs */
+  var clearBtn = $("#btnClearChat");
+  if (clearBtn) clearBtn.addEventListener("click", function () {
+    if (currentJob) { toast("Task chal raha hai — pehle Stop karo ya khatam hone do"); return; }
+    $("#activity").hidden = true;
+    $("#usermsg").hidden = true;
+    $("#userbubble").textContent = "";
+    $("#actSteps").innerHTML = ""; $("#actPlan").textContent = "";
+    $("#reportBody").textContent = "";
+    $("#approval").classList.remove("show");
+    $("#stopped").classList.remove("show");
+    var empty = $("#chatempty"); if (empty) empty.style.display = "";
+    $("#cmdinput").value = ""; $("#cmdinput").focus();
+    toast("Chat clear ho gayi — memory waisi ki waisi hai");
+  });
 
   /* Voice character + live hub status */
   function loadPersona(){var sel=$("#personaSelect");if(!sel)return;api("/api/persona").then(function(d){if(d.ok&&d.persona){sel.value=d.persona.id;var st=$("#personaStatus");if(st)st.textContent=d.persona.name+" · mood/lehja on hai";}}).catch(function(){});}

@@ -178,6 +178,66 @@ fn stop_backend(app: &tauri::AppHandle) {
     }
 }
 
+
+// ---- Auto-update (Tauri updater) ----
+// Frontend is plain HTML (no bundler), so update check/install run here
+// in Rust and the UI calls these commands via __TAURI__.core.invoke.
+// Progress is emitted as "update-progress" events {downloaded,total}.
+use tauri::Emitter;
+use tauri_plugin_updater::UpdaterExt;
+
+#[derive(Clone, serde::Serialize)]
+struct UpdateInfo {
+    available: bool,
+    version: Option<String>,
+    notes: Option<String>,
+    current: String,
+}
+
+#[tauri::command]
+async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    match updater.check().await.map_err(|e| e.to_string())? {
+        Some(update) => Ok(UpdateInfo {
+            available: true,
+            version: Some(update.version.clone()),
+            notes: update.body.clone(),
+            current,
+        }),
+        None => Ok(UpdateInfo { available: false, version: None, notes: None, current }),
+    }
+}
+
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Koi update available nahi hai".to_string())?;
+    let app2 = app.clone();
+    let mut downloaded: u64 = 0;
+    update
+        .download_and_install(
+            move |chunk, total| {
+                downloaded += chunk as u64;
+                let _ = app2.emit(
+                    "update-progress",
+                    serde_json::json!({ "downloaded": downloaded, "total": total }),
+                );
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    // Stop the sidecar before restart so the installer can replace files
+    // and no orphan backend keeps running.
+    stop_backend(&app);
+    app.restart();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let token = random_token();
@@ -190,7 +250,9 @@ pub fn run() {
                 error: None,
             }),
         })
-        .invoke_handler(tauri::generate_handler![get_bridge_info])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .invoke_handler(tauri::generate_handler![get_bridge_info, check_for_update, install_update])
         .setup(move |app| {
             match spawn_backend(&token) {
                 Ok(child) => watch_backend(app.handle().clone(), child),
