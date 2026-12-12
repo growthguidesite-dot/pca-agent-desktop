@@ -1,0 +1,16 @@
+{
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  },
+  "name": "pc-agent-web-desktop",
+  "private": true,
+  "scripts": {
+    "build": "tauri build --bundles nsis",
+    "dev": "tauri dev",
+    "tauri": "tauri",
+    "build:sidecar": "python scripts/build_sidecar.py",
+    "test": "python -m unittest discover -s tests"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
