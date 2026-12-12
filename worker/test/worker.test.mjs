@@ -1375,6 +1375,7 @@ test("khud jaiza: fail history + web muqabla, nayi khwahish ek dafa batayi, thro
   const calls = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => {
+    if (String(url).includes("bing.com")) return new Response("blocked", { status: 403 });
     if (String(url).includes("duckduckgo")) {
       return new Response('<a class="result__a" href="https://example.com/a">Vision agent</a><a class="result__snippet">Screen dekh kar verify karta hai</a>', { status: 200 });
     }
@@ -1479,6 +1480,7 @@ test("gehri research: pages khol kar asal text, fail par doosra source, jawab so
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => {
     const u = String(url);
+    if (u.includes("bing.com")) return new Response("blocked", { status: 403 });
     if (u.includes("duckduckgo")) {
       return new Response(
         '<a class="result__a" href="https://blocked.example.com/a">Blocked</a><a class="result__snippet">s1</a>' +
@@ -1520,6 +1522,7 @@ test("gehri research: koi page na khulay to saaf wajah, andaza nahi", async () =
   const e = env();
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
+    if (String(url).includes("bing.com")) return new Response("blocked", { status: 403 });
     if (String(url).includes("duckduckgo")) {
       return new Response('<a class="result__a" href="https://down.example.com/a">Down</a><a class="result__snippet">s</a>', { status: 200 });
     }
@@ -1679,6 +1682,7 @@ test("background research: khud mauzu, knowledge duniya mein, skill sirf tajweez
   const page = (title, body) => "<html><body><main><h1>" + title + "</h1><p>" + body.repeat(8) + "</p></main></body></html>";
   globalThis.fetch = async (url, opts) => {
     const u = String(url);
+    if (u.includes("bing.com")) return new Response("blocked", { status: 403 });
     if (u.includes("duckduckgo")) {
       return new Response(
         '<a class="result__a" href="https://one.example.com/a">Dost AI</a><a class="result__snippet">s1</a>' +
@@ -1859,6 +1863,7 @@ test("gold rate research + kr continuation + lite search (2026-12-13 04:22)", as
   let brainCalls = 0;
   globalThis.fetch = async (url, opts) => {
     const u = String(url);
+    if (u.includes("bing.com")) return new Response("blocked", { status: 403 });
     if (u.includes("lite.duckduckgo.com")) return new Response(lite, { status: 200 });
     if (u.includes("duckduckgo.com/html")) return new Response("blocked", { status: 302 });
     if (u.includes("gold.pk")) return new Response(
@@ -1925,7 +1930,8 @@ test("gemini grounding: gold rate asal source ke saath, DDG block ho tab bhi", a
       "source link lazmi, brain bhoolay tab bhi");
     assert.doesNotMatch(r.plan.reply, /thodi dair baad/);
     assert.equal(geminiReqs.length, 1);
-    assert.match(geminiReqs[0].u, /models\/gemini-2\.5-flash:generateContent/);
+    assert.match(geminiReqs[0].u, /models\/gemini-3\.5-flash-lite:generateContent/,
+      "purana gemini-2.5-flash naye users ke liye 404 hai, default naya model");
     assert.equal(geminiReqs[0].opts.headers["x-goog-api-key"], "gemini-secret");
     assert.deepEqual(geminiReqs[0].body.tools, [{ google_search: {} }]);
     const prompt = geminiReqs[0].body.contents[0].parts[0].text;
@@ -1938,7 +1944,7 @@ test("gemini grounding: gold rate asal source ke saath, DDG block ho tab bhi", a
   } finally { globalThis.fetch = realFetch; }
 });
 
-test("gemini grounding fail: imandaar wajah, jhoota wada aur invent number nahi", async () => {
+test("search teeno fail (grounding 429 + Bing + DDG): imandaar wajah, jhoota wada aur invent number nahi", async () => {
   const e = env(); e.GEMINI_API_KEY = "gemini-secret";
   const realFetch = globalThis.fetch;
   let brainCalls = 0;
@@ -1946,6 +1952,7 @@ test("gemini grounding fail: imandaar wajah, jhoota wada aur invent number nahi"
     const u = String(url);
     if (u.includes("generativelanguage.googleapis.com"))
       return new Response("quota", { status: 429 });
+    if (u.includes("bing.com")) return new Response("blocked", { status: 403 });
     if (u.includes("duckduckgo")) return new Response("blocked", { status: 403 });
     brainCalls++;
     return Response.json({ choices: [{ message: { content: JSON.stringify({
@@ -1958,6 +1965,8 @@ test("gemini grounding fail: imandaar wajah, jhoota wada aur invent number nahi"
     assert.equal(r.ok, true);
     assert.equal(r.search_provider, null);
     assert.match(r.plan.reply, /quota is waqt khatam hai/);
+    assert.match(r.plan.reply, /Bing RSS aur DuckDuckGo bhi nahi chalay/,
+      "nakami sirf teeno raste fail honay par, wajah mein teeno ka zikr");
     assert.match(r.plan.reply, /verify nahi kar saka/);
     assert.match(r.plan.reply, /Andaza laga kar ghalat number/);
     assert.doesNotMatch(r.plan.reply, /thodi dair baad|999,999|Rs \d/);
@@ -1975,6 +1984,115 @@ test("gemini grounding fail: imandaar wajah, jhoota wada aur invent number nahi"
     const s = await worker.fetch(req("/search?q=gold+rate+Pakistan", { headers: owner }), e);
     assert.equal(s.status, 502);
     assert.equal((await s.json()).gemini_error, "grounding_no_sources");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("bing rss: grounding 429 par gold rate news snippet + source + tareekh ke saath", async () => {
+  const e = env(); e.GEMINI_API_KEY = "gemini-secret";
+  const realFetch = globalThis.fetch;
+  // Asal Bing News RSS jaisi shakal: CDATA, entities, apiclick
+  // redirect link, pubDate, aur duplicate item. Web RSS mein wohi
+  // Dunya link direct bhi hai (dedupe hona chahiye).
+  const newsRss = `<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel><title>Bing News</title>
+<item><title>Gold rate in Pakistan today &amp; per tola update</title>
+<link>https://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3A%2F%2Fdunyanews.tv%2Fen%2FBusiness%2Fgold-rate-pakistan&amp;c=123</link>
+<description><![CDATA[Pakistan mein 24k gold per tola Rs395,536 ho gaya, aaj ka rate ye hai.]]></description>
+<pubDate>Sun, 13 Dec 2026 04:00:00 GMT</pubDate></item>
+<item><title>Duplicate gold khabar</title>
+<link>https://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3A%2F%2Fdunyanews.tv%2Fen%2FBusiness%2Fgold-rate-pakistan&amp;c=456</link>
+<description>duplicate</description>
+<pubDate>Sun, 13 Dec 2026 04:05:00 GMT</pubDate></item>
+</channel></rss>`;
+  const webRss = `<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel><title>Bing</title>
+<item><title>Gold Rates in Pakistan</title>
+<link>https://gold.pk/</link>
+<description>24K gold rate per tola Pakistan &#8212; taaza qeemat</description>
+<pubDate>Sun, 13 Dec 2026 03:00:00 GMT</pubDate></item>
+<item><title>Dunya gold rate</title>
+<link>https://dunyanews.tv/en/Business/gold-rate-pakistan</link>
+<description>web duplicate</description>
+<pubDate>Sun, 13 Dec 2026 03:30:00 GMT</pubDate></item>
+</channel></rss>`;
+  const bingUrls = [], brainPrompts = [];
+  let ddgCalls = 0, geminiCalls = 0;
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes("generativelanguage.googleapis.com")) {
+      geminiCalls++;
+      assert.match(u, /models\/gemini-3\.5-flash-lite:generateContent/);
+      return new Response("RESOURCE_EXHAUSTED", { status: 429 });
+    }
+    if (u.includes("bing.com/news/search")) {
+      bingUrls.push(u);
+      assert.match(opts.headers["User-Agent"], /Mozilla/);
+      return new Response(newsRss, { status: 200,
+        headers: { "content-type": "application/rss+xml" } });
+    }
+    if (u.includes("bing.com/search")) {
+      bingUrls.push(u);
+      return new Response(webRss, { status: 200,
+        headers: { "content-type": "application/rss+xml" } });
+    }
+    if (u.includes("duckduckgo")) {
+      ddgCalls++;
+      return new Response("bot-block", { status: 202 });
+    }
+    if (u.includes("dunyanews.tv")) return new Response(
+      "<html><body><main><h1>Gold rate Pakistan</h1><p>" +
+      "Pakistan mein 24k gold per tola Rs395,536 hai aaj. ".repeat(10) +
+      "</p></main></body></html>",
+      { status: 200, headers: { "content-type": "text/html" } });
+    if (u.includes("gold.pk")) return new Response("blocked", { status: 403 });
+    // Brain: link bhool jaye to bhi Bing source lazmi jurna chahiye.
+    brainPrompts.push(JSON.parse(opts.body).messages.at(-1).content);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      steps: [], reply: "Yaar 13 December 2026 ko Pakistan mein 24k gold per tola Rs395,536 hai." }) } }] });
+  };
+  try {
+    // /search: RSS parse, news pehle (qeemat wala sawal), dedupe,
+    // entity decode, apiclick unwrap, tareekh.
+    const s = await (await worker.fetch(
+      req("/search?q=gold+rate+Pakistan+tola", { headers: owner }), e)).json();
+    assert.equal(s.ok, true);
+    assert.equal(s.provider, "bing_rss", "429 aakhri nakami nahi, Bing fallback chala");
+    assert.equal(s.results.length, 2, "duplicate items dedupe hue");
+    assert.equal(s.results[0].url,
+      "https://dunyanews.tv/en/Business/gold-rate-pakistan",
+      "news feed pehle aur apiclick se asal source link");
+    assert.match(s.results[0].title, /today & per tola/, "entity decode");
+    assert.match(s.results[0].snippet, /Rs395,536/, "CDATA snippet mein rate");
+    assert.match(s.results[0].date, /^2026-12-13/, "pubDate parse");
+    assert.equal(s.results[1].url, "https://gold.pk/");
+    assert.ok(bingUrls.some(x => x.includes("format=rss")),
+      "RSS format manga gaya");
+    // Aam (ghair-qeemat) sawal par web feed pehle aati hai.
+    const s2 = await (await worker.fetch(
+      req("/search?q=alpha+beta+features", { headers: owner }), e)).json();
+    assert.equal(s2.provider, "bing_rss");
+    assert.equal(s2.results[0].url, "https://gold.pk/",
+      "aam sawal par web RSS pehle, news baad mein");
+    // /command: research chain grounding 429 -> Bing RSS -> page.
+    const r = await (await worker.fetch(req("/command", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({ command: "gold ka rate batao Pakistan mein" }) }), e)).json();
+    assert.equal(r.ok, true);
+    assert.equal(r.searched, true);
+    assert.equal(r.search_provider, "bing_rss");
+    assert.match(r.plan.reply, /per tola Rs395,536/);
+    assert.match(r.plan.reply,
+      /Source: Gold rate in Pakistan today & per tola update — https:\/\/dunyanews\.tv\//,
+      "Bing source lazmi, brain bhoolay tab bhi");
+    assert.doesNotMatch(r.plan.reply, /thodi dair baad/);
+    assert.equal(ddgCalls, 0, "Bing chal jaye to DDG ki zaroorat nahi");
+    assert.ok(geminiCalls >= 2, "grounding pehle try hua");
+    assert.match(brainPrompts[0], /bing_rss/);
+    assert.match(brainPrompts[0], /Rs395,536/, "asal snippet/page rate brain tak gaya");
+    assert.match(brainPrompts[0], /tareekh: 2026-12-13/, "source tareekh brain tak gayi");
+    assert.match(brainPrompts[0],
+      /\[Source 1\] Gold rate in Pakistan today & per tola update — https:\/\/dunyanews\.tv\//);
+    assert.match(brainPrompts[0], /unit, tareekh aur source lazmi/);
   } finally { globalThis.fetch = realFetch; }
 });
 

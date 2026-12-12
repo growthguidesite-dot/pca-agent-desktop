@@ -50,8 +50,8 @@ var ABILITIES = [
   "pc_health",
   "resume_task",
   // "search_web" is a SERVER-side step only: the Worker runs Gemini
-  // Google Search grounding (DuckDuckGo sirf fallback, woh bot-block
-  // hai) and asks the Brain again with the real results.
+  // Google Search grounding, phir Bing RSS, aakhir mein DuckDuckGo
+  // (woh bot-block hai) and asks the Brain again with the real results.
   // It is stripped from the final plan — the laptop client never sees it.
   "search_web",
   // "research_web" bhi SERVER-side: search ke baad behtareen pages
@@ -2490,7 +2490,9 @@ async function selfReviewWishes(env, force) {
     if (found.ok) searches.push(q + ":\n" +
       (found.answer ? found.answer + "\n" : "") +
       found.results.map((r) =>
-        "- " + r.title + " — " + (r.snippet || r.url)).join("\n"));
+        "- " + r.title + " — " + (r.snippet || r.url) +
+        (r.date ? " (tareekh: " + String(r.date).slice(0, 10) + ")" : "") +
+        " " + r.url).join("\n"));
   }
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST", signal: AbortSignal.timeout(30000),
@@ -2870,8 +2872,9 @@ async function backgroundResearch(env, force) {
               research.answer
             : "") +
           "\n\nAsal sources:\n" + research.sources.map((s, i) =>
-            "[Source " + (i + 1) + "] " + s.title + " " + s.url + "\n" +
-            String(s.text || "").slice(0, 1500)).join("\n\n") }
+            "[Source " + (i + 1) + "] " + s.title + " " + s.url +
+            (s.date ? " (tareekh: " + String(s.date).slice(0, 10) + ")" : "") +
+            "\n" + String(s.text || s.snippet || "").slice(0, 1500)).join("\n\n") }
       ]
     })
   });
@@ -3313,6 +3316,112 @@ async function searchDuckDuckGo(query, limit = 5) {
   return { ok: false, error: "search_unavailable" };
 }
 __name(searchDuckDuckGo, "searchDuckDuckGo");
+// BING RSS SEARCH (2026-12-13 live saboot): Gemini grounding free
+// quota par 429 RESOURCE_EXHAUSTED deta hai aur DuckDuckGo lite 202
+// bot-block page deta hai, lekin Bing web RSS
+// (bing.com/search?format=rss) aur Bing News RSS
+// (bing.com/news/search?format=rss) dono 200 ke saath asal items
+// dete hain; gold rate wala news snippet rate ke saath aaya tha.
+// Is liye grounding ke baad ye asal fallback hai, DDG sab se aakhir.
+// Qeemat/taaza/khabar walay sawal par news feed pehle (taaza tareekh
+// wala snippet aage), baqi sawalon par web feed pehle; dono feeds
+// parallel aati hain aur natija dedupe karke milta hai.
+function bingNewsFirst(query) {
+  return /\b(price|prices|rate|rates|gold|silver|petrol|diesel|dollar|exchange|weather|news|today|latest|current|score|stock|bitcoin|crypto|qeemat|bhao|mausam|khabar|aaj|taaza|sona|chandi)\b/i
+    .test(String(query || ""));
+}
+__name(bingNewsFirst, "bingNewsFirst");
+function decodeXmlText(s) {
+  // CDATA kholo, tags hatao, entities ek hi pass mein decode karo
+  // (double-decode nahi: &amp;#39; asal &#39; hi rahe ga).
+  return String(s || "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos|nbsp);/g,
+      (m, ent) => {
+        if (ent[0] === "#") {
+          const code = ent[1] === "x" || ent[1] === "X"
+            ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+          return Number.isFinite(code) && code > 0 && code < 0x110000
+            ? String.fromCodePoint(code) : m;
+        }
+        return { amp: "&", lt: "<", gt: ">", quot: '"',
+                 apos: "'", nbsp: " " }[ent] || m;
+      })
+    .replace(/\s+/g, " ").trim();
+}
+__name(decodeXmlText, "decodeXmlText");
+function unwrapBingUrl(href) {
+  // Bing News RSS link aksar bing.com/news/apiclick.aspx redirect
+  // hota hai, asal source us ke url param mein hai: source citation
+  // aur page parhnay ke liye wohi asal address chahiye.
+  try {
+    const u = new URL(decodeXmlText(href));
+    if (/(^|\.)bing\.com$/i.test(u.hostname)) {
+      const real = u.searchParams.get("url");
+      if (real && /^https?:\/\//i.test(real)) return real;
+    }
+    return u.href;
+  } catch {
+    return "";
+  }
+}
+__name(unwrapBingUrl, "unwrapBingUrl");
+function parseBingRss(xml) {
+  const results = [];
+  const itemRe = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
+  const tag = (block, name) => {
+    const m = new RegExp("<" + name + "\\b[^>]*>([\\s\\S]*?)</" +
+      name + ">", "i").exec(block);
+    return m ? decodeXmlText(m[1]) : "";
+  };
+  let m;
+  while ((m = itemRe.exec(String(xml || ""))) !== null) {
+    const title = tag(m[1], "title").slice(0, 200);
+    const url = unwrapBingUrl(tag(m[1], "link"));
+    if (!title || !/^https?:\/\//i.test(url)) continue;
+    const rawDate = tag(m[1], "pubDate");
+    const parsed = rawDate ? Date.parse(rawDate) : NaN;
+    results.push({
+      title, url,
+      snippet: tag(m[1], "description").slice(0, 500),
+      date: Number.isFinite(parsed)
+        ? new Date(parsed).toISOString() : rawDate.slice(0, 60)
+    });
+  }
+  return results;
+}
+__name(parseBingRss, "parseBingRss");
+async function searchBingRss(query, limit = 5) {
+  const q = String(query || "").trim().slice(0, 500);
+  if (!q) return { ok: false, error: "search_unavailable" };
+  const news = "https://www.bing.com/news/search?format=rss&q=" +
+    encodeURIComponent(q);
+  const web = "https://www.bing.com/search?format=rss&q=" +
+    encodeURIComponent(q);
+  const feeds = bingNewsFirst(q) ? [news, web] : [web, news];
+  const perFeed = await Promise.all(feeds.map(async (feed) => {
+    try {
+      const res = await fetch(feed, { signal: AbortSignal.timeout(10000),
+        headers: { "User-Agent": DDG_UA,
+          Accept: "application/rss+xml, application/xml, text/xml, */*",
+          "Accept-Language": "en-US,en;q=0.9" } });
+      if (!res.ok) return [];
+      return parseBingRss((await res.text()).slice(0, 1e6));
+    } catch { return []; }
+  }));
+  const seen = new Set(), results = [];
+  for (const item of perFeed.flat()) {
+    const key = item.url.replace(/\/+$/, "").toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    results.push(item);
+    if (results.length >= Math.max(1, Math.min(10, limit))) break;
+  }
+  if (!results.length) return { ok: false, error: "bing_unavailable" };
+  return { ok: true, results };
+}
+__name(searchBingRss, "searchBingRss");
 // GEHRI WEB RESEARCH: search ke baad behtareen pages khol kar asal
 // text parho, muqabla karo, jawab source links ke saath. Page
 // fail/block ho to saaf batao aur doosra source try karo. Hadd:
@@ -3382,11 +3491,15 @@ async function fetchResearchPage(result) {
     return { ok: false, url: result.url, error: "page par parhnay wala text nahi mila" };
   }
   return { ok: true, title: result.title, url: res.url || result.url,
-           snippet: result.snippet || "", text };
+           snippet: result.snippet || "", date: result.date || "", text };
 }
 __name(fetchResearchPage, "fetchResearchPage");
-async function deepResearch(query) {
-  const found = await searchDuckDuckGo(query, 8);
+async function deepResearch(query, prefetched = null) {
+  // prefetched: Bing RSS ke results diye jayen to wohi pages parhay
+  // jatay hain, warna purana DDG search wala rasta.
+  const found = prefetched
+    ? { ok: prefetched.length > 0, results: prefetched }
+    : await searchDuckDuckGo(query, 8);
   if (!found.ok) return { ok: false, sources: [], failures: [],
                            error: "search_unavailable" };
   const sources = [], failures = [];
@@ -3400,21 +3513,25 @@ async function deepResearch(query) {
            searched: found.results.length };
 }
 __name(deepResearch, "deepResearch");
-// ASAL WEB SEARCH (2026-12-13 live fail ki wajah): DuckDuckGo HTML/lite
-// scraping datacenter IP se bot-block hai — live check mein lite ne
-// pehle 202 (anomaly page, zero results), phir 403 diya aur html wala
-// rasta 302 ke baad hang ho gaya. Is liye primary rasta ab Gemini
-// generateContent + google_search grounding hai, usi GEMINI_API_KEY
-// secret se jo Live token aur vision ke liye pehle se Worker par hai.
-// Jawab sirf tab "verified" mana jata hai jab groundingMetadata mein
-// asal source chunks hon; source ke baghair model ki purani yaad wala
-// jawab rate/qeemat ke tor par kabhi nahi diya jata. DDG sirf fallback.
+// ASAL WEB SEARCH (2026-12-13 live fail ki wajahen): DuckDuckGo
+// HTML/lite scraping datacenter IP se bot-block hai (lite 202 anomaly
+// page, html 403/hang). Gemini grounding primary hai, usi
+// GEMINI_API_KEY secret se jo Live token aur vision ke liye pehle se
+// Worker par hai, lekin live check mein gemini-2.5-flash naye users
+// ke liye 404 (no longer available) diya aur naye models
+// (gemini-3.5-flash-lite waghera) par google_search grounding free
+// quota khatam honay par 429 RESOURCE_EXHAUSTED deta hai. Is liye
+// default model gemini-3.5-flash-lite hai aur 429 (ya koi bhi
+// grounding fail) aakhri nakami nahi: chain Bing RSS, phir DDG par
+// jati hai, imandaar nakami sirf jab teeno fail hon. Jawab sirf tab
+// "verified" mana jata hai jab groundingMetadata mein asal source
+// chunks hon; source ke baghair model ki purani yaad wala jawab
+// rate/qeemat ke tor par kabhi nahi diya jata.
 async function geminiGroundedSearch(env, query) {
   const q = String(query || "").trim().slice(0, 500);
   if (!q) return { ok: false, error: "empty_query" };
   if (!env.GEMINI_API_KEY) return { ok: false, error: "gemini_key_missing" };
-  const model = env.GEMINI_SEARCH_MODEL || env.GEMINI_VISION_MODEL ||
-    "gemini-2.5-flash";
+  const model = env.GEMINI_SEARCH_MODEL || "gemini-3.5-flash-lite";
   let res;
   try {
     res = await fetch(
@@ -3469,14 +3586,19 @@ async function geminiGroundedSearch(env, query) {
            queries: (meta.webSearchQueries || []).map(String).slice(0, 5) };
 }
 __name(geminiGroundedSearch, "geminiGroundedSearch");
-// search_web wala rasta: Gemini grounding pehle, DDG fallback.
+// search_web wala rasta: Gemini grounding pehle (key + quota ho to),
+// 429/fail par Bing RSS, aakhir mein DDG. Nakami sirf teeno fail par.
 async function searchWeb(env, query, limit = 5) {
   const g = await geminiGroundedSearch(env, query)
     .catch(() => ({ ok: false, error: "gemini_network" }));
   if (g.ok) return { ok: true, provider: g.provider, answer: g.text,
     queries: g.queries,
     results: g.sources.slice(0, Math.max(1, Math.min(10, limit)))
-      .map((s) => ({ title: s.title, url: s.url, snippet: "" })) };
+      .map((s) => ({ title: s.title, url: s.url, snippet: "", date: "" })) };
+  const bing = await searchBingRss(query, limit)
+    .catch(() => ({ ok: false }));
+  if (bing.ok) return { ok: true, provider: "bing_rss", answer: "",
+                        results: bing.results, gemini_error: g.error };
   const ddg = await searchDuckDuckGo(query, limit)
     .catch(() => ({ ok: false }));
   if (ddg.ok) return { ok: true, provider: "duckduckgo", answer: "",
@@ -3485,14 +3607,31 @@ async function searchWeb(env, query, limit = 5) {
 }
 __name(searchWeb, "searchWeb");
 // research_web / gehri research wala rasta: Gemini grounding pehle
-// (jawab + asal sources), na chale to DDG search + pages parhna.
+// (jawab + asal sources), 429/fail par Bing RSS ke pages parhna,
+// woh bhi na chale to DDG search + pages parhna. Bing pages na
+// khulay lekin RSS snippet mein asal baat (masalan rate) ho to
+// snippet sources hi saboot hain, nakami ka jhoota dawa nahi.
 async function webResearch(env, query) {
   const g = await geminiGroundedSearch(env, query)
     .catch(() => ({ ok: false, error: "gemini_network" }));
   if (g.ok) return { ok: true, provider: g.provider, answer: g.text,
     queries: g.queries, failures: [],
     sources: g.sources.map((s) => ({ title: s.title, url: s.url,
-                                     snippet: "", text: "" })) };
+                                     snippet: "", date: "", text: "" })) };
+  const bing = await searchBingRss(query, 8)
+    .catch(() => ({ ok: false }));
+  if (bing.ok) {
+    const deep = await deepResearch(query, bing.results)
+      .catch(() => ({ ok: false, sources: [], failures: [] }));
+    if (deep.ok) return { ...deep, provider: "bing_rss", answer: "",
+                          gemini_error: g.error };
+    return { ok: true, provider: "bing_rss", answer: "",
+             gemini_error: g.error, failures: deep.failures || [],
+             searched: bing.results.length,
+             sources: bing.results.slice(0, 5).map((r) => ({
+               title: r.title, url: r.url, snippet: r.snippet,
+               date: r.date, text: "" })) };
+  }
   const ddg = await deepResearch(query)
     .catch(() => ({ ok: false, sources: [], failures: [] }));
   if (ddg.ok) return { ...ddg, provider: "duckduckgo", answer: "",
@@ -3501,19 +3640,21 @@ async function webResearch(env, query) {
            error: "search_unavailable", gemini_error: g.error };
 }
 __name(webResearch, "webResearch");
-// Search bilkul fail ho to dost lehje mein asal wajah, jhoota wada
-// kabhi nahi: wajah jo hai wohi, aur andaza na lagane ki saaf baat.
+// Search bilkul fail ho (grounding, Bing RSS aur DDG teeno) to dost
+// lehje mein asal wajah, jhoota wada kabhi nahi: wajah jo hai wohi,
+// aur andaza na lagane ki saaf baat. Ye sirf tab bulta hai jab asal
+// mein teeno raste fail ho chukay hon.
 function searchFailureReply(geminiError) {
   const wajah = geminiError === "gemini_quota"
-    ? "web search ki Gemini quota is waqt khatam hai"
+    ? "web search ki Gemini quota is waqt khatam hai aur Bing RSS aur DuckDuckGo bhi nahi chalay"
     : geminiError === "gemini_key_missing"
-    ? "search ki Gemini key Worker par set nahi hai"
+    ? "search ki Gemini key Worker par set nahi hai aur Bing RSS aur DuckDuckGo bhi nahi chalay"
     : geminiError === "grounding_no_sources"
-    ? "search chala lekin jawab ke saath asal source nahi aaya, is liye verify nahi hua"
+    ? "search chala lekin jawab ke saath asal source nahi aaya, is liye verify nahi hua, aur Bing RSS aur DuckDuckGo bhi nahi chalay"
     : /^gemini_http_\d+$/.test(String(geminiError || ""))
     ? "Gemini search ne HTTP " + String(geminiError).slice(12) +
-      " se mana kar diya aur DuckDuckGo bhi bot-block hai"
-    : "dono search raste is waqt fail hain (Gemini grounding bhi nahi chala aur DuckDuckGo bot-block hai)";
+      " se mana kar diya aur Bing RSS aur DuckDuckGo bhi nahi chalay"
+    : "teeno search raste is waqt fail hain (Gemini grounding, Bing RSS aur DuckDuckGo)";
   return "Yaar sach bataun, " + wajah + ", is liye ye maloomat verify " +
     "nahi kar saka. Andaza laga kar ghalat number ya khabar nahi " +
     "dunga, ye meri kami hai aur chhupaunga nahi. Jab search asal " +
@@ -3670,16 +3811,25 @@ async function runPlanWithSearch(env, command, memories, personaId, state) {
       if (research.sources.length) {
         webSuccess = true;
         searchProvider = research.provider || searchProvider;
+        // Sources har provider (grounding/Bing RSS/DDG) ke lazmi
+        // hain: Brain link bhoolay to neeche khud jor diye jatay hain.
+        groundedSources = research.sources;
+        const srcLine = (src, i) => `[Source ${i + 1}] ${src.title} — ${src.url}` +
+          (src.date ? ` (tareekh: ${String(src.date).slice(0, 10)})` : "");
         if (research.answer) {
           groundedAnswer = research.answer;
-          groundedSources = research.sources;
           collected.push(`Gehri research "${st.detail || command}" — Gemini Google Search grounding se asal jawab aur ${research.sources.length} sources:\nJawab: ${research.answer}\nSources:\n` +
-            research.sources.map((src, i) =>
-              `[Source ${i + 1}] ${src.title} — ${src.url}`).join("\n"));
+            research.sources.map(srcLine).join("\n"));
         } else {
-          collected.push(`Gehri research "${st.detail || command}" — ${research.sources.length} pages asal mein parhay gaye:\n` +
+          const readCount = research.sources.filter((s) => s.text).length;
+          collected.push(`Gehri research "${st.detail || command}" (${research.provider || "web"}) — ${research.sources.length} sources, ${readCount} pages asal mein parhay gaye:\n` +
             research.sources.map((src, i) =>
-              `[Source ${i + 1}] ${src.title} — ${src.url}\n${src.text}`).join("\n\n") +
+              srcLine(src, i) +
+              (src.snippet ? `\nSnippet: ${src.snippet}` : "") +
+              (src.text ? `\n${src.text}` : "")).join("\n\n") +
+            (readCount < research.sources.length
+              ? "\n\nKuch sources sirf search snippet hain (page nahi khula): sirf snippet mein likhi baat batao, usay page parha hua na kaho, tareekh ke saath batao."
+              : "") +
             (research.failures.length
               ? "\n\nJo pages nahi khulay (saaf batao, in par dawa na karo):\n" +
                 research.failures.map((f) => `- ${f.url}: ${f.error}`).join("\n")
@@ -3701,18 +3851,17 @@ async function runPlanWithSearch(env, command, memories, personaId, state) {
       if (found.ok) {
         webSuccess = true;
         searchProvider = found.provider || searchProvider;
-        if (found.answer) {
-          groundedAnswer = found.answer;
-          groundedSources = found.results;
-        }
+        groundedSources = found.results;
+        if (found.answer) groundedAnswer = found.answer;
         collected.push(`Search "${st.detail || command}" (${found.provider}):\n` +
           (found.answer ? "Jawab: " + found.answer + "\nSources:\n" : "") +
           found.results.map(
-            (r, i) => `${i + 1}. ${r.title} \u2014 ${r.url}` +
+            (r, i) => `[Source ${i + 1}] ${r.title} \u2014 ${r.url}` +
+              (r.date ? ` (tareekh: ${String(r.date).slice(0, 10)})` : "") +
               (r.snippet ? `\n   ${r.snippet}` : "")
           ).join("\n"));
       } else {
-        collected.push(`Search "${st.detail || command}": unavailable (Gemini: ${found.gemini_error || "fail"}, DuckDuckGo bot-block). Owner ko asal wajah saaf batao, andaza na lagao, jhoota wada na karo.`);
+        collected.push(`Search "${st.detail || command}": unavailable (Gemini: ${found.gemini_error || "fail"}, Bing RSS aur DuckDuckGo bhi fail). Owner ko asal wajah saaf batao, andaza na lagao, jhoota wada na karo.`);
       }
     }
   }
