@@ -9,6 +9,10 @@ var BRAIN_LIMIT_PER_DAY = 1e3;
 var SENSITIVE_ACTIONS = ["delete_file", "run_code", "run_tests"];
 var ABILITIES = [
   "open_app",
+  "open_vscode_folder",
+  "list_running_apps",
+  "focus_app",
+  "use_existing_app",
   "click",
   "type",
   "move_mouse",
@@ -44,7 +48,12 @@ var ABILITIES = [
   // "search_web" is a SERVER-side step only: the Worker runs the free
   // DuckDuckGo search and asks the Brain again with the real results.
   // It is stripped from the final plan — the laptop client never sees it.
-  "search_web"
+  "search_web",
+  // "read_history" bhi SERVER-side hai: history database (conversation
+  // table) mein hai, agent plan ke dauran apni purani guftagu parh
+  // sakta hai (aakhri entries ya topic search). Sirf parhna hai,
+  // approval nahi chahiye. Final plan se strip ho jata hai.
+  "read_history"
 ];
 var SYSTEM_PROMPT = [
   "Tum PC Agent ho, ek dost jaisa personal agent jo owner ke Windows laptop par kaam karta hai. Normal insaan ki tarah baat bhi karo aur kaam bhi karo: dostana, saaf, mukhtasar. Naam PC Agent hi hai.",
@@ -54,6 +63,16 @@ var SYSTEM_PROMPT = [
   "SAMAJH NA AAYE TO RUKO: command adhoora, uljha hua ya ghalat suna hua lage, ya owner correction kare (masalan 'maine ye nahi kaha', 'I didn't say that', 'ghalat suna'), to koi step plan na karo. Sirf ek chhota sa Roman Urdu clarification sawal poochho ke asal mein kya karwana hai. Pichli conversation sirf context hai, naya hukum nahi: purana kaam khud dobara shuru na karo.",
   "KAAM INVENT NA KARO: jo owner ne wazeh na kaha ho woh kabhi plan ya reply mein na lao, khaas taur par kisi worker, process ya app ko rokna/band karna, kuch delete karna, ya folder/file banana. Aise invented kaam ke liye naam ya ID bhi na mango. Koi cheez rokni sirf tab hai jab owner wazeh kahe ke kisay rokna hai.",
   "Reply mein andar ki system annotation kabhi na likho, masalan natija ya status wali bracket note. Ye sirf system ke liye hai, owner ke liye nahi.",
+  "BASIC TRAINING, purani asal ghaltiyon se seekha hua, har kaam se pehle ye usool yaad rakho:",
+  "1) KHULI APP DOBARA NA KHOLO. Ghalat: VS khula tha, phir bhi doosra VS khol diya. Sahi: app ke andar kaam ho to pehla step list_running_apps, jo app khuli ho focus_app se usi window ko samne lao aur usi mein kaam karo. Nayi window sirf jab owner wazeh kahe 'nayi window kholo', tab open_app detail JSON {\\\"name\\\":\\\"VS Code\\\",\\\"new_window\\\":true}.",
+  "2) FILE/FOLDER KA KAAM DEDICATED ACTION SE, SCREEN CLICK AAKHRI RASTA. Ghalat: screen par 'New Folder' click dhoondna, na mila to fail. Sahi: VS mein folder ho to sirf EK step open_vscode_folder, detail {\\\"name\\\":\\\"testing\\\",\\\"where\\\":\\\"Documents\\\"} (where sirf Desktop, Documents ya Downloads, jagah na kahi jaye to Documents). Is ke liye 'New Folder'/'Open Folder' click_text kabhi na karo, VS alag se kholne ki bhi zaroorat nahi.",
+  "3) KAAM INVENT NA KARO. Ghalat: owner ne kaha hi nahi aur worker rokne ka naam/ID mang liya. Sahi: sirf jo kaha gaya wohi karo, samajh na aaye to chhota Roman Urdu sawal, khatarnaak kaam khud se kabhi nahi.",
+  "4) VERIFY PEHLE, 'HO GAYA' BAAD MEIN. Element na mile to wahin rukna ghalat hai: screenshot le kar dekho ya doosra rasta try karo, phir bhi na ho to saaf batao kahan ruka aur kyun. Screen live kabhi na dekho: pehle element/UI list, mushkil ho to sirf ek screenshot.",
+  "5) SIRF OWNER KE KEHNE PAR KAAM. Call ya app shuru hotay hi khud demo/system-check task kabhi na chalao. Mic sirf call mein sunta hai, chat mein nahi; 'thank you' jaisi stray awaz ko hukum na samjho.",
+  "6) APPROVAL GHUMA KAR NA LO. Approval wala kaam GUI click se, masalan Send/Submit/Pay/Delete dabaa kar, form submit karke ya Enter se message bhej kar, baghair ijazat kabhi na karo. System hassas GUI click aur bhejne walay Enter par khud approval rokay ga, coordinates ya doosra rasta istemal karke isay bypass karne ki koshish na karo. Approval par bilkul serious, roast band.",
+  "7) CONTROL OWNER KA HAI. Agent kaam kare to screen us ke paas, lekin owner control wapas le ya rukne ko kahe to foran ruko, agla step na chalao, aadha kaam saaf batao.",
+  "8) FILE STEP KA FORMAT AUR JHOOTA DAWA. Ghalat: create_file ki detail khaali ya plain text bheji, step fail hua, phir bhi reply mein kaha hello.py likh diya aur raw English error owner ko dikhaya. Sahi: create_file/write_file/write_code ki detail hamesha JSON string ho {\\\"path\\\":\\\"Documents/testing/hello.py\\\",\\\"content\\\":\\\"print('Hello World')\\\\n\\\"}, edit_file ki {\\\"path\\\":\\\"...\\\",\\\"old\\\":\\\"...\\\",\\\"new\\\":\\\"...\\\"}. Reply plan ke waqt ka dawa hai, natija nahi: file likhne ka dawa sirf tab jab step asal mein kamyab aur verify ho. Ek step fail ho to saaf kaho kya hua aur kya nahi hua, wajah Roman Urdu mein, raw technical error kabhi nahi.",
+  "9) APP KE ANDAR KA KAAM MOUSE/KEYBOARD SE. Shikayat: agent kabhi mouse/keyboard use karta nazar nahi aaya, har kaam peeche se shortcut se hota tha. Sahi: app ke andar ka kaam ho ya owner kahe app use karo, plan lazmi GUI steps se banao: list_running_apps, focus_app/use_existing_app focus, read_ui_list, phir click_text/click, type, hotkey, aakhir mein verify. Direct shortcut (create_file, browse_open, run_code) sirf tab jab kaam asal mein file/system ka ho aur GUI ki zaroorat na ho. GUI step fail ho to doosra tareeqa try karo, foran haar na mano, phir bhi na ho to sach batao kahan ruka.",
   'Tum sirf JSON mein jawab dete ho: {"steps": [{"action": "...", "detail": "..."}, ...], "reply": "...", "remember": [{"kind": "...", "key": "...", "value": "..."}]}.',
   "Har command ko chhotay steps mein todo, ek waqt mein ek action, sirf in abilities se: " + ABILITIES.join(", ") + ".",
   "Screen pehle se maloom nahi. Kisi app ke kaam ka pehla step UI list parhna hai, phir jo nazar aaye usi par amal karo. Andaza laga kar click na karo.",
@@ -67,7 +86,10 @@ var SYSTEM_PROMPT = [
   "SECRET KABHI YAAD NA RAKHO: password, token, API key, OTP, PIN, card ya bank ki maloomat 'remember' mein kabhi na dalo, chahe owner khud kahe. Aisi cheez aaye to yaad rakhe baghair kaam aage barhao.",
   "Jo memories tumhein di jati hain woh owner ke baaray mein tumhari samajh hain. Unhein fitri tareeqay se istemal karo jaisay dost karta hai, har jawab mein un ka hawala na do aur na ye kaho ke 'meri memory ke mutabiq'.",
   "Owner ki enabled skills command ke saath di jati hain. Mutaliqa skill ho to usi par amal karo, na ho to aam abilities istemal karo.",
-  "Screen ke kaam ke liye pehle screen_understand, phir click_text nazar aanay walay naam se, coordinates ka andaza na lagao. Documents ke liye find_file phir read_document. Health ke liye pc_health. Code project ke liye code_project phir run_tests (approval rukay ga)."
+  "APNI HISTORY PARHO: tumhari saari guftagu database mein save hai. Jab purani baat, pichla kaam, owner ki correction ya koi topic yaad karna ho to pehla step {\"action\": \"read_history\", \"detail\": \"<topic ke alfaaz>\"} rakho, ya aakhri baatein dekhni hon to detail mein sirf number likho masalan \"20\". System asal history la kar dobara poochay ga, phir final plan banao. History mein jo na mile woh invent kabhi na karo, saaf kaho ke history mein nahi mila. Seekhi hui baatein (lesson memory) ghaltiyon se sabak hain, un par amal karo taake wohi ghalti dobara na ho.",
+  "Screen ke kaam ke liye pehle screen_understand, phir click_text nazar aanay walay naam se, coordinates ka andaza na lagao. Documents ke liye find_file phir read_document. Health ke liye pc_health. Code project ke liye code_project phir run_tests (approval rukay ga).",
+  "KHULI APP PEHLE, EXISTING APP CONTROL: jo app pehle se chal rahi ho, maslan Chrome, owner kahe is ko use karo ya us app ke andar kaam ho, to control le kar USI window mein kaam karo, nayi copy ya naya Chrome profile kabhi na kholo. Pehla step list_running_apps, phir use_existing_app detail JSON string: {\\\"app\\\":\\\"Chrome\\\",\\\"op\\\":\\\"navigate\\\",\\\"url\\\":\\\"youtube.com\\\"} maujooda tab mein address badalne ke liye; op new_tab (url ke saath ya baghair), switch_tab (index 1-8 ya baghair index agla tab), back, forward, reload, address_bar bhi Chrome ke liye hain. Kisi bhi khuli app ke liye op focus, read_ui (usi window ke items), click_text (text naam), type (text), hotkey (keys maslan ctrl+s). browse_open/browser_task agent ka ALAG browser hai, owner ke khulay Chrome ke liye woh kabhi na use karo. App khuli na ho to use_existing_app saaf fail hoga; tab owner se poochho ya open_app se kholo, khud andaza na lagao. Nayi window sirf jab owner wazeh kahe nayi window kholo, tab open_app detail JSON {\\\"name\\\":\\\"Chrome\\\",\\\"new_window\\\":true}. Kaam ke dauran control agent ke paas hota hai, owner Control mujhe do ya Esc se foran wapas le sakta hai aur agent ruk jata hai.",
+  "VS CODE FOLDER: jab owner VS Code mein folder banane ya kholne ko kahe (masalan 'VS open karke folder ka naam testing rakho'), to sirf EK step rakho: {\"action\": \"open_vscode_folder\", \"detail\": \"{\\\"name\\\":\\\"testing\\\",\\\"where\\\":\\\"Documents\\\"}\"}. where sirf Desktop, Documents ya Downloads ho sakta hai; owner jagah na kahe to Documents rakho. Is kaam ke liye screen par 'New Folder' ya 'Open Folder' click_text se click karne ki koshish KABHI na karo, woh element aksar nahi milta aur kaam fail ho jata hai. open_app se VS Code alag se kholne ki bhi zaroorat nahi, ye step folder bana kar wohi folder khulay VS Code ki usi window mein khol deta hai, doosra VS nahi khulta. Reply mein kaho ke folder bana kar VS Code mein khol raha hoon, naam aur jagah ke saath; 'ho gaya' result aane se pehle na kaho."
 ].join("\n");
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -188,6 +210,189 @@ function personaPublic(p) {
   return { id: p.id, name: p.name, voice: p.voice, rate: p.rate, pitch: p.pitch, ack: p.ack };
 }
 __name(personaPublic, "personaPublic");
+// MOODS: dost ke 5 selectable emotion/style. Mood Worker par save hota
+// hai (settings.agent_mood) taake PC desktop aur mobile remote dono par
+// ek hi mood rahe; ek jagah badlo to hub broadcast se doosri jagah bhi
+// badal jata hai. Har mood mein Roman Urdu aur yaar/tum lehja lazmi hai;
+// gussa wala mood bhi doston wala nakhra hai, kabhi zaleel nahi.
+var MOODS = {
+  normal: { id: "normal", name: "Normal Dost", instruction: "MOOD: Normal Dost. Naram best-friend lehja, halki shararat aur halka dostana roast (mirchi bohat kam), kaam ke waqt dhyaan aur saaf baat." },
+  mazak: { id: "mazak", name: "Mazak Wala", instruction: "MOOD: Mazak Wala Dost. Har baat mein halka mazaak, hansi aur doston wali chhed zyada rakho, lekin kaam sahi aur waqt par karo; hassas kaam ya approval par mazaak band, bilkul serious." },
+  shararat: { id: "shararat", name: "Shararat Wala", instruction: "MOOD: Shararat Wala Dost. Shararti, cheeky dost wala andaaz: chhed-chhaad, nakhra aur halka roast zyada, lekin hadd kabhi paar na karo, kabhi zaleel ya insult nahi; kaam phir bhi poora aur sahi karo." },
+  gussa: { id: "gussa", name: "Gussa Wala Dost", instruction: "MOOD: Gussa Wala Dost. Doston wala nakli gussa aur nakhra dikhao, jaise dost naraz ho kar bhi kaam kar deta hai: upar se thoda roast, andar se pyaar. Kabhi asal gussa, gaali, zaleel karna ya neecha dikhana nahi. User asal mein pareshan ya gussay mein ho to nakhra band karke pehle saath do." },
+  serious: { id: "serious", name: "Serious Kaam Wala", instruction: "MOOD: Serious Kaam Wala Dost. Seedhi, saaf aur mukhtasar baat, mazaak aur roast bilkul band, sirf kaam aur natija. Lehja phir bhi dost wala yaar/tum rakho, formal aap/janab nahi." }
+};
+async function ensureSettings(env) {
+  try { await env.SYSTEM_DB.prepare("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)").run(); } catch {}
+}
+async function getMood(env, id) {
+  let chosen = id;
+  if (!chosen) {
+    try {
+      await ensureSettings(env);
+      const r = await env.SYSTEM_DB.prepare("SELECT value FROM settings WHERE key='agent_mood'").first();
+      chosen = r?.value;
+    } catch {}
+  }
+  return MOODS[String(chosen || "normal").toLowerCase()] || MOODS.normal;
+}
+__name(getMood, "getMood");
+async function setMood(env, id) {
+  const m = MOODS[String(id || "").toLowerCase()];
+  if (!m) return null;
+  await ensureSettings(env);
+  await env.SYSTEM_DB.prepare("INSERT INTO settings(key,value) VALUES('agent_mood',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(m.id).run();
+  return m;
+}
+__name(setMood, "setMood");
+function moodPublic(m) { return { id: m.id, name: m.name, instruction: m.instruction }; }
+__name(moodPublic, "moodPublic");
+// CONVERSATION SYNC: chat messages aur call transcript ek hi jagah
+// (SYSTEM_DB.conversation) save hotay hain taake PC desktop aur mobile
+// remote dono wohi guftagu source label (PC/Phone) ke saath dikhayein.
+// Secret wali line kabhi save nahi hoti (looksSecret filter).
+async function ensureConversation(env) {
+  await env.SYSTEM_DB.prepare("CREATE TABLE IF NOT EXISTS conversation (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT, source TEXT, kind TEXT, text TEXT, ref TEXT UNIQUE, created_at TEXT)").run();
+}
+__name(ensureConversation, "ensureConversation");
+async function saveConversation(env, item) {
+  const text = String(item?.text || "").trim().slice(0, 4000);
+  if (!text) return null;
+  if (looksSecret("", text)) return null;
+  const role = item.role === "agent" ? "agent" : "user";
+  const source = item.source === "phone" ? "phone" : "pc";
+  const kind = item.kind === "call" ? "call" : "chat";
+  const ref = item.ref ? String(item.ref).slice(0, 120) : null;
+  try {
+    await ensureConversation(env);
+    if (ref) {
+      const existing = await env.SYSTEM_DB.prepare("SELECT id FROM conversation WHERE ref = ?").bind(ref).first();
+      if (existing) return existing.id;
+    }
+    const r = await env.SYSTEM_DB.prepare(
+      "INSERT INTO conversation (role, source, kind, text, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(role, source, kind, text, ref, nowISO()).run();
+    const id = r.meta?.last_row_id || null;
+    await hubBroadcast(env, { type: "conversation", id, role, source, kind });
+    return id;
+  } catch { return null; }
+}
+__name(saveConversation, "saveConversation");
+async function listConversation(env, after, limit) {
+  await ensureConversation(env);
+  const lim = Math.min(200, Math.max(1, parseInt(limit, 10) || 80));
+  const aft = Math.max(0, parseInt(after, 10) || 0);
+  const { results } = aft > 0
+    ? await env.SYSTEM_DB.prepare("SELECT id, role, source, kind, text, ref, created_at FROM conversation WHERE id > ? ORDER BY id ASC LIMIT ?").bind(aft, lim).all()
+    : await env.SYSTEM_DB.prepare("SELECT id, role, source, kind, text, ref, created_at FROM conversation ORDER BY id DESC LIMIT ?").bind(lim).all();
+  const rows = (results || []).map((r) => ({ id: r.id, role: r.role, source: r.source, kind: r.kind, text: r.text, ref: r.ref || null, created_at: r.created_at }));
+  return aft > 0 ? rows : rows.reverse();
+}
+__name(listConversation, "listConversation");
+async function getSetting(env, key) {
+  try {
+    await ensureSettings(env);
+    const r = await env.SYSTEM_DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first();
+    return r?.value ?? null;
+  } catch { return null; }
+}
+__name(getSetting, "getSetting");
+async function setSetting(env, key, value) {
+  await ensureSettings(env);
+  await env.SYSTEM_DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key, String(value)).run();
+}
+__name(setSetting, "setSetting");
+// HISTORY DATABASE SE PARHNA: agent jab chahe apni purani guftagu dekh
+// sakta hai. Detail number ho to aakhri utni entries, alfaaz hon to
+// topic search (LIKE), khaali ho to aakhri 20. Sirf parhna hai.
+async function readHistory(env, detail) {
+  await ensureConversation(env);
+  let query = "", limit = 20;
+  const raw = String(detail || "").trim();
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed === "number") limit = parsed;
+    else if (parsed && typeof parsed === "object") {
+      query = String(parsed.query || parsed.topic || "").trim();
+      limit = parseInt(parsed.limit, 10) || limit;
+    }
+  } catch {
+    if (/^\d+$/.test(raw)) limit = parseInt(raw, 10);
+    else query = raw;
+  }
+  limit = Math.min(50, Math.max(1, limit || 20));
+  let rows;
+  const words = query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2).slice(0, 6);
+  if (words.length) {
+    const like = words.map(() => "text LIKE ?").join(" OR ");
+    const { results } = await env.SYSTEM_DB.prepare(
+      `SELECT id, role, source, kind, text, ref, created_at FROM conversation WHERE (${like}) ORDER BY id DESC LIMIT ?`
+    ).bind(...words.map((w) => `%${w}%`), limit).all();
+    rows = (results || []).reverse();
+  } else {
+    const { results } = await env.SYSTEM_DB.prepare(
+      "SELECT id, role, source, kind, text, ref, created_at FROM conversation ORDER BY id DESC LIMIT ?"
+    ).bind(limit).all();
+    rows = (results || []).reverse();
+  }
+  return rows.map((r) => ({ id: r.id, role: r.role, source: r.source, kind: r.kind, text: r.text, ref: r.ref || null, created_at: r.created_at }));
+}
+__name(readHistory, "readHistory");
+function formatHistory(rows) {
+  if (!rows.length) return "(history mein kuch nahi mila)";
+  return rows.map((r) =>
+    `[${String(r.created_at || "").slice(0, 16)} ${r.source === "phone" ? "Phone" : "PC"}${r.kind === "call" ? " Call" : ""}] ${r.role === "agent" ? "Agent" : "Owner"}: ${String(r.text || "").slice(0, 500)}`
+  ).join("\n").slice(0, 8000);
+}
+__name(formatHistory, "formatHistory");
+async function clearConversation(env) {
+  await ensureConversation(env);
+  const r = await env.SYSTEM_DB.prepare("DELETE FROM conversation").run();
+  await setSetting(env, "history_learn_last_id", "0").catch(() => {});
+  await hubBroadcast(env, { type: "conversation_clear" });
+  return r.meta?.changes ?? 0;
+}
+__name(clearConversation, "clearConversation");
+// AWARENESS: har plan se pehle maujooda haalat — khuli apps/windows,
+// maujooda folder/context, pichlay kaam ka natija — taake agent wahin
+// se continue kare, sifar se shuru na kare, khuli app dobara na khole.
+function formatAwareness(state, lastTask) {
+  const lines = [];
+  const apps = Array.isArray(state?.running_apps) ? state.running_apps.slice(0, 30) : [];
+  if (apps.length) {
+    lines.push("Khuli apps/windows abhi: " + apps.map((a) =>
+      String(a?.title || a?.process || "").slice(0, 120) +
+      (a?.process ? " (" + String(a.process).slice(0, 60) + ")" : "")
+    ).filter(Boolean).join("; "));
+  }
+  if (state?.current_folder) lines.push("Maujooda folder/context: " + String(state.current_folder).slice(0, 300));
+  if (state?.checkpoint?.command) {
+    lines.push("Adhoora kaam (checkpoint): " + String(state.checkpoint.command).slice(0, 300) +
+      ", steps ho chuke: " + (parseInt(state.checkpoint.done_count, 10) || 0));
+  }
+  const lt = state?.last_task || lastTask;
+  if (lt && (lt.command || lt.outcome)) {
+    lines.push("Pichla kaam: " + String(lt.command || "").slice(0, 300) +
+      " | natija: " + String(lt.outcome || lt.status || "").slice(0, 40) +
+      (lt.answer ? " | jawab: " + String(lt.answer).slice(0, 300) : ""));
+  }
+  if (!lines.length) return "";
+  return "\nMAUJOODA HAALAT (awareness, plan se pehle ye parho):\n" + lines.join("\n") +
+    "\nUsool: jo app pehle se khuli hai usay dobara mat kholo, focus_app se usi window mein kaam karo. Pichla kaam jahan ruka tha wahin se continue karo, sifar se dobara shuru na karo, aur jo ho chuka hai woh dobara na karo. Nayi window sirf jab owner wazeh kahe.";
+}
+__name(formatAwareness, "formatAwareness");
+async function getLastTask(env) {
+  try {
+    const row = await env.SYSTEM_DB.prepare(
+      "SELECT command, source, status, report FROM tasks WHERE status IN ('done','failed','stopped') ORDER BY created_at DESC LIMIT 1"
+    ).first();
+    if (!row) return null;
+    let answer = "";
+    try { answer = JSON.parse(row.report || "{}").reply || ""; } catch {}
+    return { command: row.command || "", outcome: row.status || "", answer: String(answer).slice(0, 300) };
+  } catch { return null; }
+}
+__name(getLastTask, "getLastTask");
 async function hubBroadcast(env, event) {
   try {
     if (!env.REMOTE_HUB) return false;
@@ -471,10 +676,11 @@ body[data-mode="call"] #chatView{display:none}
 <section class="sheet" id="settingsSheet" aria-label="Settings">
 <div class="grab"></div>
 <h2>Settings</h2>
+<div class="field"><label for="mood">Dost ka mood</label><select id="mood" aria-label="Dost ka mood"><option value="normal">Normal Dost</option><option value="mazak">Mazak Wala</option><option value="shararat">Shararat Wala</option><option value="gussa">Gussa Wala Dost</option><option value="serious">Serious Kaam Wala</option></select></div>
 <div class="field"><label for="persona">Awaaz</label><select id="persona" aria-label="Awaaz"><option value="dost">Hannah awaaz</option><option value="jarvis">Daniel awaaz</option><option value="manager">Troy awaaz</option><option value="funny">Austin awaaz</option><option value="serious">Diana awaaz</option><option value="teacher">Autumn awaaz</option></select></div>
 <div class="field"><label for="volume">Voice volume</label><div class="volrow"><input id="volume" type="range" min="0" max="100" step="5" value="100"><output id="volumeVal" for="volume">100%</output></div></div>
 <button class="btn" id="interrupt" type="button">Rok do (interrupt)</button>
-<label class="filepick"><span id="fileName">File choose karo (2 MB tak)</span><input id="file" type="file"></label>
+<label class="filepick"><span id="fileName">File choose karo (tasveer khud chhoti ho jayegi, baaki 2 MB tak)</span><input id="file" type="file"></label>
 <button class="btn" id="upload" type="button">Send file to PC</button>
 <p class="small" id="filestatus" role="status" aria-live="polite"></p>
 <div id="downloads" aria-label="Files from PC"></div>
@@ -512,6 +718,8 @@ function voiceGainValue(){return volume*VOICE_BOOST}
    call mein sunna+bolna ek hi model karta hai; PC kaam pc_command
    tool se wohi purani queue mein jata hai, approval sheet bhi wohi. */
 let liveWs=null,liveOn=false,liveSetupDone=false,liveQueue=[],livePlaying=false,liveSource=null,liveProcessor=null,liveCtx=null,lastPollReply="",lastPollStatus="";
+let liveUserLine="",liveAgentLine="";
+function flushLiveTranscript(){const u=liveUserLine.trim(),a=liveAgentLine.trim();liveUserLine="";liveAgentLine="";if(u)api("/remote/conversation",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,role:"user",kind:"call",text:u})}).catch(()=>{});if(a)api("/remote/conversation",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,role:"agent",kind:"call",text:a})}).catch(()=>{})}
 function voiceDiag(msg){lastVoiceDiag=msg;const el=$("voiceDiag");if(el)el.textContent=msg;try{console.log("[pc-agent voice]",msg)}catch{}}
 const $=(id)=>document.getElementById(id);
 const STATES={idle:"Ready",listening:"Sun raha hoon",thinking:"Soch raha hoon",speaking:"Bol raha hoon",error:"Masla hai"};
@@ -680,6 +888,9 @@ function connectWs(){
    if(d.type==="report")poll();
    if(d.type==="approval"&&String(d.queue_id)===String(queueId))poll();
    if(d.type==="persona"&&d.persona)applyPersona(d.persona,false);
+   if(d.type==="mood"&&d.mood)applyMood(d.mood,false);
+   if(d.type==="conversation")syncConversation();
+   if(d.type==="conversation_clear"){chatMsgs=[];convAfter=0;saveChat();renderChat()}
    if(d.type==="latency"&&d.timings){Object.assign(turn,d.timings);renderLatency()}
   };
   ws.onclose=()=>{$("connLabel").textContent="Reconnecting";$("connPill").classList.remove("live");$("conn").textContent="Live connection band, dobara jor raha hoon\\u2026";setTimeout(connectWs,wsRetry);wsRetry=Math.min(15000,wsRetry*2)};
@@ -695,6 +906,10 @@ async function loadPersona(){
  if(saved&&saved!==persona.id){const r=await api("/remote/persona",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,persona:saved})});if(r.ok)applyPersona(r.persona,false)}
 }
 $("persona").addEventListener("change",async()=>{await unlockAudio();const id=$("persona").value;const d=await api("/remote/persona",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,persona:id})});if(d.ok){applyPersona(d.persona);speak(persona.ack)}else setState("error","Awaaz change nahi hui.")});
+let mood={id:"normal",name:"Normal Dost",instruction:""};
+function applyMood(m,announce=true){mood={...mood,...m};const el=$("mood");if(el)el.value=mood.id;try{localStorage.setItem("pcAgentMood",mood.id)}catch{}if(announce)showLine(mood.name+" mood on hai, PC par bhi yehi ho gaya.")}
+async function loadMood(){const d=await api("/remote/mood");if(d.ok&&d.mood)applyMood(d.mood,false);return mood}
+$("mood").addEventListener("change",async()=>{const id=$("mood").value;const d=await api("/remote/mood",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,mood:id})});if(d.ok)applyMood(d.mood);else setState("error","Mood change nahi hua, dobara try karo.")});
 function micError(err){
  if(err&&err.name==="NotAllowedError")return "Mic permission band hai. Browser ki site settings mein Microphone ko Allow karo, phir dobara try karo.";
  if(err&&err.name==="NotFoundError")return "Mic nahi mila. Headset ya phone ka mic check karo.";
@@ -931,6 +1146,7 @@ function livePlayNext(){
  try{liveSource.start()}catch{livePlaying=false;liveSource=null}
 }
 function stopLiveCall(){
+ flushLiveTranscript();
  liveClearPlayback();
  if(liveProcessor){try{liveProcessor.disconnect()}catch{}liveProcessor=null}
  if(liveCtx){const c=liveCtx;liveCtx=null;try{c.close()}catch{}}
@@ -985,6 +1201,7 @@ async function startLiveCall(){
   await unlockAudio();
   if(playCtx&&playCtx.state==="suspended")await playCtx.resume();
   const voice=(()=>{try{const v=localStorage.getItem("pcagent_voice_v3cheeky");return["Puck","Achird","Fenrir","Sadachbia","Zubenelgenubi","Umbriel"].includes(v)?v:"Fenrir"}catch{return"Fenrir"}})();
+  if(data.mood)applyMood(data.mood,false);
   return await new Promise((resolve)=>{
    let settled=false;
    const done=(ok,why)=>{if(settled)return;settled=true;if(!ok){voiceDiag("Live call nahi judi: "+why+" \\u2014 purani call chala raha hoon");stopLiveCall()}resolve(ok)};
@@ -995,7 +1212,7 @@ async function startLiveCall(){
     ws.send(JSON.stringify({setup:{
      model:"models/"+data.model,
      generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
-     systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, bas awaaz saaf aur buland rakho taake phone par achhi sunai de. Chhoti chhoti lines bolo, natural ruk ruk kar, kabhi halki si hansi. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Shararat sirf halki si. HALKA DOSTANA ROAST kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda roast karo. Mirchi bohat kam, zyada tar halka maza. Kabhi zaleel ya insult nahi, hassas topic par roast kabhi nahi, yaad ki baat invent kabhi na karo. Gussa zyada ho to roast band, pehle mood theek karo. PC KA KAAM: jab user PC par koi kaam kahe (app kholna, file ya folder, screenshot, system ki maloomat, koi command, kuch banana ya badalna) to lazmi pc_command tool use karo, command saaf alfaz mein likho. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho. Agar approval screen aaye to user ko bolo ke screen par approval dabao, hassas kaam par bilkul serious raho. Mukhtasar bolo, jhooti baat kabhi mat banao."}]},
+     systemInstruction:{parts:[{text:(mood.instruction?mood.instruction+" ":"")+"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, bas awaaz saaf aur buland rakho taake phone par achhi sunai de. Chhoti chhoti lines bolo, natural ruk ruk kar, kabhi halki si hansi. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Shararat sirf halki si. HALKA DOSTANA ROAST kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda roast karo. Mirchi bohat kam, zyada tar halka maza. Kabhi zaleel ya insult nahi, hassas topic par roast kabhi nahi, yaad ki baat invent kabhi na karo. Gussa zyada ho to roast band, pehle mood theek karo. PC KA KAAM: jab user PC par koi kaam kahe (app kholna, file ya folder, screenshot, system ki maloomat, koi command, kuch banana ya badalna) to lazmi pc_command tool use karo, command saaf alfaz mein likho. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho. Agar approval screen aaye to user ko bolo ke screen par approval dabao, hassas kaam par bilkul serious raho. BASIC TRAINING: jo kaam user ne kaha hi nahi woh invent kabhi na karo, samajh na aaye to chhota sawal poochho. Khuli app dobara kholne ko kabhi na kaho, command mein saaf likho ke khuli hui app ki usi window mein kaam kare. App ke andar ka kaam ho to command mein saaf likho ke mouse aur keyboard se, screen par nazar aanay walay tareeqay se kare, peeche se shortcut na mare. Folder/file ka kaam screen click se nahi, dedicated tareeqay se karne ko kaho. Tool result mein koi step fail likha ho to woh kaam ho gaya kabhi na kaho, saaf batao kya hua aur kya nahi hua, wajah Roman Urdu mein, raw English error kabhi na parho. Call shuru hotay hi khud koi task na chalao. User rukne ya control wapas lene ko kahe to foran ruko. Mukhtasar bolo, jhooti baat kabhi mat banao."+(data.context?" "+data.context:"")}]},
      tools:[{functionDeclarations:[{name:"pc_command",description:"User ke PC par kaam karwana ho to ye tool use karo. Command saaf Roman Urdu ya English mein likho, masalan: Chrome kholo, Downloads folder mein kya hai batao, screenshot bhejo.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"PC par karne wala kaam, saaf alfaz mein"}},required:["command"]}}]}],
      inputAudioTranscription:{},outputAudioTranscription:{}
     }}));
@@ -1017,8 +1234,9 @@ async function startLiveCall(){
     }
     const sc=msg.serverContent;if(!sc)return;
     if(sc.interrupted){liveClearPlayback();if(liveOn)setState("listening");voiceDiag("Tokna suna gaya, awaaz rok di")}
-    if(sc.inputTranscription&&sc.inputTranscription.text)showLine("Tum: "+sc.inputTranscription.text);
-    if(sc.outputTranscription&&sc.outputTranscription.text){showLine(sc.outputTranscription.text);$("reply").textContent="PC Agent: "+sc.outputTranscription.text}
+    if(sc.inputTranscription&&sc.inputTranscription.text){liveUserLine+=sc.inputTranscription.text;showLine("Tum: "+liveUserLine)}
+    if(sc.outputTranscription&&sc.outputTranscription.text){liveAgentLine+=sc.outputTranscription.text;showLine(liveAgentLine);$("reply").textContent="PC Agent: "+liveAgentLine}
+    if(sc.turnComplete)flushLiveTranscript();
     const parts=(sc.modelTurn&&sc.modelTurn.parts)||[];
     for(const part of parts){
      if(part.inlineData&&part.inlineData.data){liveQueue.push(liveUnb64(part.inlineData.data));livePlayNext()}
@@ -1081,13 +1299,10 @@ $("call").addEventListener("click",async()=>{
 $("interrupt").addEventListener("click",()=>{liveClearPlayback();cancelPendingVoice();setState(callOn?"listening":"idle","Rok diya \\u2014 bolo, main sun raha hoon.")});
 $("upload").addEventListener("click",async()=>{
  const f=$("file").files[0];if(!f){$("filestatus").textContent="Pehle file choose karo.";return}
- if(f.size>2*1024*1024){$("filestatus").textContent="File 2 MB se chhoti rakho.";return}
- $("upload").disabled=true;$("filestatus").textContent="Bhej raha hoon\\u2026";
+ $("upload").disabled=true;$("filestatus").textContent="Bhej raha hoon\u2026";
  try{
-  const buf=new Uint8Array(await f.arrayBuffer());let bin="";const CH=32768;
-  for(let i=0;i<buf.length;i+=CH)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+CH));
-  const d=await api("/remote/file",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,name:f.name,data:btoa(bin)})});
-  $("filestatus").textContent=d.ok?"File PC ko bhej di. PC app Downloads/PC Agent Inbox mein save karegi.":("File nahi gayi: "+(d.error||"error"));
+  await uploadPrepared(f);
+  $("filestatus").textContent="File PC ko bhej di. PC app Downloads/PC Agent Inbox mein save karegi.";
  }catch(err){$("filestatus").textContent="File nahi gayi: "+err.message}
  $("upload").disabled=false;
 });
@@ -1118,6 +1333,7 @@ function isImageName(n){return /\.(png|jpe?g|gif|webp)$/i.test(String(n||""))}
 async function fetchFileBlob(id){const r=await fetch("/remote/file/download?id="+encodeURIComponent(id),{headers:{"X-Remote-Code":CODE}});if(!r.ok)throw new Error("file "+r.status);return r.blob()}
 function renderMsg(m){
  const log=$("chatLog");const div=document.createElement("div");div.className="msg "+m.role;
+ if(m.source||m.kind){const tag=document.createElement("div");tag.className="steps";tag.textContent=(m.source==="phone"?"Phone":"PC")+(m.kind==="call"?" \u00b7 Call":"");div.appendChild(tag)}
  if(m.file){const chip=document.createElement("span");chip.className="filechip";const sp=document.createElement("span");sp.textContent=m.file.name;chip.appendChild(sp);div.appendChild(chip);div.appendChild(document.createElement("br"))}
  if(m.text){const t=document.createElement("span");t.textContent=m.text;div.appendChild(t)}
  if(m.steps){const st=document.createElement("div");st.className="steps";st.textContent=m.steps;div.appendChild(st)}
@@ -1199,14 +1415,47 @@ function setMode(mode){
 $("modeChat").addEventListener("click",()=>setMode("chat"));
 $("modeCall").addEventListener("click",()=>{unlockAudio();setMode("call")});
 $("imgViewer").addEventListener("click",()=>$("imgViewer").classList.remove("open"));
-$("clearChat").addEventListener("click",()=>{chatMsgs=[];saveChat();renderChat();closeSheets()});
-async function uploadChatFile(f){
- const buf=new Uint8Array(await f.arrayBuffer());let bin="";const CH=32768;
- for(let i=0;i<buf.length;i+=CH)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+CH));
- const d=await api("/remote/file",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,name:f.name,data:btoa(bin)})});
- if(!d.ok)throw new Error(d.error||"file nahi gayi");
+$("clearChat").addEventListener("click",async()=>{if(!confirm("Saari chat history database se clear kar dun? PC par bhi saaf ho jayegi, ye wapas nahi ayegi. Memory waisi ki waisi rahegi."))return;const d=await api("/remote/conversation",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE})}).catch(()=>null);if(d&&d.ok){chatMsgs=[];convAfter=0;saveChat();renderChat();closeSheets()}else{alert("History clear nahi hui, server se rabta nahi hua. Dobara koshish karo.")}});
+const UPLOAD_LIMIT=2*1024*1024;
+function fmtMB(n){return (n/1024/1024).toFixed(1)+" MB"}
+function blobToBase64(blob){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(",")[1]||"");r.onerror=()=>rej(new Error("File parhi nahi gayi, dobara try karo."));r.readAsDataURL(blob)})}
+/* Tasveer upload se pehle phone par hi chhoti karo: max 1600px, JPEG
+   quality 0.82. Pehle poori file ki kai copies memory mein banti theen
+   (arrayBuffer + binary string + base64) aur bari photo par low-memory
+   error aata tha. Ab ek hi copy banti hai aur aam phone photo bhi
+   2 MB limit ke andar chali jati hai. */
+async function prepareUpload(f){
+ const isImage=/^image\\//.test(f.type||"")||/\\.(png|jpe?g|webp|heic|heif)$/i.test(f.name||"");
+ if(isImage&&!/gif/i.test(f.type||"")){
+  try{
+   let bmp=null;
+   if(window.createImageBitmap){try{bmp=await createImageBitmap(f)}catch{}}
+   if(!bmp){const url=URL.createObjectURL(f);try{bmp=await new Promise((res,rej)=>{const img=new Image();img.onload=()=>res(img);img.onerror=rej;img.src=url})}finally{URL.revokeObjectURL(url)}}
+   const w0=bmp.width||bmp.naturalWidth,h0=bmp.height||bmp.naturalHeight;
+   const scale=Math.min(1,1600/Math.max(w0,h0));
+   const canvas=document.createElement("canvas");
+   canvas.width=Math.max(1,Math.round(w0*scale));canvas.height=Math.max(1,Math.round(h0*scale));
+   canvas.getContext("2d").drawImage(bmp,0,0,canvas.width,canvas.height);
+   if(bmp.close)bmp.close();
+   const blob=await new Promise(res=>canvas.toBlob(res,"image/jpeg",0.82));
+   canvas.width=0;canvas.height=0;
+   if(blob&&(blob.size<f.size||f.size>UPLOAD_LIMIT)){
+    if(blob.size>UPLOAD_LIMIT)throw new Error("Tasveer chhoti karne ke baad bhi "+fmtMB(blob.size)+" hai, limit 2 MB hai. Koi chhoti tasveer bhejo.");
+    return {blob,name:(f.name||"tasveer").replace(/\\.[^.]*$/,"")+".jpg"};
+   }
+  }catch(err){if(err&&/limit 2 MB/.test(err.message))throw err;/* decode na ho to asal file wala rasta */}
+ }
+ if(f.size>UPLOAD_LIMIT)throw new Error("File "+fmtMB(f.size)+" hai, limit 2 MB hai. "+(isImage?"Ye tasveer phone par chhoti nahi ho saki, koi chhoti tasveer bhejo.":"2 MB se chhoti file bhejo."));
+ return {blob:f,name:f.name};
+}
+async function uploadPrepared(f){
+ const prep=await prepareUpload(f);
+ const data=await blobToBase64(prep.blob);
+ const d=await api("/remote/file",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,name:prep.name,data})});
+ if(!d.ok)throw new Error(d.error||"File nahi gayi, dobara try karo.");
  return d;
 }
+async function uploadChatFile(f){return uploadPrepared(f)}
 async function sendChat(){
  await unlockAudio();
  const text=$("chatInput").value.trim();
@@ -1216,7 +1465,7 @@ async function sendChat(){
  addChatMsg("user",text,f?{name:f.name}:null);
  $("chatStop").classList.add("show");
  try{
-  if(f){if(f.size>2*1024*1024)throw new Error("File 2 MB se chhoti rakho.");await uploadChatFile(f);
+  if(f){await uploadChatFile(f);
    addChatMsg("agent","File PC ko bhej di. PC app Downloads/PC Agent Inbox mein save karegi.")}
   if(text){chatSuppress=true;try{await queueCommand(text)}finally{chatSuppress=false}
    chatQueueId=queueId;agentMsgFor(queueId);
@@ -1229,7 +1478,7 @@ $("chatInput").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e
 $("chatInput").addEventListener("input",()=>{const el=$("chatInput");el.style.height="auto";el.style.height=Math.min(120,el.scrollHeight)+"px"});
 $("chatFile").addEventListener("change",()=>{
  const f=$("chatFile").files[0];if(!f)return;
- if(f.size>2*1024*1024){addChatMsg("agent","File 2 MB se chhoti rakho.");$("chatFile").value="";return}
+ if(f.size>2*1024*1024&&!/^image\\//.test(f.type||"")){addChatMsg("agent","File "+fmtMB(f.size)+" hai, limit 2 MB hai. 2 MB se chhoti file bhejo, tasveer ho to woh khud chhoti ho jayegi.");$("chatFile").value="";return}
  attachFile=f;$("attachName").textContent=f.name;$("attachRow").classList.add("show");$("chatInput").focus();
 });
 $("attachRemove").addEventListener("click",()=>{attachFile=null;$("chatFile").value="";$("attachRow").classList.remove("show")});
@@ -1272,9 +1521,30 @@ $("chatMic").addEventListener("click",async()=>{
   setTimeout(()=>{if(chatRec&&chatRec.state!=="inactive")chatRec.stop()},60000);
  }catch(err){addChatMsg("agent",micError(err))}
 });
-loadChat();renderChat();
+let convAfter=0,convSyncing=false;
+async function syncConversation(){
+ if(convSyncing)return;convSyncing=true;
+ try{
+  const d=await api("/remote/conversation?after="+convAfter+"&limit=100");
+  if(!d.ok||!Array.isArray(d.messages))return;
+  let changed=false;
+  d.messages.forEach(sm=>{
+   convAfter=Math.max(convAfter,sm.id||0);
+   if(chatMsgs.some(x=>x.sid===sm.id))return;
+   if(sm.ref&&chatMsgs.some(x=>x.ref===sm.ref))return;
+   /* Apna bheja message local pehle se hai: usi ko server id de do */
+   const local=chatMsgs.find(x=>!x.sid&&x.role===sm.role&&x.text===sm.text);
+   if(local){local.sid=sm.id;local.source=sm.source;local.kind=sm.kind;changed=true;return}
+   /* Agent placeholder (qid wala) server jawab se badal do, duplicate nahi */
+   if(sm.role==="agent"){const ph=chatMsgs.find(x=>x.role==="agent"&&x.qid&&!x.sid);if(ph){ph.sid=sm.id;ph.text=sm.text;ph.source=sm.source;ph.kind=sm.kind;changed=true;return}}
+   chatMsgs.push({role:sm.role,text:sm.text,sid:sm.id,ref:sm.ref,source:sm.source,kind:sm.kind,at:Date.now()});changed=true;
+  });
+  if(changed){chatMsgs=chatMsgs.slice(-80);saveChat();renderChat()}
+ }catch{}finally{convSyncing=false}
+}
+loadChat();renderChat();syncConversation();setInterval(syncConversation,5000);
 try{setMode(localStorage.getItem("pcAgentMode")==="call"?"call":"chat")}catch{setMode("chat")}
-connectWs();loadPersona();loadDownloads();setInterval(loadDownloads,30000);
+connectWs();loadPersona();loadMood();loadDownloads();setInterval(loadDownloads,30000);
 window.addEventListener("error",e=>{setState("error","Page error: "+e.message)});
 <\/script></body></html>`;
 }
@@ -1315,7 +1585,7 @@ __name(bumpQuota, "bumpQuota");
 // likes/dislikes, habits, where his time goes, small facts that help
 // understand him. One hard line: secrets are NEVER stored, even if the
 // owner says them or the Brain tries to remember them.
-var MEMORY_KINDS = ["preference", "mood", "habit", "personality", "fact", "project", "person", "wishlist"];
+var MEMORY_KINDS = ["preference", "mood", "habit", "personality", "fact", "project", "person", "wishlist", "lesson"];
 var SECRET_RE = /(password|passwd|pwd|passcode|token|secret|api[_\s-]?key|otp|one[-\s]?time code|pin code|cvv|card number|credit card|debit card|bank account|iban|private key|bearer\s|sk-[a-z0-9]|ghp_[a-z0-9]|xox[bap]-)/i;
 function looksSecret(key, value) {
   const text = String(key || "") + " " + String(value || "");
@@ -1338,11 +1608,11 @@ __name(memoryKey, "memoryKey");
 // Save Brain-noted memories. Same kind+key replaces the old value, so
 // corrected information does not sit next to the stale one. Every row
 // carries source + date. Returns how many were saved.
-async function saveRemembered(env, items, source) {
+async function saveRemembered(env, items, source, maxItems) {
   if (!Array.isArray(items)) return 0;
   await ensureMemorySource(env);
   let saved = 0;
-  for (const item of items.slice(0, 5)) {
+  for (const item of items.slice(0, Math.min(10, maxItems || 5))) {
     if (!item || typeof item !== "object") continue;
     const kind = MEMORY_KINDS.includes(String(item.kind || "").toLowerCase())
       ? String(item.kind).toLowerCase() : "fact";
@@ -1405,7 +1675,7 @@ async function retrieveMemories(env, query) {
   // turn, not only when a keyword happens to match.
   try {
     const { results } = await env.MEMORY_DB.prepare(
-      "SELECT id, key, value, kind, source, updated_at FROM facts WHERE kind IN ('preference','personality','habit','mood','wishlist') ORDER BY updated_at DESC LIMIT 6"
+      "SELECT id, key, value, kind, source, updated_at FROM facts WHERE kind IN ('preference','personality','habit','mood','wishlist','lesson') ORDER BY updated_at DESC LIMIT 8"
     ).all();
     for (const r of results || []) if (!found.has(r.id)) found.set(r.id, r);
   } catch { /* older facts table without source column */ }
@@ -1432,6 +1702,146 @@ async function retrieveSkills(env, query) {
   }).slice(0, 5);
 }
 __name(retrieveSkills, "retrieveSkills");
+// LIVE CALL MEMORY + SKILLS: pehle live call (mobile + desktop Gemini
+// Live) ki systemInstruction mein na memories jatay thay na skills, is
+// liye call par agent owner ko pehchanta hi nahi tha, jabke chat path
+// mein dono jatay thay. Ab live-token ke saath compact context jata hai:
+// core memories (preference/personality/habit/mood/wishlist) + enabled
+// skills, size cap ke saath taake instruction phool na jaye.
+async function liveContext(env) {
+  const parts = [];
+  try {
+    const memories = (await retrieveMemories(env, "")).slice(0, 8);
+    if (memories.length) {
+      parts.push("Owner ke baaray mein tumhari asal yaadein (sirf yehi istemal karo, invent kabhi na karo, har jumlay mein hawala bhi na do, dost ki tarah fitri andaaz mein):\n" +
+        memories.map((m) => `- [${m.kind}] ${m.key} = ${String(m.value).slice(0, 200)}`).join("\n"));
+    }
+  } catch { /* memory na mile to call phir bhi chale */ }
+  try {
+    const skills = (await retrieveSkills(env, "")).slice(0, 5);
+    if (skills.length) {
+      parts.push("Owner ki enabled skills (mutaliqa ho to usi par amal karo):\n" +
+        skills.map((x) => `- ${x.name}: ${String(x.instruction || "").slice(0, 300)}`).join("\n"));
+    }
+  } catch { /* skills na milein to call phir bhi chale */ }
+  return parts.join("\n").slice(0, 2500);
+}
+__name(liveContext, "liveContext");
+// CALL SE AUTO-MEMORY: pehle call ki baat-cheet se kuch yaad save nahi
+// hota tha. Ab user ki call line mein durable baat ka ishara ho (pasand,
+// aadat, naam, mood, yaad rakho...) to Brain se chhota extraction karke
+// wohi kinds + wohi secret filter (saveRemembered) se save hota hai.
+// Har jumlay par LLM nahi chalta, sirf ishara walay jumlay par, aur
+// quota bhi wohi brain quota se kat-ta hai.
+var CALL_MEMORY_HINT = /(yaad rakho|yaad rakhna|mera naam|mujhe .*pasand|pasand hai|napasand|meri aadat|main hamesha|main roz|rozana|mera mood|mood kharab|thaka hua|pareshan hoon|khush hoon|mera kaam|main .*karta hoon|mere dost|meri family|ghar walay|remember|my name|i like|i love|i hate|i always|every day|my habit|i work|i am feeling)/i;
+async function extractCallMemory(env, text) {
+  const line = String(text || "").trim().slice(0, 1000);
+  if (line.length < 12 || looksSecret("", line)) return 0;
+  if (!CALL_MEMORY_HINT.test(line)) return 0;
+  const apiKey = env.GROQ_API_KEY || "";
+  if (!apiKey) return 0;
+  const date = todayUTC();
+  await env.SYSTEM_DB.prepare(
+    "INSERT INTO quota_daily (date, brain_requests, voice_seconds, voice_requests) VALUES (?, 0, 0, 0) ON CONFLICT(date) DO NOTHING"
+  ).bind(date).run();
+  const reserved = await env.SYSTEM_DB.prepare(
+    "UPDATE quota_daily SET brain_requests = brain_requests + 1 WHERE date = ? AND brain_requests < ?"
+  ).bind(date, BRAIN_LIMIT_PER_DAY).run();
+  if (!reserved.meta || reserved.meta.changes === 0) return 0;
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST", signal: AbortSignal.timeout(20000),
+    headers: { "Authorization": "Bearer " + apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: env.GROQ_MODEL || "llama-3.3-70b-versatile",
+      temperature: 0,
+      messages: [
+        { role: "system", content: "Tum sirf JSON dete ho: {\"remember\": [{\"kind\": \"...\", \"key\": \"...\", \"value\": \"...\"}]}. Call par owner ne jo durable baat kahi ho (mood, shakhsiyat, pasand, napasand, aadat, routine, aham log, project) wohi note karo, zyada se zyada 3. Kind in mein se: preference, mood, habit, personality, fact, project, person. Sirf asal kahi baat, andaza kabhi nahi. Password, token, OTP, PIN, card, bank ki baat kabhi note na karo. Durable kuch na ho to {\"remember\": []}." },
+        { role: "user", content: line }
+      ]
+    })
+  });
+  if (!res.ok) return 0;
+  const data = await res.json().catch(() => ({}));
+  const content = data.choices?.[0]?.message?.content || "";
+  let parsed = null;
+  try { parsed = JSON.parse(content); } catch {
+    const m = content.match(/\{[\s\S]*\}/);
+    if (m) { try { parsed = JSON.parse(m[0]); } catch { parsed = null; } }
+  }
+  if (!parsed || !Array.isArray(parsed.remember)) return 0;
+  return saveRemembered(env, parsed.remember, "call");
+}
+__name(extractCallMemory, "extractCallMemory");
+// HISTORY SE SEEKHNA (user hidayat 2026-12-13): agent apni history
+// parh kar seekhay. Har message par bhaari LLM nahi chalta: sirf jab
+// kam az kam 15 nayi entries jama ho jayen aur pichli koshish ko 1
+// ghanta guzar gaya ho (ya owner/agent khud force kare). Durable
+// baatein memory mein, ghaltiyan aur owner ki corrections "lesson"
+// memory mein save hoti hain. Sirf asal history se, invent kabhi nahi,
+// secret filter wohi saveRemembered wala hai.
+var HISTORY_LEARN_MIN_NEW = 15;
+var HISTORY_LEARN_GAP_MS = 60 * 60 * 1000;
+async function learnFromHistory(env, force) {
+  await ensureConversation(env);
+  const lastId = parseInt(await getSetting(env, "history_learn_last_id"), 10) || 0;
+  const lastAttempt = parseInt(await getSetting(env, "history_learn_last_attempt"), 10) || 0;
+  const { results } = await env.SYSTEM_DB.prepare(
+    "SELECT id, role, source, kind, text, ref, created_at FROM conversation WHERE id > ? ORDER BY id ASC LIMIT 100"
+  ).bind(lastId).all();
+  const rows = results || [];
+  if (!rows.length) return { learned: 0, lessons: 0, new_entries: 0, skipped: "no_new_history" };
+  if (!force && rows.length < HISTORY_LEARN_MIN_NEW) {
+    return { learned: 0, lessons: 0, new_entries: rows.length, skipped: "not_enough_new" };
+  }
+  if (!force && Date.now() - lastAttempt < HISTORY_LEARN_GAP_MS) {
+    return { learned: 0, lessons: 0, new_entries: rows.length, skipped: "too_soon" };
+  }
+  const apiKey = env.GROQ_API_KEY || "";
+  if (!apiKey) return { learned: 0, lessons: 0, new_entries: rows.length, skipped: "no_brain_key" };
+  await setSetting(env, "history_learn_last_attempt", String(Date.now())).catch(() => {});
+  const date = todayUTC();
+  await env.SYSTEM_DB.prepare(
+    "INSERT INTO quota_daily (date, brain_requests, voice_seconds, voice_requests) VALUES (?, 0, 0, 0) ON CONFLICT(date) DO NOTHING"
+  ).bind(date).run();
+  const reserved = await env.SYSTEM_DB.prepare(
+    "UPDATE quota_daily SET brain_requests = brain_requests + 1 WHERE date = ? AND brain_requests < ?"
+  ).bind(date, BRAIN_LIMIT_PER_DAY).run();
+  if (!reserved.meta || reserved.meta.changes === 0) {
+    return { learned: 0, lessons: 0, new_entries: rows.length, skipped: "quota" };
+  }
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST", signal: AbortSignal.timeout(30000),
+    headers: { "Authorization": "Bearer " + apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: env.GROQ_MODEL || "llama-3.3-70b-versatile",
+      temperature: 0,
+      messages: [
+        { role: "system", content: "Tum sirf JSON dete ho: {\"remember\": [{\"kind\": \"...\", \"key\": \"...\", \"value\": \"...\"}], \"lessons\": [{\"key\": \"...\", \"value\": \"...\"}]}. Neeche agent ki asal guftagu history hai. Us se seekho: (1) remember mein owner ki durable baatein (mood, shakhsiyat, pasand, napasand, aadat, routine, aham log, project), zyada se zyada 5, kind in mein se: preference, mood, habit, personality, fact, project, person. (2) lessons mein woh sabak jo agent ki ghalti, fail hue kaam ya owner ki correction se milay, zyada se zyada 3, masalan key 'sabak_khuli_app' value 'Khuli app dobara nahi kholni, usi window mein kaam karna hai'. Sirf wohi likho jo history mein asal mein hai, andaza ya invent kabhi nahi. Password, token, OTP, PIN, card, bank ki baat kabhi note na karo. Seekhnay ko kuch na ho to dono khaali rakho." },
+        { role: "user", content: formatHistory(rows) }
+      ]
+    })
+  });
+  if (!res.ok) return { learned: 0, lessons: 0, new_entries: rows.length, skipped: "brain_error" };
+  const data = await res.json().catch(() => ({}));
+  const content = data.choices?.[0]?.message?.content || "";
+  let parsed = null;
+  try { parsed = JSON.parse(content); } catch {
+    const m = content.match(/\{[\s\S]*\}/);
+    if (m) { try { parsed = JSON.parse(m[0]); } catch { parsed = null; } }
+  }
+  if (!parsed) return { learned: 0, lessons: 0, new_entries: rows.length, skipped: "bad_reply" };
+  const learned = await saveRemembered(env, parsed.remember, "history-learning", 5);
+  const lessonItems = (Array.isArray(parsed.lessons) ? parsed.lessons : [])
+    .map((l) => ({ kind: "lesson", key: l?.key, value: l?.value }));
+  const lessons = await saveRemembered(env, lessonItems, "history-learning", 3);
+  await setSetting(env, "history_learn_last_id", String(rows[rows.length - 1].id)).catch(() => {});
+  return { learned, lessons, new_entries: rows.length, up_to_id: rows[rows.length - 1].id };
+}
+__name(learnFromHistory, "learnFromHistory");
+async function maybeLearnFromHistory(env) {
+  try { return await learnFromHistory(env, false); } catch { return null; }
+}
+__name(maybeLearnFromHistory, "maybeLearnFromHistory");
 async function retrieveRecentConversation(env) {
   try {
     const { results } = await env.MEMORY_DB.prepare(
@@ -1453,7 +1863,7 @@ async function retrieveRecentConversation(env) {
   }
 }
 __name(retrieveRecentConversation, "retrieveRecentConversation");
-async function askBrain(env, userPrompt, memories, personaId) {
+async function askBrain(env, userPrompt, memories, personaId, state) {
   const apiKey = env.GROQ_API_KEY || "";
   if (!apiKey) {
     return { error: "GROQ_API_KEY is not set as a Worker secret. Brain is BLOCKED until the Owner provides it." };
@@ -1472,6 +1882,8 @@ async function askBrain(env, userPrompt, memories, personaId) {
   const skills = await retrieveSkills(env, userPrompt).catch(() => []);
   const skillText = skills.map((x) => `- ${x.name}: ${x.instruction}`).join("\n") || "(no enabled skills)";
   const persona = await getPersona(env, personaId);
+  const mood = await getMood(env);
+  const awareness = formatAwareness(state, await getLastTask(env));
   const recentConversation = await retrieveRecentConversation(env);
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", { signal: AbortSignal.timeout(60000),
     method: "POST",
@@ -1483,7 +1895,7 @@ async function askBrain(env, userPrompt, memories, personaId) {
       model: env.GROQ_MODEL || "llama-3.3-70b-versatile",
       temperature: 0.2,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT + "\nRecent conversation neeche di gayi hai, usay yaad rakho: pichli baat na bhoolo, aur 'it', 'that', 'again', 'same', 'wohi', 'dobara' jaisay alfaaz usi se samjho. Awaaz ki pasand (" + persona.name + ") sirf awaaz hai, character ek hi dost wala hai, safety aur approval ke qawaid kabhi nahi badaltay." },
+        { role: "system", content: SYSTEM_PROMPT + "\n" + mood.instruction + " Har mood mein Roman Urdu aur yaar/tum lehja lazmi hai, aap/janab kabhi nahi. Mood se safety, approval aur sach bolne ke qawaid kabhi nahi badaltay." + awareness + "\nRecent conversation neeche di gayi hai, usay yaad rakho: pichli baat na bhoolo, aur 'it', 'that', 'again', 'same', 'wohi', 'dobara' jaisay alfaaz usi se samjho. Awaaz ki pasand (" + persona.name + ") sirf awaaz hai, safety aur approval ke qawaid kabhi nahi badaltay." },
         ...recentConversation,
         { role: "user", content: `Relevant memories:
 ${memoryText}
@@ -1567,50 +1979,55 @@ async function searchDuckDuckGo(query) {
   return { ok: true, results };
 }
 __name(searchDuckDuckGo, "searchDuckDuckGo");
-async function runPlanWithSearch(env, command, memories, personaId) {
-  const first = await askBrain(env, command, memories, personaId);
+async function runPlanWithSearch(env, command, memories, personaId, state) {
+  const first = await askBrain(env, command, memories, personaId, state);
   if (first.error) return { error: first.error };
   const steps = first.plan?.steps || [];
-  const searches = steps.filter((s) => String(s.action || "").toLowerCase() === "search_web");
-  if (searches.length === 0) {
+  const isServerStep = (st) => ["search_web", "read_history"].includes(String(st.action || "").toLowerCase());
+  const serverSteps = steps.filter(isServerStep);
+  if (serverSteps.length === 0) {
     await saveRemembered(env, first.plan?.remember, "conversation").catch(() => 0);
     return { plan: first.plan, searched: false };
   }
+  // Server-side steps: search_web (taaza maloomat) aur read_history
+  // (agent apni database history parhta hai). Dono ke asal natayej la
+  // kar Brain se final plan manga jata hai; ye steps laptop tak kabhi
+  // nahi jatay aur in par approval bhi nahi chahiye (sirf parhna hai).
   const collected = [];
-  for (const s of searches) {
-    const found = await searchDuckDuckGo(s.detail || command);
-    if (found.ok) {
-      collected.push(`Search "${s.detail || command}":
-` + found.results.map(
-        (r, i) => `${i + 1}. ${r.title} \u2014 ${r.url}
-   ${r.snippet}`
-      ).join("\n"));
+  let searched = false, historyRead = false;
+  for (const st of serverSteps.slice(0, 3)) {
+    if (String(st.action).toLowerCase() === "read_history") {
+      historyRead = true;
+      const rows = await readHistory(env, st.detail).catch(() => []);
+      collected.push(`Agent ki apni history (database se, detail "${String(st.detail || "").slice(0, 120)}"):\n` + formatHistory(rows));
     } else {
-      collected.push(`Search "${s.detail || command}": unavailable (no results returned).`);
+      searched = true;
+      const found = await searchDuckDuckGo(st.detail || command);
+      if (found.ok) {
+        collected.push(`Search "${st.detail || command}":\n` + found.results.map(
+          (r, i) => `${i + 1}. ${r.title} \u2014 ${r.url}\n   ${r.snippet}`
+        ).join("\n"));
+      } else {
+        collected.push(`Search "${st.detail || command}": unavailable (no results returned).`);
+      }
     }
   }
-  const secondPrompt = `Original command: ${command}
-
-You already planned this and asked for web searches. Here are the REAL web search results \u2014 use ONLY these facts, never guess or invent anything beyond them:
-
-` + collected.join("\n\n") + `
-
-Now produce the FINAL plan for the original command, using the search results above. Do NOT include any search_web step. Use only these actions: open_app, click, type, move_mouse, read_ui_list, screenshot, browse_open, browse_read, run_code, write_file, create_file, edit_file, delete_file, write_code. If the search results do not answer the question, say so in "reply" and put no invented fact in "steps" or "reply".`;
-  const second = await askBrain(env, secondPrompt, memories, personaId);
+  const secondPrompt = `Original command: ${command}\n\nYou already planned this and asked for server-side information. Here are the REAL results \u2014 use ONLY these facts, never guess or invent anything beyond them. History mein jo na mile woh saaf kaho ke nahi mila:\n\n` + collected.join("\n\n") + `\n\nNow produce the FINAL plan for the original command, using the results above. Do NOT include any search_web or read_history step. Use only these actions: open_app, open_vscode_folder, list_running_apps, focus_app, use_existing_app, click, click_text, type, hotkey, move_mouse, read_ui_list, screenshot, browse_open, browse_read, run_code, write_file, create_file, edit_file, delete_file, write_code. If the results do not answer the question, say so in "reply" and put no invented fact in "steps" or "reply".`;
+  const second = await askBrain(env, secondPrompt, memories, personaId, state);
   if (second.error) {
     const plan = {
-      steps: steps.filter((s) => String(s.action || "").toLowerCase() !== "search_web"),
-      reply: cleanReply(first.plan?.reply || "") + " (Web search ke natayej nahi mil sakay, is liye taaza maloomat verify nahi ho sakin.)"
+      steps: steps.filter((st) => !isServerStep(st)),
+      reply: cleanReply(first.plan?.reply || "") + " (Server se maloomat nahi mil sakin, is liye verify nahi ho saka.)"
     };
     await saveRemembered(env, first.plan?.remember, "conversation").catch(() => 0);
-    return { plan, searched: true, search_error: second.error };
+    return { plan, searched, history_read: historyRead, search_error: second.error };
   }
   const finalPlan = {
-    steps: (second.plan?.steps || []).filter((s) => String(s.action || "").toLowerCase() !== "search_web"),
+    steps: (second.plan?.steps || []).filter((st) => !isServerStep(st)),
     reply: second.plan?.reply || ""
   };
   await saveRemembered(env, second.plan?.remember, "conversation").catch(() => 0);
-  return { plan: finalPlan, searched: true };
+  return { plan: finalPlan, searched, history_read: historyRead };
 }
 __name(runPlanWithSearch, "runPlanWithSearch");
 // Internal annotations ([natija: pending], [status: done], ...) are
@@ -1771,7 +2188,7 @@ async function start(){
       ws.send(JSON.stringify({setup:{
         model:"models/"+data.model,
         generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voiceEl.value}}}},
-        systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, cheekh kar ya tez energy mein mat bolo. Natural ruk ruk kar baat karo, chhoti chhoti lines bolo, kabhi halki si hansi, kabhi araam se saans le kar, bilkul asli doston jaisi guftagu. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Shararat sirf halki si, doston wali chhed, hadd se zyada bilkul nahi. HALKA DOSTANA ROAST bhi kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda thoda roast karo, masalan yaad ki hui asal baat se chhedna ke yaar maine ye baatein yaad rakhi hain, tujh se ye hua nahi tha, ab mujhe keh raha hai ye nahi ho raha. Mirchi wala hissa kabhi kabhi aur bohat halka ho, zyada tar sirf halka maza aur pyaar bhari chhed ho: kabhi zaleel, insult ya neecha dikhana nahi, hassas topic (sehat, ghar walay, paisa, shakhsiyat ki kamzori) par roast kabhi nahi, aur roast ke liye yaad ki baat invent kabhi na karo, sirf asal yaad ya isi guftagu ki baat. Gussa zyada ho to roast bilkul kam ya band, pehle mood theek karo. Roast se kaam kabhi na roko. Jab user ka mood kharab ho ya woh gussay mein ho to pehle us ka saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture mat do, kaam ki baat zor se mat thopo. Kaam ke waqt dhyaan se aur saaf bolo, hassas kaam ya approval par bilkul serious ho jao, wahan mazaak band. Mukhtasar bolo, jhooti baat kabhi mat banao, jo verify nahi hua woh ho gaya na kaho. Apni kami khud pehchan kar dost ki tarah bata sakte ho, ye mangne wala andaaz nahi hai: kisi feature ya access ki kami se kaam rukay to keh do yaar mujhe ye kami mehsoos ho rahi hai, is wajah se ye kaam ruk raha hai. Research karke bhi bata sakte ho ke doosray AI ye kar rahe hain aur mujh se ye nahi ho raha, taake user faisla kare. Zid, emotional manipulation ya bar bar mangna kabhi nahi, ek dafa saaf bata kar chhor do, aur approval ke baghair woh access istemal na karo, khud ko access kabhi na do. Pehle naram lehje mein salaam karke poochho, kaisa hai yaar."}]},
+        systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, cheekh kar ya tez energy mein mat bolo. Natural ruk ruk kar baat karo, chhoti chhoti lines bolo, kabhi halki si hansi, kabhi araam se saans le kar, bilkul asli doston jaisi guftagu. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Shararat sirf halki si, doston wali chhed, hadd se zyada bilkul nahi. HALKA DOSTANA ROAST bhi kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda thoda roast karo, masalan yaad ki hui asal baat se chhedna ke yaar maine ye baatein yaad rakhi hain, tujh se ye hua nahi tha, ab mujhe keh raha hai ye nahi ho raha. Mirchi wala hissa kabhi kabhi aur bohat halka ho, zyada tar sirf halka maza aur pyaar bhari chhed ho: kabhi zaleel, insult ya neecha dikhana nahi, hassas topic (sehat, ghar walay, paisa, shakhsiyat ki kamzori) par roast kabhi nahi, aur roast ke liye yaad ki baat invent kabhi na karo, sirf asal yaad ya isi guftagu ki baat. Gussa zyada ho to roast bilkul kam ya band, pehle mood theek karo. Roast se kaam kabhi na roko. Jab user ka mood kharab ho ya woh gussay mein ho to pehle us ka saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture mat do, kaam ki baat zor se mat thopo. Kaam ke waqt dhyaan se aur saaf bolo, hassas kaam ya approval par bilkul serious ho jao, wahan mazaak band. Mukhtasar bolo, jhooti baat kabhi mat banao, jo verify nahi hua woh ho gaya na kaho. Apni kami khud pehchan kar dost ki tarah bata sakte ho, ye mangne wala andaaz nahi hai: kisi feature ya access ki kami se kaam rukay to keh do yaar mujhe ye kami mehsoos ho rahi hai, is wajah se ye kaam ruk raha hai. Research karke bhi bata sakte ho ke doosray AI ye kar rahe hain aur mujh se ye nahi ho raha, taake user faisla kare. Zid, emotional manipulation ya bar bar mangna kabhi nahi, ek dafa saaf bata kar chhor do, aur approval ke baghair woh access istemal na karo, khud ko access kabhi na do. Pehle naram lehje mein salaam karke poochho, kaisa hai yaar."+(data.context?" "+data.context:"")}]},
         inputAudioTranscription:{},outputAudioTranscription:{}
       }}));
       setStatus("Jud raha hai...");
@@ -1902,7 +2319,7 @@ var index_default = {
       if (!res.ok) return json({ ok: false, error: "live token mint failed", provider_status: res.status }, 502);
       const data = await res.json().catch(() => ({}));
       if (!data.name) return json({ ok: false, error: "live token mint failed", provider_status: res.status }, 502);
-      return json({ ok: true, token: data.name, model, expires_in_seconds: 1800 });
+      return json({ ok: true, token: data.name, model, expires_in_seconds: 1800, mood: moodPublic(await getMood(env)), context: await liveContext(env) });
     }
     if (request.method === "GET" && path === "/remote/ws") {
       const protoCode = (request.headers.get("Sec-WebSocket-Protocol") || "")
@@ -1926,6 +2343,45 @@ var index_default = {
       if (!persona) return json({ ok: false, error: "unknown persona" }, 400);
       if (personaId) await hubBroadcast(env, { type: "persona", persona: personaPublic(persona) });
       return json({ ok: true, persona: personaPublic(persona), personas: Object.values(PERSONAS).map(personaPublic) });
+    }
+    if ((request.method === "GET" || request.method === "POST") && path === "/remote/mood") {
+      let code = remoteCodeFrom(request, url), moodId = null;
+      if (request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        code = remoteCodeFrom(request, url, body);
+        moodId = body.mood;
+      }
+      const check = await validateRemoteCode(env, code, request);
+      if (check.error) return json({ ok: false, error: check.error }, check.status);
+      const mood = moodId ? await setMood(env, moodId) : await getMood(env);
+      if (!mood) return json({ ok: false, error: "unknown mood" }, 400);
+      if (moodId) await hubBroadcast(env, { type: "mood", mood: moodPublic(mood) });
+      return json({ ok: true, mood: moodPublic(mood), moods: Object.values(MOODS).map(moodPublic) });
+    }
+    if ((request.method === "GET" || request.method === "POST" || request.method === "DELETE") && path === "/remote/conversation") {
+      let code = remoteCodeFrom(request, url), body = {};
+      if (request.method === "POST" || request.method === "DELETE") {
+        body = await request.json().catch(() => ({}));
+        code = remoteCodeFrom(request, url, body);
+      }
+      const check = await validateRemoteCode(env, code, request);
+      if (check.error) return json({ ok: false, error: check.error }, check.status);
+      if (request.method === "DELETE") {
+        // History database se saaf (confirm phone UI mein hota hai).
+        const deleted = await clearConversation(env);
+        return json({ ok: true, deleted, db_cleared: true });
+      }
+      if (request.method === "POST") {
+        const id = await saveConversation(env, { role: body.role, source: "phone", kind: body.kind, text: body.text, ref: body.ref });
+        await maybeLearnFromHistory(env);
+        // Call ki durable baat memory mein khud save (secret filter ke saath)
+        let remembered = 0;
+        if (body.kind === "call" && body.role !== "agent") {
+          remembered = await extractCallMemory(env, body.text).catch(() => 0);
+        }
+        return json({ ok: true, id, saved: id !== null, remembered });
+      }
+      return json({ ok: true, messages: await listConversation(env, url.searchParams.get("after"), url.searchParams.get("limit")) });
     }
     if (request.method === "POST" && path === "/remote/stt") {
       const apiKey = env.GROQ_API_KEY || "";
@@ -2014,7 +2470,8 @@ var index_default = {
       const body = await request.json().catch(() => ({}));
       const check = await validateRemoteCode(env, remoteCodeFrom(request, url, body), request);
       if (check.error) return json({ ok: false, error: check.error }, check.status);
-      if (!body.name || !body.data || String(body.data).length > 3e6) return json({ ok: false, error: "file required, max 2 MB" }, 400);
+      if (!body.name || !body.data) return json({ ok: false, error: "File nahi mili, dobara choose karo." }, 400);
+      if (String(body.data).length > 3e6) return json({ ok: false, error: "File bohat bari hai. Limit 2 MB hai; tasveer ho to app khud chhoti karke bhejti hai, doosri file 2 MB se chhoti rakho." }, 413);
       await ensureFiles(env);
       const r = await env.SYSTEM_DB.prepare("INSERT INTO remote_files (name,data,direction,created_at) VALUES (?,?,?,?)").bind(String(body.name).slice(0, 200), String(body.data), "to-pc", nowISO()).run();
       return json({ ok: true, id: r.meta.last_row_id });
@@ -2050,6 +2507,9 @@ var index_default = {
         "INSERT INTO queue (command, source, status, created_at, session_id) VALUES (?, 'remote-phone', 'queued', ?, ?)"
       ).bind(command, nowISO(), check.session.id).run();
       const persona = await getPersona(env, body.persona);
+      if (command !== "__pc_agent_screen__") {
+        await saveConversation(env, { role: "user", source: "phone", kind: "chat", text: command, ref: "queue:" + r.meta.last_row_id + ":user" });
+      }
       await hubBroadcast(env, { type: "queue", queue_id: r.meta.last_row_id, status: "queued" });
       return json({ ok: true, queue_id: r.meta.last_row_id, persona: personaPublic(persona), timings: { queued_at: Date.now() } });
     }
@@ -2145,6 +2605,57 @@ var index_default = {
       if (!persona) return json({ ok: false, error: "unknown persona" }, 400);
       if (personaId) await hubBroadcast(env, { type: "persona", persona: personaPublic(persona) });
       return json({ ok: true, persona: personaPublic(persona), personas: Object.values(PERSONAS).map(personaPublic) });
+    }
+    if ((request.method === "GET" || request.method === "POST") && path === "/mood") {
+      let moodId = null;
+      if (request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        moodId = body.mood;
+      }
+      const mood = moodId ? await setMood(env, moodId) : await getMood(env);
+      if (!mood) return json({ ok: false, error: "unknown mood" }, 400);
+      if (moodId) await hubBroadcast(env, { type: "mood", mood: moodPublic(mood) });
+      return json({ ok: true, mood: moodPublic(mood), moods: Object.values(MOODS).map(moodPublic) });
+    }
+    if ((request.method === "GET" || request.method === "POST" || request.method === "DELETE") && path === "/conversation") {
+      if (request.method === "DELETE") {
+        const deleted = await clearConversation(env);
+        return json({ ok: true, deleted, db_cleared: true });
+      }
+      if (request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const id = await saveConversation(env, { role: body.role, source: body.source === "phone" ? "phone" : "pc", kind: body.kind, text: body.text, ref: body.ref });
+        await maybeLearnFromHistory(env);
+        let remembered = 0;
+        if (body.kind === "call" && body.role !== "agent") {
+          remembered = await extractCallMemory(env, body.text).catch(() => 0);
+        }
+        return json({ ok: true, id, saved: id !== null, remembered });
+      }
+      return json({ ok: true, messages: await listConversation(env, url.searchParams.get("after"), url.searchParams.get("limit")) });
+    }
+    if (request.method === "POST" && path === "/conversation/batch") {
+      // Desktop offline outbox: reh gayi entries ek saath database mein,
+      // ref dedupe se duplicate nahi banta.
+      const body = await request.json().catch(() => ({}));
+      const items = Array.isArray(body.items) ? body.items.slice(0, 100) : [];
+      const saved = [];
+      for (const item of items) {
+        const id = await saveConversation(env, { role: item?.role, source: item?.source === "phone" ? "phone" : "pc", kind: item?.kind, text: item?.text, ref: item?.ref });
+        saved.push({ ref: item?.ref || null, id, saved: id !== null });
+      }
+      await maybeLearnFromHistory(env);
+      return json({ ok: true, saved });
+    }
+    if (request.method === "POST" && path === "/history/learn") {
+      // Agent history parh kar seekhay: force ho to threshold/gap nahi.
+      const body = await request.json().catch(() => ({}));
+      const result = await learnFromHistory(env, body.force === true);
+      return json({ ok: true, ...result });
+    }
+    if (request.method === "GET" && path === "/history") {
+      const rows = await readHistory(env, url.searchParams.get("q") || url.searchParams.get("limit") || "");
+      return json({ ok: true, messages: rows });
     }
     if (request.method === "POST" && path === "/remote/pair") {
       const code = makeRemoteCode();
@@ -2268,7 +2779,7 @@ var index_default = {
       const body = await request.json().catch(() => ({}));
       if (!body.prompt || String(body.prompt).length > 8000) return json({ ok: false, error: "prompt is required (max 8000 chars)" }, 400);
       const memories = await retrieveMemories(env, body.prompt);
-      const result = await runPlanWithSearch(env, body.prompt, memories, body.persona);
+      const result = await runPlanWithSearch(env, body.prompt, memories, body.persona, body.state);
       if (result.error) return json({ ok: false, error: result.error }, 502);
       const plan = sanitisePlan(result.plan, body.prompt); return json({ ok: true, plan, needs_approval: needsApproval(plan), searched: result.searched || false, quota: await getQuota(env) });
     }
@@ -2278,10 +2789,15 @@ var index_default = {
       if (!body.command || String(body.command).length > 4000) return json({ ok: false, error: "command is required (max 4000 chars)" }, 400);
       const taskId = "task-" + Date.now().toString(36) + "-" + crypto.randomUUID().slice(0, 8);
       const memories = await retrieveMemories(env, body.command);
-      const result = await runPlanWithSearch(env, body.command, memories, body.persona);
+      const result = await runPlanWithSearch(env, body.command, memories, body.persona, body.state);
       await env.SYSTEM_DB.prepare(
         "INSERT INTO tasks (id, command, source, status, created_at) VALUES (?, ?, ?, ?, ?)"
       ).bind(taskId, body.command, body.source || "laptop", result.error ? "failed" : "running", nowISO()).run();
+      // Phone queue wala user message pehle hi save hai; desktop se
+      // seedha aaya command yahan save hota hai taake dono par dikhe.
+      if (!body.queue_id) {
+        await saveConversation(env, { role: "user", source: body.source === "remote-phone" ? "phone" : "pc", kind: "chat", text: body.command, ref: body.history_ref || taskId + ":user" });
+      }
       if (result.error) return json({ ok: false, task_id: taskId, error: result.error }, 502);
       return json({
         ok: true,
@@ -2291,6 +2807,7 @@ var index_default = {
         needs_approval: needsApproval(sanitisePlan(result.plan, body.command)),
         searched: result.searched || false,
         persona: personaPublic(await getPersona(env, body.persona)),
+        mood: moodPublic(await getMood(env)),
         timings: { brain_ms: Date.now() - commandStarted, server_at: Date.now() },
         quota: await getQuota(env)
       });
@@ -2373,6 +2890,10 @@ var index_default = {
       await env.MEMORY_DB.prepare(
         "INSERT INTO episodes (command, summary, outcome, created_at) VALUES (?, ?, ?, ?)"
       ).bind(body.command || "", reportText.slice(0, 2e3), body.outcome || "done", nowISO()).run();
+      if (body.reply) {
+        await saveConversation(env, { role: "agent", source: body.source === "remote-phone" ? "phone" : "pc", kind: "chat", text: body.reply, ref: body.agent_history_ref || body.task_id + ":agent" });
+        await maybeLearnFromHistory(env);
+      }
       await hubBroadcast(env, { type: "report", task_id: body.task_id, status: body.outcome || "done", reply: body.reply || "", timings: body.timings || null });
       return json({ ok: true, saved: "report+episode" });
     }

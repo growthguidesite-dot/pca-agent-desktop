@@ -104,6 +104,7 @@
   .chatlog:hover::-webkit-scrollbar-thumb,.centre:hover::-webkit-scrollbar-thumb,.setbody:hover::-webkit-scrollbar-thumb,.subnav:hover::-webkit-scrollbar-thumb{background:#26365C}
   .centre,.setbody,.subnav{scrollbar-width:thin; scrollbar-color:transparent transparent}
   .centre:hover,.setbody:hover,.subnav:hover{scrollbar-color:#26365C transparent}
+  .syncmsg{margin:0 0 10px;font-size:14px;line-height:1.45}.syncmsg .srclabel{display:block;font-size:11px;color:var(--faint);margin-bottom:2px}.syncmsg.user{text-align:right}.syncmsg .bubble{display:inline-block;padding:8px 12px;border-radius:14px;background:#16223F;color:#E8EEF9;max-width:88%;text-align:left}.syncmsg.agent .bubble{background:#101A30}
   .chatempty{color:var(--faint); font-size:15px; line-height:1.55; display:flex; gap:10px; align-items:flex-start}
   .chatempty svg{width:19px; height:19px; margin-top:2px; color:var(--faint); flex:none}
   .msg{display:flex; margin-bottom:12px}
@@ -445,6 +446,31 @@
   @media (prefers-reduced-motion: reduce){
     .particles,.ring.r2,.orb,.orb::before,.orb::after,.raildot{animation:none !important}
   }
+
+  /* ---------- live call ---------- */
+  .callbtn{display:flex;align-items:center;gap:7px;padding:0 16px;height:40px;border-radius:999px;
+    background:rgba(46,230,168,.14);color:var(--green);border:1px solid rgba(46,230,168,.45);
+    font-size:15px;font-weight:600}
+  .callbtn:hover{background:rgba(46,230,168,.22)}
+  .callbtn.live{background:rgba(255,59,92,.16);color:#ff8296;border-color:rgba(255,59,92,.5)}
+  .calloverlay{position:fixed;inset:0;z-index:60;background:rgba(3,5,10,.94);
+    display:none;flex-direction:column;align-items:center;padding:28px 20px;overflow-y:auto}
+  .calloverlay.on{display:flex}
+  .callorb{width:160px;height:160px;border-radius:50%;margin:26px 0 16px;flex:none;
+    background:radial-gradient(circle at 35% 35%,#7dd3fc,#2563eb 60%,#1e3a8a);
+    box-shadow:0 0 44px rgba(37,99,235,.45);transition:transform .15s,box-shadow .15s}
+  .callorb.listening{box-shadow:0 0 64px rgba(52,211,153,.7)}
+  .callorb.speaking{transform:scale(1.08);box-shadow:0 0 76px rgba(125,211,252,.85)}
+  .callstatus{color:var(--dim);font-size:16px;min-height:22px;text-align:center}
+  .calldiag{color:var(--amber);font-size:13px;min-height:18px;text-align:center;margin-top:4px;max-width:620px;overflow-wrap:anywhere}
+  .callrow{display:flex;gap:10px;margin:16px 0;flex-wrap:wrap;justify-content:center;align-items:center}
+  .callrow select{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:15px}
+  .callstart{background:#2563eb;color:#fff;border-radius:999px;padding:12px 28px;font-size:16px;font-weight:600}
+  .callstart.stop{background:#dc2626}
+  .callclose{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:12px 22px;font-size:15px}
+  .calllog{width:100%;max-width:620px;font-size:15px;line-height:1.5}
+  .calllog div{margin:6px 0;padding:8px 12px;border-radius:12px;background:var(--panel2)}
+  .calllog .me{background:#1e3a8a;text-align:right}
 </style>
 </head>
 <body>
@@ -476,6 +502,10 @@
         <div class="qbar"><div class="qfill" id="qfill"></div></div>
         <span class="mono"><span id="qused">—</span><span> / 1000</span></span>
       </div>
+      <button class="callbtn" id="btnCall" type="button" aria-label="Live call shuru karo" title="Live call">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>
+        <span id="btnCallLabel">Call</span>
+      </button>
       <button class="iconbtn" id="btnModel" aria-label="Model" title="Model">
         <svg class="ic" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/></svg>
       </button>
@@ -547,6 +577,7 @@
               <span>Type a command below. While a task runs, its steps show here as small live lines — only this chat, in this fixed space.</span>
             </div>
 
+            <div id="syncHistory" aria-label="Phone aur PC ki mushtaraka guftagu"></div>
             <div class="activity" id="activity" hidden>
               <div class="msg user" id="usermsg" hidden><div class="bubble" id="userbubble"></div></div>
               <div class="act-head" id="actHead">
@@ -661,13 +692,18 @@
               <button class="switch" role="switch" aria-checked="true" aria-label="Keep PC awake"></button>
             </div>
             <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 1 2.5 6"/><path d="M3.5 12H8M3.5 7.5V12"/><path d="M12 7.5V12l3 2"/></svg>
+              <div class="grow"><b>Chat history</b><small id="historyStatus">Guftagu database mein save hoti hai, agent wahan se parh kar seekhta hai; PC aur phone dono par ek hi history</small></div>
+              <button class="btn-ghost" id="btnClearHistory" type="button">History clear karo</button>
+            </div>
+            <div class="srow">
               <svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h10M4 17.5h13"/></svg>
               <div class="grow"><b>Text size</b><small>Interface font size</small></div>
               <select class="sel" aria-label="Text size"><option>Medium</option><option>Large</option><option>Small</option></select>
             </div>
             <div class="srow">
               <svg class="ic" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5"/><path d="M4 19.5h16"/></svg>
-              <div class="grow"><b>App update</b><small id="updStatus">Version 0.2.0 · auto-update on hai</small></div>
+              <div class="grow"><b>App update</b><small id="updStatus">Auto-update on hai · check ho raha hai…</small></div>
               <button class="btn-ghost" id="btnCheckUpdate" type="button">Update check karo</button>
             </div>
           </section>
@@ -689,6 +725,11 @@
               <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M5 20.5c.8-3.6 3.6-5.4 7-5.4s6.2 1.8 7 5.4"/></svg>
               <div class="grow"><b>Voice character</b><small id="personaStatus">Dost wala lehja, halki shararat aur roast on hai</small></div>
               <select class="sel" id="personaSelect" aria-label="Voice character"><option value="jarvis">Daniel awaaz</option><option value="dost">Hannah awaaz</option><option value="manager">Troy awaaz</option><option value="funny">Austin awaaz</option><option value="serious">Diana awaaz</option><option value="teacher">Autumn awaaz</option></select>
+            </div>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01"/></svg>
+              <div class="grow"><b>Dost ka mood</b><small id="moodStatus">Normal Dost · PC aur phone dono par ek hi mood</small></div>
+              <select class="sel" id="moodSelect" aria-label="Dost ka mood"><option value="normal">Normal Dost</option><option value="mazak">Mazak Wala</option><option value="shararat">Shararat Wala</option><option value="gussa">Gussa Wala Dost</option><option value="serious">Serious Kaam Wala</option></select>
             </div>
             <div class="srow">
               <svg class="ic" viewBox="0 0 24 24"><path d="M13 3 4.5 13.5H11L9.8 21 18.5 10H12L13 3Z"/></svg>
@@ -780,6 +821,25 @@
   <button id="updInstall" type="button">Update karo</button>
   <button class="updx" id="updDismiss" type="button" aria-label="Band karo">✕</button>
 </div>
+
+<div class="calloverlay" id="callOverlay" role="dialog" aria-label="Live call">
+  <div class="callorb" id="callOrb"></div>
+  <div class="callstatus" id="callStatus">Call start dabao, dost se baat karo</div>
+  <div class="calldiag" id="callDiag" role="status" aria-live="polite"></div>
+  <div class="callrow">
+    <select id="callVoice" aria-label="Awaaz chuno">
+      <option value="Puck">Jawan dost, khush aur pur-josh (Puck)</option>
+      <option value="Achird">Dostana, naram aur apna sa (Achird)</option>
+      <option value="Fenrir" selected>Tez, full energy wala (Fenrir)</option>
+      <option value="Sadachbia">Zinda dil, hans mukh jawan (Sadachbia)</option>
+      <option value="Zubenelgenubi">Casual, be-takalluf dost jaisa (Zubenelgenubi)</option>
+      <option value="Umbriel">Pur-sukoon, easy-going jawan (Umbriel)</option>
+    </select>
+    <button class="callstart" id="btnCallToggle" type="button">Call start</button>
+    <button class="callclose" id="btnCallClose" type="button">Band karo</button>
+  </div>
+  <div class="calllog" id="callLog"></div>
+</div>
 <div class="toast" id="toast" role="status"></div>
 
 <script>
@@ -852,7 +912,14 @@
     var invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
     var banner = $("#updBanner"), txt = $("#updText"), btn = $("#updInstall"),
         status = $("#updStatus"), checkBtn = $("#btnCheckUpdate");
-    if (!invoke || !banner) { if (status) status.textContent = "Auto-update sirf installed app mein chalta hai"; return; }
+    if (!invoke || !banner) {
+      if (status) status.textContent = "Auto-update sirf installed app mein chalta hai";
+      if (checkBtn) checkBtn.addEventListener("click", function(){
+        if (status) status.textContent = "Auto-update sirf installed app mein chalta hai";
+        toast("Auto-update sirf installed app mein chalta hai");
+      });
+      return;
+    }
     function setStatus(s){ if (status) status.textContent = s; }
     function showBanner(s, withBtn){
       txt.textContent = s; btn.style.display = withBtn ? "" : "none";
@@ -867,12 +934,13 @@
           setStatus("Naya version " + info.version + " available hai (abhi " + info.current + ")");
           showBanner("Update available: v" + info.version, true);
         } else {
-          setStatus("Version " + (info ? info.current : "0.2.0") + " · sab se naya version hai");
+          setStatus("Version " + (info ? info.current : "?") + " · sab se naya version hai");
           if (manual) toast("App up to date hai");
         }
       }).catch(function(e){
-        if (manual) { checkBtn.disabled = false; setStatus("Update check nahi ho saka: " + e); }
-        /* startup check failures stay silent (offline / no release yet) */
+        if (manual) checkBtn.disabled = false;
+        /* failure must stay visible in Settings, never silent */
+        setStatus("Update check nahi ho saka: " + e);
       });
     }
     btn.addEventListener("click", function(){
@@ -893,8 +961,13 @@
       showBanner(s, false); setStatus(s);
     });
     setTimeout(function(){ check(false); }, 4000);
+    /* App aksar ghanton khuli rehti hai: sirf launch par check karne se
+       baad mein aane wala update kabhi nazar nahi aata tha. Har 30 minute
+       dobara check karo taake notice khud aa jaye. */
+    setInterval(function(){ check(false); }, 30 * 60 * 1000);
   })();
 </script>
 <script src="bridge.js"></script>
+<script src="live-call.js"></script>
 </body>
 </html>

@@ -46,6 +46,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pc_agent
 import settings_store
 import features
+import control_overlay
 import base64
 
 HOST = "127.0.0.1"
@@ -105,7 +106,11 @@ def _new_job(command, source="laptop", queue_id=None):
         _job_seq[0] += 1
         job_id = "job-%d" % _job_seq[0]
         job = {
-            "id": job_id, "command": command, "source": source,
+            "id": job_id,
+            # History ref ke liye har job ka unique nishan: app dobara
+            # khulay to job-1 phir banta hai, ref takra na jaye.
+            "uid": "%d-%d" % (int(time.time() * 1000), _job_seq[0]),
+            "command": command, "source": source,
             "queue_id": queue_id, "status": "queued", "events": [],
             "answer": None, "error": None, "quota": None,
             "approval": None, "timings": {},            # {"question": str} while waiting
@@ -130,6 +135,120 @@ def _event(job, kind, text):
 
 def _public_job(job):
     return {k: v for k, v in job.items() if not k.startswith("_")}
+
+
+def _push_history_entry(entry):
+    """Ek history entry DATABASE (Worker conversation table) mein.
+
+    Asal source database hai (user hidayat 2026-12-13) taake agent
+    history read karke seekh sakay. Ref dedupe hai: wohi entry dobara
+    jaye to DB mein duplicate nahi banta. Kamyab ho to local cache mein
+    synced nishan lag jata hai; na ho to entry outbox mein rehti hai.
+    """
+    try:
+        reply = pc_agent._req("POST", "/conversation", {
+            "role": entry.get("role"), "source": entry.get("source"),
+            "kind": entry.get("kind"), "text": entry.get("text"),
+            "ref": entry.get("ref")}, timeout=5)
+        if isinstance(reply, dict) and reply.get("ok") and reply.get("saved"):
+            features.mark_history_synced(entry.get("ref"), reply.get("id"))
+            return reply
+    except Exception:
+        pass
+    return None
+
+
+def _flush_history_outbox(limit=50):
+    """Offline reh gayi entries database mein bhej do (duplicate baghair).
+
+    Pending history-clear ho to pehle DB saaf karo, warna purani
+    entries clear ke baad wapas aa jayengi.
+    """
+    sent = 0
+    try:
+        if features.history_clear_pending():
+            reply = pc_agent._req("DELETE", "/conversation", timeout=5)
+            if isinstance(reply, dict) and reply.get("ok"):
+                features.set_history_clear_pending(
+                    False, features.history_cleared_at())
+            else:
+                return 0
+        for entry in features.pending_history(limit):
+            if _push_history_entry(entry):
+                sent += 1
+            else:
+                break  # server band hai, baaki aglay chakkar mein
+    except Exception:
+        pass
+    return sent
+
+
+def _record_history(role, text, source="pc", kind="chat", ref=None):
+    """Guftagu pehle local cache/outbox mein, phir foran DATABASE mein.
+
+    History likhna kabhi asal kaam na rokay, is liye har ghalti yahin
+    nigal jati hai aur entry outbox mein reh kar baad mein chali jati
+    hai. Secret filter features mein hai (secret DB mein bhi nahi jata,
+    kyunke cache mein hi save nahi hota).
+    """
+    try:
+        ref = ref or "pc:%d:%s" % (int(time.time() * 1000),
+                                   "agent" if role == "agent" else "user")
+        entry = features.append_history(role, text, source=source,
+                                        kind=kind, ref=ref)
+        item = entry or {"role": "agent" if role == "agent" else "user",
+                         "source": "phone" if source == "phone" else "pc",
+                         "kind": "call" if kind == "call" else "chat",
+                         "text": str(text or "").strip()[:4000],
+                         "ref": ref}
+        if item["text"] and not features.looks_secret(item["text"]):
+            _push_history_entry(item)
+        return entry
+    except Exception:
+        return None
+
+
+def _job_source(job):
+    return "phone" if job.get("source") == "remote-phone" else "pc"
+
+
+def _awareness_state():
+    """Plan se pehle maujooda haalat Worker ko: khuli apps/windows,
+    adhoora checkpoint, pichlay kaam ka natija. Koi hissa fail ho to
+    woh chhor do, kaam kabhi is ki wajah se na rukay."""
+    state = {}
+    try:
+        import hands
+        result = hands.list_running_apps()
+        if result.get("ok"):
+            state["running_apps"] = result.get("apps", [])[:30]
+            # Maujooda folder/context: VS Code window title se
+            # ("testing - Visual Studio Code" -> testing folder khula hai)
+            for app in state["running_apps"]:
+                title = str(app.get("title") or "")
+                if "Visual Studio Code" in title and " - " in title:
+                    folder = title.rsplit(" - Visual Studio Code", 1)[0]
+                    folder = folder.split(" - ")[-1].strip()
+                    if folder:
+                        state["current_folder"] = (
+                            folder + " (VS Code mein khula hai)")
+                    break
+    except Exception:
+        pass
+    try:
+        cp = features.load_checkpoint()
+        if cp:
+            state["checkpoint"] = {"command": cp.get("command", ""),
+                                   "done_count": cp.get("done_count", 0)}
+    except Exception:
+        pass
+    try:
+        last = features.load_last_task()
+        if last:
+            state["last_task"] = last
+    except Exception:
+        pass
+    return state
 
 
 def _queue_update(queue_id, status, task_id=None):
@@ -196,7 +315,117 @@ class _StoppedByOwner(Exception):
     pass
 
 
+_STEP_LABELS = {
+    "open_app": "app kholna", "open_vscode_folder": "VS Code mein folder kholna",
+    "focus_app": "khuli app samne lana",
+    "use_existing_app": "khuli app ko control karke use karna", "list_running_apps": "khuli apps dekhna",
+    "create_file": "file banana", "write_file": "file likhna",
+    "write_code": "code file likhna", "edit_file": "file badalna",
+    "delete_file": "file delete karna", "read_file": "file parhna",
+    "click": "click karna", "click_text": "screen par click karna",
+    "type": "likhna", "screenshot": "screenshot lena",
+    "run_code": "command chalana", "run_tests": "tests chalana",
+    "search_web": "web par dhoondna", "pc_health": "PC ki halat dekhna",
+}
+
+
+def _step_label(step):
+    action = str(step.get("action", "")).strip() if isinstance(step, dict) else ""
+    label = _STEP_LABELS.get(action, "ek step")
+    if action in ("create_file", "write_file", "write_code", "edit_file"):
+        name = os.path.basename(
+            pc_agent._step_target_path(step.get("detail", ""), step))
+        if name and name != str(step.get("detail", "")):
+            label += " (%s)" % name
+    return label
+
+
+def _friendly_reason(reason):
+    """Raw English/technical error user tak kabhi na jaye."""
+    text = str(reason or "").strip()
+    # Pehle se Roman Urdu dost wali wajah ho to wohi rakho.
+    if text.lower().startswith("yaar "):
+        return text
+    low = text.lower()
+    if "no screen item" in low or "not found" in low and "screen" in low:
+        return "screen par woh cheez nahi mili jis par click karna tha."
+    if "already exists" in low:
+        return "woh cheez pehle se mojood hai, maine usay chhera nahi."
+    if "protected" in low or "not allowed" in low:
+        return "yeh mehfooz jagah hai, wahan ye kaam mana hai."
+    if "approval" in low:
+        return "approval nahi mili, is liye woh step nahi chalaya."
+    return "woh step mukammal nahi ho saka."
+
+
+def _failure_answer(done, failures):
+    """Fail par plan wala dawa kabhi na dohao.
+
+    Asal ghalti (2026-12-13): plan ka reply pehle se 'hello.py likh diya'
+    keh raha tha, step fail hua, phir bhi wohi dawa raw English error ke
+    saath user ko chala gaya. Ab jawab sirf asal natijay se banta hai:
+    kya ho gaya, kya nahi hua, wajah Roman Urdu mein.
+    """
+    failed = failures[0] if failures else {}
+    parts = []
+    if done:
+        parts.append("Yaar, " + ", ".join(_step_label(s) for s in done)
+                     + " ho gaya.")
+    else:
+        parts.append("Yaar, ye kaam nahi ho saka.")
+    parts.append("Lekin " + _step_label(failed.get("step"))
+                 + " nahi ho saka. Wajah: "
+                 + _friendly_reason(failed.get("reason")))
+    parts.append("Jo nahi hua, usay ho gaya nahi keh raha. "
+                 "Dobara kaho ge to wahin se koshish karunga.")
+    return " ".join(parts)
+
+
 SCREEN_COMMAND = "__pc_agent_screen__"
+
+# GUI step fail ho to foran haar nahi: pehle screen dobara parho
+# (screen_understand/read_ui_list), phir wohi step ek dafa phir try
+# karo. Sirf tab jab asal harkat hui hi nahi (item na mila / focus
+# kho gaya), taake type/click do dafa na ho jaye. Hassas label
+# (Send/Pay waghera) par retry nahi, approval dobara nahi mangna.
+_GUI_RETRY_ACTIONS = {"click_text", "click", "use_existing_app"}
+_GUI_SENSITIVE_WORDS = ("send", "submit", "pay", "delete", "post",
+                        "bhejo", "kharido")
+
+
+def _gui_retryable(step, result):
+    if not isinstance(step, dict) or not isinstance(result, dict):
+        return False
+    action = str(step.get("action", "")).strip().lower()
+    if action not in _GUI_RETRY_ACTIONS:
+        return False
+    detail = str(step.get("detail", "")).lower()
+    if action == "use_existing_app" and "click_text" not in detail:
+        return False
+    if any(w in detail for w in _GUI_SENSITIVE_WORDS):
+        return False
+    error = str(result.get("error", "")).lower()
+    return ("nahi mila" in error or "not found" in error
+            or "samne nahi" in error or "focus" in error)
+
+
+def _gui_recovery(step, ask, stop_event, do_step=None):
+    """Screen dobara parh kar GUI step ek dafa phir try karo.
+    Returns (result, tried) — tried False ho to retry hua hi nahi."""
+    do_step = do_step or pc_agent.do_step
+    try:
+        do_step({"action": "screen_understand", "detail": ""},
+                approval_callback=ask, stop_event=stop_event)
+    except Exception:
+        pass
+    if stop_event is not None and stop_event.is_set():
+        return {"ok": False, "stopped": True,
+                "error": "stopped by Owner"}, True
+    try:
+        return do_step(step, approval_callback=ask,
+                       stop_event=stop_event), True
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}, True
 
 
 def _queue_stopped(queue_id):
@@ -235,14 +464,37 @@ def _upload_screenshot_to_phone(path):
     return None
 
 
+def _record_job_answer(job):
+    if job.get("answer"):
+        _record_history("agent", job["answer"], source=_job_source(job),
+                        ref="job:%s:agent" % job.get("uid", job["id"]))
+
+
 def _run_job(job):
+    # User ki baat pehle history mein, taake kaam fail/ruk bhi jaye to
+    # guftagu disk par mehfooz rahe, app band honay par gayab na ho.
+    _record_history(
+        "user",
+        "Phone se screen manga" if job["command"].strip() == SCREEN_COMMAND
+        else job["command"],
+        source=_job_source(job),
+        # Phone wala message DB mein queue ref se pehle hi hai; wohi
+        # ref rakho taake duplicate na bane.
+        ref=("queue:%s:user" % job["queue_id"]) if job.get("queue_id")
+        else "job:%s:user" % job.get("uid", job["id"]))
     with _run_lock:  # sequential: one command at a time
         if job["_stop_event"].is_set():
             job["status"] = "stopped"
-            job["answer"] = "Stopped before it started. Nothing was done."
+            job["answer"] = "Tum ne control le liya, main shuru honay se pehle hi ruk gaya. Kuch nahi kiya."
             job["finished_at"] = time.time()
+            _record_job_answer(job)
             return
         job["status"] = "running"
+        control_overlay.remember_foreground()
+        # Esc global hotkey: pass-through ke lamhay overlay focused
+        # nahi hota, phir bhi Esc se control foran wapas mile.
+        control_overlay.start_escape_watch(
+            lambda: job["_stop_event"].set())
         job["started_at"] = time.time(); job["timings"]["pc_started_at"] = int(job["started_at"]*1000)
         _event(job, "step", "Thinking…")
         task_id = None
@@ -262,7 +514,9 @@ def _run_job(job):
                 effective = shortcut["command"] if shortcut.get("ok") else job["command"]
                 reply = pc_agent._req(
                     "POST", "/command",
-                    {"command": effective, "source": job["source"]})
+                    {"command": effective, "source": job["source"],
+                     "queue_id": job["queue_id"],
+                     "state": _awareness_state()})
                 task_id = reply.get("task_id"); job["timings"].update(reply.get("timings") or {}); job["timings"]["brain_done_at"] = int(time.time()*1000)
                 job["quota"] = reply.get("quota")
                 plan = reply.get("plan") or {}
@@ -285,6 +539,11 @@ def _run_job(job):
                     break
                 action = str(step.get("action", "")).strip() if isinstance(step, dict) else ""
                 _event(job, "step", "Running: %s" % (action or "step"))
+                # Pass-through poora step NAHI: sirf asal input
+                # injection ke lamhay hands.py ke primitives
+                # control_overlay.agent_input() se kholte hain.
+                # read_ui/app launch/intezar ke dauran overlay band
+                # rehta hai, user click neeche nahi jata.
                 try:
                     result = pc_agent.do_step(step, approval_callback=ask, stop_event=job['_stop_event'])
                 except Exception as exc:  # noqa: BLE001
@@ -306,28 +565,77 @@ def _run_job(job):
                     features.save_checkpoint(job["command"], steps, step_index + 1, task_id)
                     _event(job, "step", "Done: %s" % action)
                 else:
+                    # GUI step fail: foran haar nahi. Screen dobara
+                    # parh kar ek dafa phir try karo, phir bhi na ho
+                    # to sach batao ke do tareeqay try kiye.
+                    if _gui_retryable(step, result):
+                        _event(job, "step",
+                               "GUI step nahi hua, screen dobara parh "
+                               "kar doosra tareeqa try kar raha hoon")
+                        retry, _tried = _gui_recovery(
+                            step, ask, job["_stop_event"])
+                        if retry.get("stopped") or \
+                                job["_stop_event"].is_set():
+                            failures.append(
+                                {"step": step,
+                                 "reason": "stopped by Owner"})
+                            break
+                        if retry.get("ok"):
+                            done.append(step)
+                            features.save_checkpoint(
+                                job["command"], steps, step_index + 1,
+                                task_id)
+                            _event(job, "step",
+                                   "Done (doosray tareeqay se): %s"
+                                   % action)
+                            continue
+                        result = retry
+                        failures.append(
+                            {"step": step,
+                             "reason": _friendly_reason(
+                                 result.get("error", "failed"))
+                             + " Do tareeqay try kiye, dono nahi hue.",
+                             "error_detail": result.get(
+                                 "error_detail", "")})
+                        break
                     failures.append({"step": step,
-                                     "reason": result.get("error", "failed")})
+                                     "reason": _friendly_reason(
+                                         result.get("error", "failed")),
+                                     "error_detail": result.get(
+                                         "error_detail", "")})
                     break
             if failures and failures[0]["reason"].startswith("stopped by Owner"):
                 outcome = "stopped"  # noqa: F841 (set again below for clarity)
                 outcome = "stopped"
-                job["answer"] = answer or "Stopped at your word. Nothing else was done."
+                job["answer"] = "Tum ne control le liya, main ruk gaya. Aadha kaam ho sakta hai, aage kuch nahi kiya."
             elif failures:
                 outcome = "failed"
-                job["answer"] = (answer + " " if answer else "") + \
-                    "One step could not finish: %s" % failures[0]["reason"]
+                # Plan ka reply dawa ho sakta hai jo fail ke baad jhoota
+                # hai, is liye fail par jawab asal natijay se banta hai.
+                job["answer"] = _failure_answer(done, failures)
             else:
                 outcome = "done"
                 job["answer"] = answer or "Done."
             if outcome == "done": features.clear_checkpoint()
             job["status"] = outcome
+            try:
+                features.save_last_task(job["command"], outcome,
+                                        job.get("answer") or "")
+            except Exception:
+                pass
             if task_id:
                 try:
                     pc_agent._req("POST", "/report", {
                         "task_id": task_id, "command": job["command"],
+                        "source": job["source"],
                         "steps_done": done, "failures": failures,
-                        "outcome": outcome, "reply": answer,
+                        "outcome": outcome,
+                        # Plan wala dawa nahi, asal natija wala jawab:
+                        # fail par phone/desktop par jhoota "ho gaya"
+                        # kabhi na jaye, conversation sync bhi yehi hai.
+                        "reply": job.get("answer") or answer,
+                        "agent_history_ref":
+                            "job:%s:agent" % job.get("uid", job["id"]),
                         "timings": job["timings"],
                         "attachments": attachments})
                 except Exception:
@@ -341,7 +649,7 @@ def _run_job(job):
                     pass
         except _StoppedByOwner:
             job["status"] = "stopped"
-            job["answer"] = "Stopped at your word. Nothing else was done."
+            job["answer"] = "Tum ne control le liya, main ruk gaya. Aadha kaam ho sakta hai, aage kuch nahi kiya."
             if job["queue_id"] is not None:
                 try:
                     _queue_update(job["queue_id"], "stopped", task_id=task_id)
@@ -350,13 +658,17 @@ def _run_job(job):
         except Exception as exc:  # noqa: BLE001 — honest, no traceback to UI
             job["status"] = "failed"
             job["error"] = settings_store.redact_secrets(str(exc))
-            job["answer"] = "Could not run that: %s" % job["error"]
+            job["answer"] = ("Yaar, ye kaam shuru hi nahi ho saka. "
+                             "Dobara koshish karo, phir bhi na ho to "
+                             "mujhe batao.")
             if job["queue_id"] is not None:
                 try:
                     _queue_update(job["queue_id"], "failed", task_id=task_id)
                 except Exception:
                     pass
         finally:
+            _record_job_answer(job)  # done/failed/stopped, asal jawab hi
+            control_overlay.end_job()
             job["finished_at"] = time.time(); job["timings"]["pc_finished_at"] = int(job["finished_at"]*1000); job["timings"]["pc_total_ms"] = int((job["finished_at"]-(job["started_at"] or job["finished_at"]))*1000)
             job["approval"] = None
 
@@ -408,6 +720,7 @@ def _queue_poller():
         _queue_wake.wait(15.0)
         _queue_wake.clear()
         try:
+            _flush_history_outbox()
             _check_queue_once()
         except Exception:
             continue
@@ -566,8 +879,29 @@ def _ram_pct(total, available):
 
 
 def _windows_uptime_seconds():
+    """Seconds since boot, excluding sleep/hibernate time.
+
+    GetTickCount64 and psutil.boot_time() both keep counting across
+    Fast Startup shutdowns and hibernation, so a PC switched on this
+    morning can report days of "uptime" — the wrong value the user
+    saw. QueryInterruptTimePrecise counts only awake time since boot
+    (100 ns units), which matches what a person means by uptime.
+    Returns None when unavailable so the UI shows a dash, not a guess.
+    """
     import ctypes
-    return int(ctypes.windll.kernel32.GetTickCount64() // 1000)
+    try:
+        ticks = ctypes.c_ulonglong(0)
+        if ctypes.windll.kernel32.QueryInterruptTimePrecise(
+                ctypes.byref(ticks)):
+            seconds = int(ticks.value // 10_000_000)
+            if 0 <= seconds < 10 * 365 * 86400:
+                return seconds
+    except Exception:
+        pass
+    try:
+        return int(ctypes.windll.kernel32.GetTickCount64() // 1000)
+    except Exception:
+        return None
 
 
 def _windows_ram_percent():
@@ -640,7 +974,8 @@ def system_readings():
         import psutil
         ram = float(psutil.virtual_memory().percent)
         disk = float(psutil.disk_usage("C:\\" if is_windows else "/").percent)
-        uptime = max(0, int(time.time() - psutil.boot_time()))
+        uptime = (_windows_uptime_seconds() if is_windows
+                  else max(0, int(time.time() - psutil.boot_time())))
     except Exception:
         try:
             if is_windows:
@@ -766,6 +1101,50 @@ def _mic_stop_and_transcribe():
     return {"ok": True, "text": text, "seconds": round(seconds, 2),
             "quota": data.get("quota")}
 
+LIVE_MODELS = ("gemini-4-live", "gemini-3.8-live",
+               "gemini-3.1-flash-live-preview")
+
+
+def live_token(model=None):
+    """Mint a single-use Gemini Live ephemeral token via the Worker.
+
+    The real GEMINI_API_KEY stays a Worker secret; the desktop UI only
+    ever receives the short-lived token. Owner auth uses the stored
+    Worker URL + owner token, same as speech-to-text.
+    """
+    worker_url, owner_token = settings_store.load_connection_credentials()
+    if not worker_url or not owner_token:
+        return {"ok": False,
+                "error": "Pehle Settings mein Worker URL aur owner token lagao."}
+    chosen = model if model in LIVE_MODELS else LIVE_MODELS[0]
+    req = urllib.request.Request(
+        worker_url + "/remote/live-token",
+        data=json.dumps({"model": chosen}).encode(), method="POST",
+        headers={"Authorization": "Bearer " + owner_token,
+                 "Content-Type": "application/json",
+                 "User-Agent": pc_agent.USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = str(json.loads(exc.read().decode()).get("error") or "")
+        except Exception:
+            pass
+        return {"ok": False, "error": "Live call token nahi mila (HTTP %d)%s"
+                % (exc.code, (": " + detail) if detail else "")}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": "Live call token nahi mila: %s" % exc}
+    if not data.get("token"):
+        return {"ok": False, "error": str(data.get("error") or
+                                          "Live call token nahi mila.")}
+    return {"ok": True, "token": data["token"],
+            "model": data.get("model") or chosen,
+            "mood": data.get("mood"),
+            # Core memories + skills, live call instruction ke liye
+            "context": data.get("context") or ""}
+
 
 # ---------------------------------------------------------------- HTTP
 _server = None
@@ -875,6 +1254,37 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(system_readings())
             if path == "/api/persona":
                 return self._send(pc_agent._req("GET", "/persona"))
+            if path == "/api/mood":
+                return self._send(pc_agent._req("GET", "/mood"))
+            if path == "/api/history":
+                # Asal history database mein hai; ye local cache hai jo
+                # offline bhi dikhta hai. Outbox peeche se flush hota hai.
+                threading.Thread(target=_flush_history_outbox,
+                                 daemon=True).start()
+                return self._send({"ok": True,
+                                   "messages": features.load_history(),
+                                   "pending_sync":
+                                       len(features.pending_history())})
+            if path == "/api/conversation":
+                query = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query)
+                after = (query.get("after") or ["0"])[0]
+                limit = (query.get("limit") or ["80"])[0]
+                if not after.isdigit() or not limit.isdigit():
+                    return self._send({"ok": False,
+                                       "error": "after/limit number hon"},
+                                      400)
+                _flush_history_outbox()
+                reply = pc_agent._req(
+                    "GET", "/conversation?after=%s&limit=%s"
+                    % (after, limit))
+                # Server sync wali baatein local history mein merge,
+                # duplicate baghair, taake offline bhi dikhen.
+                try:
+                    features.merge_history(reply.get("messages"))
+                except Exception:
+                    pass
+                return self._send(reply)
             if path == "/api/quota":
                 return self._send(pc_agent._req("GET", "/quota"))
             if path == "/api/settings":
@@ -918,6 +1328,25 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         try:
             query = urllib.parse.parse_qs(parsed.query)
+            if parsed.path == "/api/history":
+                # Confirm UI mein ho chuka; ab DATABASE aur local cache
+                # dono saaf. DB na mile to pending tombstone reh jata
+                # hai, purani copy merge se wapas nahi ayegi aur server
+                # miltay hi DB bhi saaf ho jayega.
+                cleared_at = time.time()
+                db_ok = False
+                try:
+                    reply = pc_agent._req("DELETE", "/conversation",
+                                          timeout=5)
+                    db_ok = bool(isinstance(reply, dict)
+                                 and reply.get("ok"))
+                except Exception:
+                    db_ok = False
+                features.clear_history()
+                features.set_history_clear_pending(not db_ok, cleared_at)
+                return self._send({"ok": True, "db_cleared": db_ok,
+                                   "local_cleared": True,
+                                   "pending_db_clear": not db_ok})
             if parsed.path in ("/api/skills", "/api/memory"):
                 ident = (query.get("id") or [""])[0]
                 if not ident.isdigit():
@@ -931,7 +1360,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         bucket = ("command" if path == "/api/command"
-                  else "mic" if path.startswith("/api/mic/")
+                  else "mic" if path.startswith("/api/mic/") or path == "/api/live/token"
                   else "sensitive")
         if not self._preflight(bucket):
             return
@@ -976,8 +1405,10 @@ class Handler(BaseHTTPRequestHandler):
                 job["_approval_event"].set()
                 if job["status"] in ("queued", "awaiting_approval"):
                     job["status"] = "stopped"
-                    job["answer"] = "Stopped at your word. Nothing else was done."
+                    job["answer"] = "Tum ne control le liya, main ruk gaya. Aadha kaam ho sakta hai, aage kuch nahi kiya."
                 return self._send({"ok": True, "job": _public_job(job)})
+            if path == "/api/live/token":
+                return self._send(live_token(body.get("model")))
             if path == "/api/mic/start":
                 return self._send(mic_start())
             if path == "/api/mic/stop":
@@ -1008,6 +1439,28 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/persona":
                 return self._send(pc_agent._req(
                     "POST", "/persona", {"persona": body.get("persona")}))
+            if path == "/api/mood":
+                return self._send(pc_agent._req(
+                    "POST", "/mood", {"mood": body.get("mood")}))
+            if path == "/api/conversation":
+                # Desktop call transcript pehle local history mein (server
+                # band ho tab bhi mehfooz), phir server par taake mobile
+                # par bhi wohi guftagu dikhe. Ref dono jagah ek hi, is
+                # liye sync merge par duplicate nahi banta. Secret
+                # filter local bhi hai aur Worker par bhi.
+                ref = body.get("ref") or "call:%d:%s" % (
+                    int(time.time() * 1000),
+                    "agent" if body.get("role") == "agent" else "user")
+                # _record_history cache + database dono karta hai;
+                # server band ho to outbox se baad mein chala jayega.
+                entry = _record_history(
+                    body.get("role"), body.get("text"), source="pc",
+                    kind=body.get("kind") or "call", ref=ref)
+                row = next((e for e in features.load_history()
+                            if e.get("ref") == ref), None)
+                saved = bool(row and row.get("synced"))
+                return self._send({"ok": True, "saved": saved,
+                                   "queued": not saved, "ref": ref})
             if path == "/api/remote/pair":
                 reply = pc_agent._req("POST", "/remote/pair", {})
                 _remote_code["code"] = reply.get("code")

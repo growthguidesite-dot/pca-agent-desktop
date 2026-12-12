@@ -15,6 +15,8 @@ import platform
 import subprocess
 import sys
 
+import control_overlay
+
 IS_WINDOWS = platform.system() == "Windows"
 
 
@@ -46,11 +48,37 @@ def allow_sleep():
     return {"ok": True, "kept_awake": False}
 
 
+def _glide_to(pyautogui, x, y):
+    """Cursor narmi se wahan le jao jahan click hona hai, teleport nahi.
+    User ki shikayat (2026-12-13): agent kabhi mouse use karta nazar
+    nahi aaya, kyunke pyautogui.click(x, y) cursor ko foran wahan
+    pahuncha kar click kar deta tha. Ab harkat nazar aati hai taake
+    user dekh sakay agent kya kar raha hai. Caller agent_input()
+    pass-through ke andar hota hai, overlay ham-ahang rehta hai."""
+    x, y = int(x), int(y)
+    try:
+        cx, cy = pyautogui.position()
+        dist = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
+    except Exception:
+        dist = 600
+    # Asal bande jaisi tez harkat (user hidayat 2026-12-13: dheere
+    # nahi, tezi se), lekin teleport bilkul nahi: chhoti doori
+    # ~0.08s, lambi doori par bhi ~0.25s se zyada nahi.
+    duration = min(0.25, max(0.08, dist / 4000.0))
+    tween = getattr(pyautogui, "easeInOutQuad", None)
+    if tween is not None:
+        pyautogui.moveTo(x, y, duration=duration, tween=tween)
+    else:
+        pyautogui.moveTo(x, y, duration=duration)
+    return x, y
+
+
 def move_mouse(x, y):
     if not IS_WINDOWS:
         _need_windows("move_mouse")
     import pyautogui
-    pyautogui.moveTo(int(x), int(y), duration=0.3)
+    with control_overlay.agent_input():
+        _glide_to(pyautogui, x, y)
     return {"ok": True, "x": int(x), "y": int(y)}
 
 
@@ -58,50 +86,305 @@ def click(x=None, y=None):
     if not IS_WINDOWS:
         _need_windows("click")
     import pyautogui
-    if x is not None and y is not None:
-        pyautogui.click(int(x), int(y))
-    else:
+    with control_overlay.agent_input():
+        if x is not None and y is not None:
+            _glide_to(pyautogui, x, y)
         pyautogui.click()
     return {"ok": True}
 
 
-def type_text(text):
+def type_text(text, stop_event=None):
+    """Chunk mein type karo taake Stop lambi typing ke beech mein bhi
+    foran asar kare (pehle 10000 haroof = ~100 second rukna parta tha).
+    Ruk jaye to aadha typed saaf batao, poora dawa nahi."""
     if not IS_WINDOWS:
         _need_windows("type_text")
     import pyautogui
-    pyautogui.typewrite(str(text), interval=0.01)
-    return {"ok": True, "typed_chars": len(str(text))}
+    text = str(text)
+    typed = 0
+    with control_overlay.agent_input():
+        for i in range(0, len(text), 100):
+            if stop_event is not None and stop_event.is_set():
+                return {"ok": False, "stopped": True,
+                        "typed_chars": typed,
+                        "error": "stopped by Owner"}
+            chunk = text[i:i + 100]
+            # Asal bande jaisi tez typing (user hidayat 2026-12-13):
+            # ~0.015s/harf, yani takreeban 65 haroof/second, tez
+            # lekin phir bhi nazar aata hai ke keyboard chal raha hai.
+            pyautogui.typewrite(chunk, interval=0.015)
+            typed += len(chunk)
+    return {"ok": True, "typed_chars": typed}
 
 
-def open_app(name):
-    """Open an installed app by name (e.g. 'WhatsApp'). Uses Windows start."""
-    if not IS_WINDOWS:
-        _need_windows("open_app")
+_APP_ALIASES = {
+    "visual studio code": "code", "vs code": "code", "vscode": "code",
+    "google chrome": "chrome", "chrome": "chrome",
+    "microsoft edge": "msedge", "edge": "msedge",
+    "file explorer": "explorer", "explorer": "explorer",
+    "command prompt": "cmd", "cmd": "cmd",
+}
+
+
+def _clean_app_name(name):
     clean = str(name or "").strip()
     if not clean:
-        raise ValueError("open_app needs an app name.")
+        raise ValueError("App ka naam chahiye.")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}", clean):
-        raise ValueError("open_app: app name contains a character that is not allowed.")
-    aliases = {
-        "visual studio code": "code", "vs code": "code", "vscode": "code",
-        "google chrome": "chrome", "chrome": "chrome",
-        "microsoft edge": "msedge", "edge": "msedge",
-        "file explorer": "explorer", "explorer": "explorer",
-        "command prompt": "cmd", "cmd": "cmd",
-    }
-    target = aliases.get(clean.lower(), clean)
+        raise ValueError("App ke naam mein ye nishan nahi chal sakte.")
+    return clean
+
+
+def _running_windows():
+    """Visible top-level windows: title, process name, pid, handle."""
+    import win32gui
+    windows = []
+    try:
+        foreground = win32gui.GetForegroundWindow()
+    except Exception:
+        foreground = None
+
+    def _collect(handle, _extra):
+        if not win32gui.IsWindowVisible(handle):
+            return
+        title = win32gui.GetWindowText(handle).strip()
+        if not title:
+            return
+        _tid, pid = win32gui.GetWindowThreadProcessId(handle)
+        process = ""
+        try:
+            import psutil
+            process = psutil.Process(pid).name()
+        except Exception:
+            pass
+        windows.append({"title": title, "process": process,
+                        "process_id": int(pid), "handle": int(handle),
+                        "foreground": handle == foreground})
+
+    win32gui.EnumWindows(_collect, None)
+    return windows[:100]
+
+
+def list_running_apps(_windows=None):
+    """Chalti hui apps/windows ki list, taake brain ko pata ho kya
+    pehle se khula hai aur dobara na kholay."""
+    if _windows is None:
+        if not IS_WINDOWS:
+            _need_windows("list_running_apps")
+        _windows = _running_windows()
+    apps = [{"title": w.get("title", ""), "process": w.get("process", "")}
+            for w in _windows]
+    return {"ok": True, "count": len(apps), "apps": apps}
+
+
+def _find_window(name, windows):
+    clean = _clean_app_name(name)
+    target = _APP_ALIASES.get(clean.lower(), clean).lower()
+    # Process name match first (code.exe, chrome.exe...), phir title.
+    # Ek hi app ki kai windows hon (maslan do Chrome) to jo samne hai
+    # wohi chuno, pehli mili hui andhi window nahi.
+    matches = [w for w in windows
+               if str(w.get("process", "")).lower()
+               in (target, target + ".exe")]
+    if not matches:
+        matches = [w for w in windows
+                   if clean.lower() in str(w.get("title", "")).lower()]
+    if not matches:
+        return None
+    return next((w for w in matches if w.get("foreground")), matches[0])
+
+
+def _focus_window(handle):
+    """Window samne lao aur VERIFY karo ke asal mein samne aayi.
+    Windows aksar peeche wale process ko focus nahi deta, is liye
+    AttachThreadInput wala tareeqa bhi try hota hai. True sirf tab
+    jab foreground window wohi ho, warna False (jhoota dawa nahi)."""
+    import time
+    import win32con
+    import win32gui
+    if win32gui.IsIconic(handle):
+        win32gui.ShowWindow(handle, win32con.SW_RESTORE)
+    if win32gui.GetForegroundWindow() == handle:
+        return True
+    win32gui.SetForegroundWindow(handle)
+    if win32gui.GetForegroundWindow() == handle:
+        return True
+    try:
+        import win32api
+        import win32process
+        fg = win32gui.GetForegroundWindow()
+        fg_thread = win32process.GetWindowThreadProcessId(fg)[0] if fg else 0
+        my_thread = win32api.GetCurrentThreadId()
+        attached = False
+        if fg_thread and fg_thread != my_thread:
+            attached = bool(win32process.AttachThreadInput(
+                my_thread, fg_thread, True))
+        try:
+            win32gui.BringWindowToTop(handle)
+            win32gui.SetForegroundWindow(handle)
+        finally:
+            if attached:
+                win32process.AttachThreadInput(my_thread, fg_thread, False)
+    except Exception:
+        pass
+    for _ in range(10):
+        if win32gui.GetForegroundWindow() == handle:
+            return True
+        time.sleep(0.05)
+    return win32gui.GetForegroundWindow() == handle
+
+
+def _focus_verified(focus, handle):
+    """Injected focus (tests) None de to purana rawaj: kamyab samjho.
+    Asal _focus_window hamesha True/False deta hai."""
+    result = focus(handle)
+    return result is not False
+
+
+def focus_app(name, _windows=None, _focus=None):
+    """Khuli hui app ki window samne lao. Nayi copy kabhi nahi khulti."""
+    clean = _clean_app_name(name)
+    if _windows is None:
+        if not IS_WINDOWS:
+            _need_windows("focus_app")
+        _windows = _running_windows()
+    found = _find_window(clean, _windows)
+    if not found:
+        return {"ok": False,
+                "error": f"'{clean}' khuli hui nahi mili, is liye samne nahi la saka."}
+    if not _focus_verified(_focus or _focus_window, found["handle"]):
+        return {"ok": False, "reused": True,
+                "error": f"'{clean}' khuli hai lekin Windows ne usay samne "
+                         "nahi aanay diya, is liye control nahi liya. "
+                         "Us window par ek click karke phir kaho."}
+    return {"ok": True, "focused": found.get("title", ""),
+            "process": found.get("process", ""), "reused": True,
+            "verified_foreground": True}
+
+
+def open_app(name, new_window=False, _windows=None, _focus=None, _popen=None):
+    """Open an app by name — lekin agar woh pehle se khuli hai to usi
+    window ko samne lao, doosri copy mat kholo. Nayi window sirf tab
+    jab owner wazeh kahe (new_window=True)."""
+    if _windows is None and _popen is None and not IS_WINDOWS:
+        _need_windows("open_app")
+    clean = _clean_app_name(name)
+    if not new_window:
+        windows = _windows
+        if windows is None and IS_WINDOWS:
+            try:
+                windows = _running_windows()
+            except Exception:
+                windows = []
+        if windows:
+            found = _find_window(clean, windows)
+            if found:
+                if not _focus_verified(_focus or _focus_window,
+                                       found["handle"]):
+                    return {"ok": False, "opened": clean, "reused": True,
+                            "error": f"'{clean}' pehle se khuli hai lekin "
+                                     "Windows ne usay samne nahi aanay "
+                                     "diya. Doosri copy nahi kholi. Us "
+                                     "window par ek click karke phir kaho."}
+                return {"ok": True, "opened": clean, "reused": True,
+                        "focused": found.get("title", ""),
+                        "verified_foreground": True}
+    target = _APP_ALIASES.get(clean.lower(), clean)
+    popen = _popen or subprocess.Popen
     if target == "code":
-        candidates = [
-            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe"),
-            r"C:\Program Files\Microsoft VS Code\Code.exe",
-            r"C:\Program Files (x86)\Microsoft VS Code\Code.exe",
-        ]
-        exe = next((x for x in candidates if os.path.isfile(x)), None)
+        exe = _vscode_exe()
         if exe:
-            subprocess.Popen([exe])
-            return {"ok": True, "opened": clean, "path": exe}
-    subprocess.Popen(f'start "" "{target}"', shell=True)  # noqa: S602
-    return {"ok": True, "opened": clean, "target": target}
+            popen([exe, "--new-window"] if new_window else [exe])
+            return {"ok": True, "opened": clean, "path": exe, "reused": False}
+    if _popen is not None:
+        popen(f'start "" "{target}"')
+    else:
+        subprocess.Popen(f'start "" "{target}"', shell=True)  # noqa: S602
+    return {"ok": True, "opened": clean, "target": target, "reused": False}
+
+
+_FOLDER_BASES = {"desktop": "Desktop", "documents": "Documents",
+                 "downloads": "Downloads"}
+_RESERVED_NAMES = ({"con", "prn", "aux", "nul"}
+                   | {"com%d" % n for n in range(1, 10)}
+                   | {"lpt%d" % n for n in range(1, 10)})
+
+
+def validate_folder_name(name):
+    """One plain folder name only — no path, no traversal, no Windows
+    reserved names. Raises ValueError with a Roman Urdu reason."""
+    clean = str(name or "").strip()
+    if not clean or len(clean) > 80:
+        raise ValueError("Folder ka naam khaali ya bohat lamba hai.")
+    if clean in (".", "..") or any(c in clean for c in '/\\:*?"<>|') \
+            or any(ord(c) < 32 for c in clean):
+        raise ValueError("Folder ke naam mein ye nishan nahi chal sakte: / \\ : * ? \" < > |")
+    if clean.endswith((".", " ")):
+        raise ValueError("Folder ka naam dot ya space par khatam nahi ho sakta.")
+    if clean.split(".")[0].lower() in _RESERVED_NAMES:
+        raise ValueError("Ye naam Windows ne apne liye rakha hai, doosra naam rakho.")
+    return clean
+
+
+def _vscode_exe():
+    candidates = [
+        os.path.expandvars(r"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe"),
+        r"C:\Program Files\Microsoft VS Code\Code.exe",
+        r"C:\Program Files (x86)\Microsoft VS Code\Code.exe",
+    ]
+    exe = next((x for x in candidates if os.path.isfile(x)), None)
+    if exe:
+        return exe
+    import shutil
+    return shutil.which("code")
+
+
+def open_vscode_folder(spec, _popen=None, _home=None, _exe=None):
+    """Create a folder (Desktop/Documents/Downloads only) and open THAT
+    folder in VS Code directly — no screen clicking, so a missing
+    'New Folder' screen item can never fail this. spec is a plain name
+    or JSON {"name": "testing", "where": "Documents"}.
+    No approval: same owner rule as create_file / open_app."""
+    import json as _json
+    if isinstance(spec, str) and spec.strip().startswith("{"):
+        try:
+            spec = _json.loads(spec)
+        except Exception:
+            raise ValueError("Folder ki tafseel samajh nahi aayi.")
+    if isinstance(spec, dict):
+        name, where = spec.get("name"), spec.get("where") or "Documents"
+    else:
+        name, where = spec, "Documents"
+    clean = validate_folder_name(name)
+    base_name = _FOLDER_BASES.get(str(where).strip().lower())
+    if not base_name:
+        raise ValueError("Folder sirf Desktop, Documents ya Downloads mein ban sakta hai.")
+    if not IS_WINDOWS and _popen is None:
+        _need_windows("open_vscode_folder")
+    home = _home or os.path.expanduser("~")
+    folder = os.path.join(home, base_name, clean)
+    # Belt and braces: the resolved folder must stay inside the base.
+    base_real = os.path.realpath(os.path.join(home, base_name))
+    if os.path.dirname(os.path.realpath(folder)) != base_real:
+        raise ValueError("Folder ka rasta mehfooz nahi hai.")
+    if os.path.isfile(folder):
+        return {"ok": False, "path": folder,
+                "error": f"'{clean}' naam ki file pehle se {base_name} mein hai, "
+                         "is liye folder nahi bana. Doosra naam bata do."}
+    existed = os.path.isdir(folder)
+    os.makedirs(folder, exist_ok=True)
+    exe = _exe or _vscode_exe()
+    if not exe:
+        return {"ok": False, "path": folder, "created": not existed,
+                "error": f"Folder '{clean}' {base_name} mein ban gaya hai, lekin "
+                         "VS Code is PC par nahi mila, is liye khula nahi."}
+    popen = _popen or subprocess.Popen
+    # --reuse-window: khula VS ho to folder usi window mein khule,
+    # doosra VS na khule. Khula na ho to nayi window khud ban jati hai.
+    popen([exe, "--reuse-window", folder])
+    return {"ok": True, "path": folder, "name": clean, "where": base_name,
+            "created": not existed, "opened_in": "Visual Studio Code",
+            "reused_window": True}
 
 
 def read_ui_list():
@@ -222,7 +505,20 @@ def create_file(path, content=""):
     existing file is never silently overwritten by a create step."""
     target = _guarded_path(path)
     if os.path.exists(target):
+        # Wohi file wohi content ke saath pehle se ho to maqsad poora hai,
+        # fail karna ghalat hoga. Content alag ho to kabhi overwrite nahi.
+        try:
+            with open(target, encoding="utf-8") as f:
+                if f.read() == str(content):
+                    return {"ok": True, "path": target,
+                            "chars": len(str(content)), "created": False,
+                            "already_existed": True}
+        except Exception:
+            pass
         raise FileExistsError(f"create_file: '{target}' already exists; use edit_file instead.")
+    parent = os.path.dirname(target)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     with open(target, "w", encoding="utf-8") as f:
         f.write(str(content))
     return {"ok": True, "path": target, "chars": len(str(content)), "created": True}
@@ -254,18 +550,19 @@ def scroll(amount, x=None, y=None):
     if not IS_WINDOWS:
         _need_windows("scroll")
     import pyautogui
-    if x is not None and y is not None:
-        pyautogui.moveTo(int(x), int(y), duration=0.2)
-    pyautogui.scroll(int(amount))
+    with control_overlay.agent_input():
+        if x is not None and y is not None:
+            _glide_to(pyautogui, x, y)
+        pyautogui.scroll(int(amount))
     return {"ok": True, "scrolled": int(amount)}
 
 def right_click(x=None, y=None):
     if not IS_WINDOWS:
         _need_windows("right_click")
     import pyautogui
-    if x is not None and y is not None:
-        pyautogui.rightClick(int(x), int(y))
-    else:
+    with control_overlay.agent_input():
+        if x is not None and y is not None:
+            _glide_to(pyautogui, x, y)
         pyautogui.rightClick()
     return {"ok": True}
 
@@ -273,16 +570,13 @@ def double_click(x=None, y=None):
     if not IS_WINDOWS:
         _need_windows("double_click")
     import pyautogui
-    if x is not None and y is not None:
-        pyautogui.doubleClick(int(x), int(y))
-    else:
+    with control_overlay.agent_input():
+        if x is not None and y is not None:
+            _glide_to(pyautogui, x, y)
         pyautogui.doubleClick()
     return {"ok": True}
 
-def hotkey(keys):
-    if not IS_WINDOWS:
-        _need_windows("hotkey")
-    import pyautogui
+def _hotkey_parts(keys):
     parts = [part.strip().lower() for part in str(keys).split("+") if part.strip()]
     allowed = ({"ctrl", "alt", "shift", "win", "enter", "esc", "tab", "space",
                 "backspace", "delete", "home", "end", "pageup", "pagedown",
@@ -291,10 +585,19 @@ def hotkey(keys):
                | {str(n) for n in range(10)}
                | {"f%d" % n for n in range(1, 13)})
     if not parts or len(parts) > 4 or any(k not in allowed for k in parts):
-        raise ValueError("hotkey keys are not allowed.")
+        raise ValueError("Ye hotkey allowed nahi hai.")
     if "win" in parts and any(k in parts for k in ("l", "r")):
-        raise ValueError("That hotkey is not allowed.")
-    pyautogui.hotkey(*parts)
+        raise ValueError("Ye hotkey allowed nahi hai.")
+    return parts
+
+
+def hotkey(keys):
+    if not IS_WINDOWS:
+        _need_windows("hotkey")
+    import pyautogui
+    parts = _hotkey_parts(keys)
+    with control_overlay.agent_input():
+        pyautogui.hotkey(*parts)
     return {"ok": True, "hotkey": "+".join(parts)}
 
 def read_file(path, max_chars=8000):
@@ -309,8 +612,230 @@ def clipboard_paste():
     if not IS_WINDOWS:
         _need_windows("clipboard_paste")
     import pyautogui
-    pyautogui.hotkey("ctrl", "v")
+    with control_overlay.agent_input():
+        pyautogui.hotkey("ctrl", "v")
     return {"ok": True}
+
+
+# Existing app control (user hidayat 2026-12-13): jo app pehle se chal
+# rahi ho, maslan Chrome, user kahe "is ko use karo" to agent control
+# le kar USI window ke andar kaam kare, nayi copy/profile kabhi na
+# khole. Har op se pehle window focus + verify, op ke baad foreground
+# aur title dobara check, taake "ho gaya" sirf verify par kaha jaye.
+class _StoppedExisting(Exception):
+    pass
+
+
+class _FocusLostExisting(Exception):
+    pass
+
+
+_EXISTING_OPS = {"focus", "read_ui", "click_text", "type", "hotkey"}
+_CHROME_OPS = {"navigate", "new_tab", "switch_tab", "back", "forward",
+               "reload", "address_bar"}
+
+
+def _is_chrome(name, window):
+    target = _APP_ALIASES.get(str(name or "").strip().lower(),
+                              str(name or "").strip()).lower()
+    process = str((window or {}).get("process", "")).lower()
+    return target == "chrome" or process in ("chrome", "chrome.exe")
+
+
+def _chrome_url(raw):
+    text = str(raw or "").strip()
+    if not text or any(c.isspace() for c in text) or len(text) > 2000:
+        raise ValueError("Web address saaf likho, masalan youtube.com.")
+    if "://" not in text:
+        text = "https://" + text
+    return validate_browse_url(text)
+
+
+def use_existing_app(spec, _windows=None, _focus=None, _hotkey=None,
+                     _type=None, _read_ui=None, _click=None,
+                     _foreground=None, stop_event=None):
+    """Khuli hui app ke andar kaam. spec JSON/dict:
+    {"app": "Chrome", "op": "navigate", "url": "youtube.com"}
+    {"app": "Chrome", "op": "new_tab"|"switch_tab"|"back"|"forward"|
+     "reload"|"address_bar", "index": 2}
+    {"app": "<koi bhi khuli app>", "op": "focus"|"read_ui"|
+     "click_text"|"type"|"hotkey", "text": "...", "keys": "ctrl+s"}
+    App khuli na ho to saaf fail, nayi copy KHUD kabhi nahi khulti."""
+    import json as _json
+    if isinstance(spec, str):
+        try:
+            spec = _json.loads(spec)
+        except Exception:
+            raise ValueError("Existing app ki tafseel samajh nahi aayi.")
+    if not isinstance(spec, dict):
+        raise ValueError("Existing app ki tafseel samajh nahi aayi.")
+    app = _clean_app_name(spec.get("app") or spec.get("name"))
+    op = str(spec.get("op") or "focus").strip().lower()
+    if op not in _EXISTING_OPS | _CHROME_OPS:
+        raise ValueError(f"'{op}' wala kaam existing app mein nahi hota.")
+    if _windows is None:
+        if not IS_WINDOWS:
+            _need_windows("use_existing_app")
+        _windows = _running_windows()
+    found = _find_window(app, _windows)
+    if not found:
+        return {"ok": False, "reused": False,
+                "error": f"'{app}' khuli hui nahi mili, is liye usay use "
+                         "nahi kar saka aur nayi copy bhi nahi kholi. "
+                         "Pehle kholne ko kaho to khol dunga."}
+    chrome = _is_chrome(app, found)
+    if op in _CHROME_OPS and not chrome:
+        return {"ok": False, "reused": True,
+                "error": f"'{op}' sirf Chrome ke liye hai, '{app}' par nahi."}
+    if not _focus_verified(_focus or _focus_window, found["handle"]):
+        return {"ok": False, "reused": True,
+                "error": f"'{app}' khuli hai lekin Windows ne usay samne "
+                         "nahi aanay diya, is liye control nahi liya. "
+                         "Us window par ek click karke phir kaho."}
+
+    def _still_mine():
+        """Har input se pehle dobara check: wohi window samne hai?
+        Popup ya user click focus le jaye to ghalat window mein type/
+        Enter nahi jayega, kaam wahin ruk jayega."""
+        if stop_event is not None and stop_event.is_set():
+            raise _StoppedExisting()
+        try:
+            if _foreground is not None:
+                fg = _foreground()
+            elif IS_WINDOWS:
+                import win32gui
+                fg = win32gui.GetForegroundWindow()
+            else:
+                fg = found["handle"]
+        except Exception:
+            fg = found["handle"]
+        if fg != found["handle"]:
+            raise _FocusLostExisting()
+
+    def press(keys):
+        _still_mine()
+        parts = _hotkey_parts(keys)
+        if _hotkey is not None:
+            _hotkey("+".join(parts))
+        else:
+            hotkey("+".join(parts))
+
+    def write(text):
+        _still_mine()
+        text = str(text or "")
+        if not text:
+            raise ValueError("Likhnay ke liye text chahiye.")
+        if len(text) > 2000:
+            raise ValueError("Text bohat lamba hai.")
+        if any(ord(c) > 127 for c in text):
+            raise ValueError("Ye text is tareeqay se type nahi ho sakta, "
+                             "sirf English haroof chalte hain.")
+        (_type or (lambda t: type_text(t, stop_event=stop_event)))(text)
+
+    result = {"ok": True, "app": app, "op": op, "reused": True,
+              "window": found.get("title", ""),
+              "process": found.get("process", ""),
+              "verified_foreground": True}
+    try:
+        if op == "focus":
+            pass
+        elif op == "read_ui":
+            items = (_read_ui or read_ui_list)().get("items", [])
+            mine = [i for i in items
+                    if i.get("window_handle") == found["handle"]]
+            result.update({"count": len(mine), "items": mine[:200]})
+        elif op == "click_text":
+            text = str(spec.get("text") or "").strip()
+            if not text:
+                raise ValueError("Click ke liye item ka naam chahiye.")
+            items = (_read_ui or read_ui_list)().get("items", [])
+            mine = [i for i in items
+                    if i.get("window_handle") == found["handle"]]
+            # Exact naam pehle, substring baad mein: "Send" dhoondte hue
+            # "Send feedback" par click na ho jaye.
+            match = next((i for i in mine
+                          if str(i.get("name", "")).strip().lower()
+                          == text.lower()), None)
+            if match is None:
+                match = next((i for i in mine
+                              if text.lower()
+                              in str(i.get("name", "")).lower()), None)
+            if not match:
+                return {"ok": False, "reused": True,
+                        "error": f"'{app}' ki window mein '{text}' naam ka "
+                                 "item nahi mila, is liye click nahi hua."}
+            _still_mine()
+            (_click or click)(match["x"], match["y"])
+            result["clicked"] = {"name": match.get("name", ""),
+                                 "x": match["x"], "y": match["y"]}
+        elif op == "type":
+            write(spec.get("text"))
+            result["typed_chars"] = len(str(spec.get("text") or ""))
+        elif op == "hotkey":
+            press(spec.get("keys") or "")
+            result["hotkey"] = "+".join(_hotkey_parts(spec.get("keys") or ""))
+        elif op == "address_bar":
+            press("ctrl+l")
+        elif op == "navigate":
+            url = _chrome_url(spec.get("url") or spec.get("text"))
+            press("ctrl+l")
+            write(url)
+            press("enter")
+            result["url"] = url
+        elif op == "new_tab":
+            press("ctrl+t")
+            if spec.get("url"):
+                url = _chrome_url(spec.get("url"))
+                write(url)
+                press("enter")
+                result["url"] = url
+        elif op == "switch_tab":
+            index = spec.get("index")
+            if index is None:
+                press("ctrl+tab")
+            else:
+                index = int(index)
+                if not 1 <= index <= 8:
+                    raise ValueError("Tab number 1 se 8 tak rakho.")
+                press(f"ctrl+{index}")
+                result["index"] = index
+        elif op == "back":
+            press("alt+left")
+        elif op == "forward":
+            press("alt+right")
+        elif op == "reload":
+            press("ctrl+r")
+    except _StoppedExisting:
+        return {"ok": False, "stopped": True, "reused": True,
+                "error": "stopped by Owner"}
+    except _FocusLostExisting:
+        return {"ok": False, "reused": True,
+                "error": f"'{app}' ki window samne nahi rahi, "
+                         "is liye aage kuch nahi kiya taake ghalat "
+                         "window mein type ya Enter na chala jaye."}
+    # Verify: kaam ke baad bhi wohi app samne hai ya nahi, title kya hai.
+    try:
+        if _foreground is not None:
+            fg = _foreground()
+        elif IS_WINDOWS:
+            import win32gui
+            fg = win32gui.GetForegroundWindow()
+        else:
+            fg = found["handle"]
+        result["still_foreground"] = fg == found["handle"]
+        if IS_WINDOWS and _windows is not None:
+            pass  # tests mein asal title dobara nahi parha jata
+        elif IS_WINDOWS:
+            import win32gui
+            result["title_after"] = win32gui.GetWindowText(
+                found["handle"]).strip()
+    except Exception:
+        result["still_foreground"] = None
+    if result.get("still_foreground") is False:
+        result["ok"] = False
+        result["error"] = (f"'{app}' par kaam shuru kiya lekin woh window "
+                           "samne nahi rahi, is liye natija confirm nahi.")
+    return result
 
 
 def kill_process_tree(proc):
@@ -329,14 +854,14 @@ def kill_process_tree(proc):
             pass
 
 
-def run_code(command, stop_event=None, timeout=120):
-    """Run a small script/test. The CALLER (pc_agent.py) must ask the Owner
-    first — permission before running anything (Plan §7). Killable via
-    stop_event so the Stop button actually stops it. Windows-only."""
-    if not IS_WINDOWS:
-        _need_windows("run_code")
+def _run_shell(command, stop_event=None, timeout=120, cwd=None):
+    """Shell command chalao; Stop har 0.25s check, kill poora tree.
+    Kill ke baad bhi pipe band na ho to hamesha ke liye atko mat:
+    aakhri communicate par bhi timeout hai."""
     import time as _time
     kwargs = {} if IS_WINDOWS else {"start_new_session": True}
+    if cwd:
+        kwargs["cwd"] = cwd
     proc = subprocess.Popen(str(command), shell=True, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, **kwargs)  # noqa: S602
     deadline = _time.monotonic() + timeout
@@ -345,21 +870,38 @@ def run_code(command, stop_event=None, timeout=120):
             out, err = proc.communicate(timeout=0.25)
             break
         except subprocess.TimeoutExpired:
-            if stop_event is not None and stop_event.is_set():
+            stopped = stop_event is not None and stop_event.is_set()
+            if stopped or _time.monotonic() > deadline:
                 kill_process_tree(proc)
-                out, err = proc.communicate()
-                return {"ok": False, "returncode": proc.returncode,
-                        "stdout": (out or "")[-4000:], "stderr": (err or "")[-4000:],
-                        "stopped": True, "error": "stopped by Owner"}
-            if _time.monotonic() > deadline:
-                kill_process_tree(proc)
-                out, err = proc.communicate()
+                try:
+                    out, err = proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    for stream in (proc.stdout, proc.stderr):
+                        try:
+                            stream.close()
+                        except Exception:
+                            pass
+                    out, err = "", ""
+                if stopped:
+                    return {"ok": False, "returncode": proc.returncode,
+                            "stdout": (out or "")[-4000:],
+                            "stderr": (err or "")[-4000:],
+                            "stopped": True, "error": "stopped by Owner"}
                 return {"ok": False, "returncode": proc.returncode,
                         "stdout": (out or "")[-4000:],
                         "stderr": ((err or "") + "\nTimed out.").strip()[-4000:],
                         "error": "command timed out"}
     return {"ok": proc.returncode == 0, "returncode": proc.returncode,
             "stdout": (out or "")[-4000:], "stderr": (err or "")[-4000:]}
+
+
+def run_code(command, stop_event=None, timeout=120):
+    """Run a small script/test. The CALLER (pc_agent.py) must ask the Owner
+    first — permission before running anything (Plan §7). Killable via
+    stop_event so the Stop button actually stops it. Windows-only."""
+    if not IS_WINDOWS:
+        _need_windows("run_code")
+    return _run_shell(command, stop_event=stop_event, timeout=timeout)
 
 
 def undo_action(step):

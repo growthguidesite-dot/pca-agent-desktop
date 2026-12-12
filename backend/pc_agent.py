@@ -20,8 +20,10 @@ Rules enforced here (Report Part 2):
 - Stop command: --stop, or typing "ruk jao" / "stop" at the prompt.
 """
 import argparse
+import ast
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -29,7 +31,10 @@ import urllib.request
 
 import settings_store
 from hands import (
-    click, move_mouse, open_app, open_browser_page, read_ui_list,
+    click, focus_app, list_running_apps, move_mouse, open_app,
+    use_existing_app,
+    open_browser_page, open_vscode_folder,
+    read_ui_list,
     screenshot, type_text, keep_awake, allow_sleep,
     undo_action, write_file, run_code,
     scroll, right_click, double_click, hotkey, read_file, clipboard_paste,
@@ -43,7 +48,10 @@ SENSITIVE = {"send", "delete", "pay", "post"}
 # Anything else (including new/unknown Worker actions) is rejected locally,
 # whatever the Worker/brain asks for.
 ALLOWED_ACTIONS = frozenset({
-    "open_app", "click", "move_mouse", "type", "read_ui_list", "screenshot",
+    "open_app", "open_vscode_folder", "list_running_apps", "focus_app",
+    "use_existing_app",
+    "click", "move_mouse", "type",
+    "read_ui_list", "screenshot",
     "browse_open", "browse_read", "write_file", "scroll", "right_click",
     "double_click", "hotkey", "read_file", "clipboard_paste", "create_file",
     "edit_file", "delete_file", "write_code", "screen_understand",
@@ -162,14 +170,285 @@ def _coords(detail):
     return x, y
 
 
-def _step_target_path(detail):
+_FILE_PATH_KEYS = ("path", "file", "filename", "file_name", "name", "target")
+_FILE_CONTENT_KEYS = ("content", "text", "code", "body", "data")
+_FILE_OLD_KEYS = ("old", "old_text", "find", "search")
+_FILE_NEW_KEYS = ("new", "new_text", "replace", "replacement")
+
+
+def _spec_from_mapping(spec):
+    if not isinstance(spec, dict):
+        return None
+    out = {}
+    for keys, field in ((_FILE_PATH_KEYS, "path"),
+                        (_FILE_CONTENT_KEYS, "content"),
+                        (_FILE_OLD_KEYS, "old"), (_FILE_NEW_KEYS, "new")):
+        for key in keys:
+            if spec.get(key) is not None:
+                out[field] = str(spec[key])
+                break
+    return out if out.get("path", "").strip() else None
+
+
+def _looks_like_path(text):
+    text = str(text or "").strip().strip("\"'")
+    if not text or len(text) > 500 or "\n" in text:
+        return False
+    if re.search(r"[\\/]", text):
+        return True
+    return bool(re.fullmatch(r"[\w .()\-]+\.[A-Za-z0-9]{1,12}", text))
+
+
+def _extract_json_field(text, keys):
+    """Adhooray JSON se bhi field nikaalo, masalan band brace ghayab ho."""
+    for key in keys:
+        match = re.search(
+            r"[\"']" + re.escape(key) + r"[\"']\s*:\s*\"((?:\\.|[^\"\\])*)\"?",
+            text, re.S)
+        if match:
+            raw = match.group(1)
+            try:
+                return json.loads('"' + raw + '"')
+            except Exception:
+                return raw.replace("\\n", "\n").replace("\\t", "\t") \
+                          .replace('\\"', '"').replace("\\\\", "\\")
+    return None
+
+
+def parse_file_spec(detail, step=None):
+    """Brain ki file detail har aam format mein samjho.
+
+    Asal ghalti (2026-12-13): create_file ki detail sahi JSON nahi thi,
+    parse fail hua, hello.py bani hi nahi. Brain kabhi plain text,
+    kabhi adhoora JSON, kabhi path/content alag fields mein bhej deta
+    hai. Jo samajh aaye woh chalao; bilkul na samajh aaye to None, aur
+    caller Roman Urdu wajah dega, raw English error nahi.
+    """
+    # 1) path/content step ke alag fields mein.
+    if isinstance(step, dict):
+        spec = _spec_from_mapping(step)
+        if spec:
+            return spec
+    if isinstance(detail, dict):
+        return _spec_from_mapping(detail)
+    raw_text = str(detail or "")
+    text = raw_text.strip()
+    if not text:
+        return None
+    # Code fence hatao: ```json ... ```
+    fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S | re.I)
+    if fence:
+        text = fence.group(1).strip()
+    # 2) Sahi JSON, ya JSON ke baad fazool text.
+    for candidate in (text, text[text.find("{"):text.rfind("}") + 1]
+                      if "{" in text and "}" in text else ""):
+        if not candidate:
+            continue
+        try:
+            spec = _spec_from_mapping(json.loads(candidate))
+            if spec:
+                return spec
+        except Exception:
+            pass
+        # 3) Python dict jaisa single-quote format.
+        try:
+            spec = _spec_from_mapping(ast.literal_eval(candidate))
+            if spec:
+                return spec
+        except Exception:
+            pass
+    # 4) Adhoora JSON: path/content regex se.
+    path = _extract_json_field(text, _FILE_PATH_KEYS)
+    if path and _looks_like_path(path):
+        spec = {"path": path.strip()}
+        for keys, field in ((_FILE_CONTENT_KEYS, "content"),
+                            (_FILE_OLD_KEYS, "old"), (_FILE_NEW_KEYS, "new")):
+            value = _extract_json_field(text, keys)
+            if value is not None:
+                spec[field] = value
+        return spec
+    # 5) Label wala plain text: "path: X" phir "content:" ke baad sab.
+    labelled = re.match(
+        r"(?:path|file|filename)\s*[:=]\s*(.+?)\s*\n"
+        r"(?:content|text|code)\s*[:=]\s*\n?(.*)\Z", text, re.S | re.I)
+    if labelled and _looks_like_path(labelled.group(1)):
+        content = labelled.group(2)
+        if raw_text.endswith("\n") and content and not content.endswith("\n"):
+            content += "\n"
+        return {"path": labelled.group(1).strip().strip("\"'"),
+                "content": content}
+    # 6) Pehli line path, baqi content. Ya sirf path (khaali file).
+    first, _, rest = text.partition("\n")
+    if _looks_like_path(first):
+        if raw_text.endswith("\n") and rest and not rest.endswith("\n"):
+            rest += "\n"
+        return {"path": first.strip().strip("\"'"), "content": rest}
+    # 7) "path | content" ya "path :: content".
+    for sep in ("|", "::"):
+        if sep in text:
+            left, _, right = text.partition(sep)
+            if _looks_like_path(left):
+                return {"path": left.strip().strip("\"'"),
+                        "content": right.strip()}
+    return None
+
+
+def _file_error(action, spec, exc=None):
+    """User ko Roman Urdu wajah, raw technical error sirf andar ke log mein."""
+    name = os.path.basename(str((spec or {}).get("path", "")).strip()) \
+        or "file"
+    raw = str(exc or "")
+    if isinstance(exc, FileExistsError) or "already exists" in raw:
+        msg = (f"yaar {name} pehle se mojood hai aur us ka content "
+               "alag hai, is liye maine usay chhera nahi.")
+    elif "protected" in raw or "not allowed" in raw:
+        msg = f"yaar {name} mehfooz jagah par hai, wahan likhna mana hai."
+    elif "too large" in raw:
+        msg = f"yaar {name} ka content bohat bara hai, file nahi ban saki."
+    elif "not found" in raw and action == "edit_file":
+        msg = (f"yaar {name} mein woh purana text nahi mila jo badalna "
+               "tha, is liye koi tabdeeli nahi hui.")
+    elif isinstance(exc, (PermissionError, OSError)):
+        msg = (f"yaar {name} nahi ban saki, Windows ne us jagah likhne "
+               "se roka hai.")
+    else:
+        msg = (f"yaar {name} nahi ban saki, file ka path ya content "
+               "sahi nahi aaya tha.")
+    return {"ok": False, "action": action, "error": msg,
+            "error_detail": raw or "unparseable file detail"}
+
+
+def _run_file_step(action, detail, step):
+    spec = parse_file_spec(detail, step)
+    if not spec:
+        return _file_error(action, None)
     try:
-        return str(json.loads(detail).get("path", detail))
+        if action == "create_file":
+            result = create_file(spec["path"], spec.get("content", ""))
+        elif action == "edit_file" and "old" in spec:
+            result = edit_file(spec["path"], spec["old"],
+                               spec.get("new", ""))
+        else:  # write_file, write_code, edit_file baghair old ke
+            result = write_file(spec["path"], spec.get("content", ""))
+    except Exception as exc:  # noqa: BLE001 — wajah Roman Urdu mein
+        return _file_error(action, spec, exc)
+    # Verify: file asal mein hai aur content wohi hai jo likha tha.
+    # Baghair is ke "ho gaya" ka dawa nahi hoga.
+    try:
+        with open(result["path"], encoding="utf-8") as fh:
+            on_disk = fh.read()
+        expected = spec.get("content")
+        result["verified"] = bool(
+            os.path.isfile(result["path"])
+            and (expected is None or "old" in spec
+                 or on_disk == str(expected)))
     except Exception:
-        return str(detail or "")
+        result["verified"] = False
+    if not result["verified"]:
+        return _file_error(action, spec,
+                           RuntimeError("verify failed: " + result["path"]))
+    return result
 
 
-def do_step(step, approval_callback=None, stop_event=None):
+def _step_target_path(detail, step=None):
+    spec = parse_file_spec(detail, step)
+    if spec:
+        return spec["path"]
+    return str(detail or "")
+
+
+# GUI approval bypass band karo (audit 2026-12-13): pehle sirf
+# send/delete/pay/post/delete_file/run_code/run_tests gated thay, lekin
+# agent GUI click se "Send"/"Submit"/"Pay" dabaa kar, form submit karke
+# ya Enter se message bhej kar wohi kaam baghair approval kar sakta tha.
+# Ab hassas label wala GUI click, form submit aur bhejne wala Enter
+# bhi approval maangta hai. Coordinate click par element ka naam UI
+# list se pehchana jata hai; naam na mile to ye hadd report mein hai.
+_SENSITIVE_GUI_RE = re.compile(
+    r"\b(send|submit|post|publish|pay|payment|checkout|buy|purchase|"
+    r"place order|order now|delete|remove|transfer|confirm payment|"
+    r"sign in|log in|login|bhejo|bhej do|bhej dein|delete karo|"
+    r"mita do|kharido|ada karo)\b", re.I)
+_MESSAGING_APPS = ("chrome", "whatsapp", "telegram", "gmail", "outlook",
+                   "teams", "slack", "discord", "messenger", "edge",
+                   "msedge", "browser")
+
+
+def _sensitive_gui_label(text):
+    return bool(_SENSITIVE_GUI_RE.search(str(text or "")))
+
+
+def _gui_approval_question(action, detail, step):
+    """Hassas GUI step ho to approval sawal, warna None."""
+    if action == "click_text" and _sensitive_gui_label(detail):
+        return f"screen par '{detail}' dabana hai, ye hassas kaam hai"
+    if action == "hotkey":
+        keys = {k.strip().lower() for k in str(detail).split("+")}
+        if "enter" in keys:
+            return "Enter dabana hai, is se message/form bheja ja sakta hai"
+    if action == "type" and str(detail).rstrip(" \t").endswith(("\n", "\r")):
+        return "text ke aakhir mein Enter hai, is se bheja ja sakta hai"
+    if action == "use_existing_app":
+        try:
+            spec = json.loads(detail) if isinstance(detail, str) else detail
+        except Exception:
+            spec = {}
+        if isinstance(spec, dict):
+            op = str(spec.get("op") or "").lower()
+            if op == "click_text" and _sensitive_gui_label(spec.get("text")):
+                return (f"{spec.get('app')} mein '{spec.get('text')}' "
+                        "dabana hai, ye hassas kaam hai")
+            if op == "hotkey":
+                keys = {k.strip().lower()
+                        for k in str(spec.get("keys") or "").split("+")}
+                app = str(spec.get("app") or "").lower()
+                if "enter" in keys and any(a in app for a in _MESSAGING_APPS):
+                    return (f"{spec.get('app')} mein Enter dabana hai, "
+                            "is se message bheja ja sakta hai")
+            if op == "type" and str(spec.get("text") or "").rstrip(" \t") \
+                    .endswith(("\n", "\r")):
+                return "text ke aakhir mein Enter hai, is se bheja ja sakta hai"
+    if action == "browser_task":
+        try:
+            spec = json.loads(detail) if isinstance(detail, str) else detail
+        except Exception:
+            spec = {}
+        if isinstance(spec, dict):
+            if spec.get("submit_text"):
+                return (f"form submit karna hai "
+                        f"('{spec.get('submit_text')}')")
+            if spec.get("action") == "click" and \
+                    _sensitive_gui_label(spec.get("text")):
+                return f"web page par '{spec.get('text')}' dabana hai"
+            for label in (spec.get("fields") or {}):
+                if re.search(r"password|card|payment|cvv|otp|pin",
+                             str(label), re.I):
+                    return f"form mein hassas field '{label}' bharna hai"
+    return None
+
+
+def _click_target_label(x, y, ui_items=None):
+    """Coordinate par kaun sa element hai, naam UI list se. Na mile
+    to khaali string (approval gate naam par chalta hai)."""
+    items = ui_items
+    if items is None:
+        try:
+            items = read_ui_list().get("items", [])
+        except Exception:
+            return ""
+    best, best_dist = "", None
+    for item in items or []:
+        try:
+            dist = abs(int(item["x"]) - x) + abs(int(item["y"]) - y)
+        except Exception:
+            continue
+        if dist <= 40 and (best_dist is None or dist < best_dist):
+            best, best_dist = str(item.get("name") or ""), dist
+    return best
+
+
+def do_step(step, approval_callback=None, stop_event=None,
+            _ui_items=None):
     """Do ONE Brain step, then return the new screen state (UI list).
 
     Desktop-side enforcement, independent of the Worker: strict action
@@ -192,19 +471,58 @@ def do_step(step, approval_callback=None, stop_event=None):
         return {"ok": False, "action": action, "stopped_by_owner": True,
                 "error": "stopped by Owner"}
     needs_approval = action in APPROVAL_ACTIONS
+    gui_question = _gui_approval_question(action, detail, step)
+    if gui_question:
+        needs_approval = True
+    if action in ("click", "right_click", "double_click"):
+        try:
+            _x, _y = _coords(detail)
+            _label = _click_target_label(_x, _y, _ui_items)
+        except Exception:
+            _label = ""
+        if _label and _sensitive_gui_label(_label):
+            gui_question = (f"screen par '{_label}' dabana hai, "
+                            "ye hassas kaam hai")
+            needs_approval = True
     if action in ("write_file", "create_file", "edit_file", "write_code"):
         # Ordinary document/code writes keep the Owner's no-prompt rule, but
         # writing an executable/script (persistence risk) always asks.
-        if _step_target_path(detail).lower().endswith(_EXECUTABLE_SUFFIXES):
+        if _step_target_path(detail, step).lower().endswith(_EXECUTABLE_SUFFIXES):
             needs_approval = True
     if needs_approval:
         ask = approval_callback or ask_owner
-        question = (f"delete this file: {_step_target_path(detail)}"
-                    if action == "delete_file" else f"{action}: {detail}")
+        question = (f"delete this file: {_step_target_path(detail, step)}"
+                    if action == "delete_file"
+                    else gui_question or f"{action}: {detail}")
         if not ask(question[:2000]):
             return {"ok": False, "action": action, "stopped_by_owner": True}
+        # Approval ke dauran Stop aa gaya ho to approved step bhi na chale.
+        if stop_event is not None and stop_event.is_set():
+            return {"ok": False, "action": action, "stopped": True,
+                    "error": "stopped by Owner"}
     if action == "open_app":
-        result = open_app(detail)
+        # detail: plain naam, ya JSON {"name": "...", "new_window": true}
+        # nayi window sirf tab jab owner wazeh kahe; warna khuli app reuse.
+        try:
+            spec = json.loads(detail)
+        except Exception:
+            spec = None
+        if isinstance(spec, dict):
+            result = open_app(spec.get("name", ""),
+                              new_window=bool(spec.get("new_window")))
+        else:
+            result = open_app(detail)
+    elif action == "list_running_apps":
+        result = list_running_apps()
+    elif action == "focus_app":
+        result = focus_app(detail)
+    elif action == "use_existing_app":
+        # Khuli app (maslan Chrome) user se control le kar usi window
+        # mein kaam; nayi copy kabhi nahi. Approval nahi: user ne khud
+        # "is ko use karo" kaha hota hai, hassas kaam phir bhi gated hai.
+        result = use_existing_app(detail, stop_event=stop_event)
+    elif action == "open_vscode_folder":
+        result = open_vscode_folder(detail)
     elif action == "click":
         x, y = _coords(detail)
         result = click(x, y)
@@ -214,7 +532,7 @@ def do_step(step, approval_callback=None, stop_event=None):
     elif action == "type":
         if len(detail) > 10000:
             return {"ok": False, "action": action, "error": "typed text too long"}
-        result = type_text(detail)
+        result = type_text(detail, stop_event=stop_event)
     elif action == "read_ui_list":
         result = read_ui_list()
     elif action == "screenshot":
@@ -224,12 +542,7 @@ def do_step(step, approval_callback=None, stop_event=None):
     elif action == "browse_read":
         result = open_browser_page(detail)
     elif action == "write_file":
-        # detail is JSON: {"path": "...", "content": "..."}
-        try:
-            spec = json.loads(detail)
-            result = write_file(spec["path"], spec.get("content", ""))
-        except Exception as e:  # noqa: BLE001
-            return {"ok": False, "action": action, "error": f"write_file needs JSON path+content: {e}"}
+        result = _run_file_step(action, detail, step)
     elif action == "scroll":
         parts = (detail or "0").split(",")
         if len(parts) == 3:
@@ -249,20 +562,9 @@ def do_step(step, approval_callback=None, stop_event=None):
     elif action == "clipboard_paste":
         result = clipboard_paste()
     elif action == "create_file":
-        try:
-            spec = json.loads(detail)
-            result = create_file(spec["path"], spec.get("content", ""))
-        except Exception as e:  # noqa: BLE001
-            return {"ok": False, "action": action, "error": f"create_file needs JSON path+content: {e}"}
+        result = _run_file_step(action, detail, step)
     elif action == "edit_file":
-        try:
-            spec = json.loads(detail)
-            if "old" in spec:
-                result = edit_file(spec["path"], spec["old"], spec.get("new", ""))
-            else:
-                result = write_file(spec["path"], spec.get("content", ""))
-        except Exception as e:  # noqa: BLE001
-            return {"ok": False, "action": action, "error": f"edit_file needs JSON path+old+new: {e}"}
+        result = _run_file_step(action, detail, step)
     elif action == "delete_file":
         try:
             target = json.loads(detail).get("path", detail)
@@ -272,11 +574,7 @@ def do_step(step, approval_callback=None, stop_event=None):
     elif action == "write_code":
         # Writing code is a file write: allowed without a permission prompt
         # under the Owner's 2026-12-09 rule; only file DELETE needs approval.
-        try:
-            spec = json.loads(detail)
-            result = write_file(spec["path"], spec.get("content", ""))
-        except Exception as e:  # noqa: BLE001
-            return {"ok": False, "action": action, "error": f"write_code needs JSON path+content: {e}"}
+        result = _run_file_step(action, detail, step)
     elif action == "screen_understand":
         result = features.screen_understand(query=detail)
     elif action == "click_text":
@@ -310,7 +608,7 @@ def do_step(step, approval_callback=None, stop_event=None):
         return {"ok": False, "action": action, "error": f"unknown action: {action}"}
     # Screen loop (Report Part 7, Step 5): after every action, return the
     # new UI list — unless the step itself was the UI list.
-    if action not in ("read_ui_list","screen_understand","find_file","read_document","pc_health","list_shortcuts","resume_task"):
+    if action not in ("read_ui_list","screen_understand","find_file","read_document","pc_health","list_shortcuts","resume_task","open_vscode_folder","list_running_apps","focus_app","use_existing_app"):
         try:
             result["screen"] = read_ui_list()
         except Exception as e:  # noqa: BLE001 — screen read is best-effort

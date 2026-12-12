@@ -124,6 +124,42 @@ class BridgeServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(body["ok"])
 
+    def test_live_token_uses_owner_auth_and_hides_key(self):
+        import unittest.mock as mock
+        seen = {}
+
+        class Resp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self):
+                return json.dumps({"ok": True, "token": "eph-1",
+                                   "model": "gemini-4-live"}).encode()
+
+        def fake_urlopen(req, timeout=None):
+            seen["url"] = req.full_url
+            seen["auth"] = req.get_header("Authorization")
+            seen["body"] = json.loads(req.data.decode())
+            return Resp()
+
+        with mock.patch.object(settings_store, "load_connection_credentials",
+                               return_value=("https://w.workers.dev", "owner-x")), \
+             mock.patch.object(bridge.urllib.request, "urlopen", fake_urlopen):
+            out = bridge.live_token("bogus-model")
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["token"], "eph-1")
+        self.assertEqual(seen["url"], "https://w.workers.dev/remote/live-token")
+        self.assertEqual(seen["auth"], "Bearer owner-x")
+        self.assertEqual(seen["body"], {"model": "gemini-4-live"})
+        self.assertNotIn("owner-x", json.dumps(out))
+
+    def test_live_token_unconfigured_is_visible_error(self):
+        import unittest.mock as mock
+        with mock.patch.object(settings_store, "load_connection_credentials",
+                               return_value=("", "")):
+            out = bridge.live_token()
+        self.assertFalse(out["ok"])
+        self.assertIn("Settings", out["error"])
+
     def test_approve_only_while_awaiting(self):
         job = bridge._new_job("test", source="laptop")
         status, _, _ = self.req("POST", "/api/jobs/%s/approve" % job["id"],

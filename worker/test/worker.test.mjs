@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import worker, { RemoteHub } from "../src/index.js";
 
 function fakeDb() {
-  const tables = { sessions: [], queue: [], tasks: [], files: [], facts: [], episodes: [], rate: new Map(), quota: new Map(), settings: new Map() };
+  const tables = { sessions: [], queue: [], tasks: [], files: [], facts: [], episodes: [], conversation: [], rate: new Map(), quota: new Map(), settings: new Map() };
   let nextId = 1;
   function prepare(sql) {
     let args = [];
@@ -15,7 +15,9 @@ function fakeDb() {
         if (sql.includes("FROM rate_limits")) return tables.rate.get(args[0]) || null;
         if (sql.includes("FROM queue WHERE id")) return tables.queue.find(r => r.id === args[0]) || null;
         if (sql.includes("FROM quota_daily")) return tables.quota.get(args[0]) || null;
-        if (sql.includes("FROM settings")) return tables.settings.has("voice_persona") ? { value: tables.settings.get("voice_persona") } : null;
+        if (sql.includes("FROM settings")) { const k = sql.includes("key=?") ? args[0] : sql.includes("agent_mood") ? "agent_mood" : "voice_persona"; return tables.settings.has(k) ? { value: tables.settings.get(k) } : null; }
+        if (sql.includes("FROM conversation")) return tables.conversation.find(r => r.ref === args[0]) || null;
+        if (sql.includes("FROM tasks")) { const fin = tables.tasks.filter(r => ["done","failed","stopped"].includes(r.status)); return fin[fin.length - 1] || null; }
         if (sql.includes("FROM facts")) {
           if (sql.includes("kind = ? AND key = ?")) return tables.facts.find(r => r.kind === args[0] && r.key === args[1]) || null;
           if (sql.includes("kind='skill' AND key=?")) return tables.facts.find(r => r.kind === "skill" && r.key === args[0]) || null;
@@ -28,7 +30,7 @@ function fakeDb() {
         if (sql.includes("FROM facts")) {
           let rows = [...tables.facts];
           if (sql.includes("kind = 'skill'") || sql.includes("kind='skill'")) rows = rows.filter(r => r.kind === "skill");
-          else if (sql.includes("kind IN")) rows = rows.filter(r => ["preference", "personality", "habit", "mood"].includes(r.kind));
+          else if (sql.includes("kind IN")) rows = rows.filter(r => ["preference", "personality", "habit", "mood", "wishlist", "lesson"].includes(r.kind));
           else if (sql.includes("LIKE")) {
             rows = rows.filter(r => r.kind !== "skill");
             const terms = [...new Set(args.map(a => String(a).replace(/%/g, "").toLowerCase()))];
@@ -37,6 +39,15 @@ function fakeDb() {
           return { results: rows.slice().reverse() };
         }
         if (sql.includes("FROM episodes")) return { results: tables.episodes.slice().reverse() };
+        if (sql.includes("FROM conversation")) {
+          let rows = [...tables.conversation].sort((a, b) => a.id - b.id);
+          if (sql.includes("text LIKE")) {
+            const terms = args.slice(0, -1).map(a => String(a).replace(/%/g, "").toLowerCase());
+            return { results: rows.filter(r => terms.some(t => r.text.toLowerCase().includes(t))).reverse().slice(0, args.at(-1)) };
+          }
+          if (sql.includes("id > ?")) return { results: rows.filter(r => r.id > args[0]).slice(0, args[1]) };
+          return { results: rows.reverse().slice(0, args[0]) };
+        }
         return { results: [] };
       },
       async run() {
@@ -75,7 +86,7 @@ function fakeDb() {
           return { meta: { changes: r ? 1 : 0 } };
         }
         if (sql.includes("INSERT INTO tasks")) {
-          tables.tasks.push({ id: args[0], command: args[1], status: args[3], report: args[6] });
+          tables.tasks.push({ id: args[0], command: args[1], source: args[2], status: args[3], report: args[6] });
           return { meta: { changes: 1 } };
         }
         if (sql.includes("UPDATE tasks SET status")) {
@@ -83,6 +94,20 @@ function fakeDb() {
           if (!r) return { meta: { changes: 0 } };
           r.status = args[0]; if (sql.includes("report=?")) r.report = args[2];
           return { meta: { changes: 1 } };
+        }
+        if (sql.includes("INSERT INTO settings")) {
+          if (sql.includes("VALUES(?,?)")) { tables.settings.set(args[0], args[1]); return { meta: { changes: 1 } }; }
+          const k = sql.includes("agent_mood") ? "agent_mood" : "voice_persona";
+          tables.settings.set(k, args[0]); return { meta: { changes: 1 } };
+        }
+        if (sql.includes("DELETE FROM conversation")) {
+          const before = tables.conversation.length;
+          tables.conversation = [];
+          return { meta: { changes: before } };
+        }
+        if (sql.includes("INSERT INTO conversation")) {
+          const row = { id: nextId++, role: args[0], source: args[1], kind: args[2], text: args[3], ref: args[4], created_at: args[5] };
+          tables.conversation.push(row); return { meta: { changes: 1, last_row_id: row.id } };
         }
         if (sql.includes("INSERT INTO remote_files")) {
           const row = { id: nextId++, name: args[0], data: args[1], direction: args[2] };
@@ -437,6 +462,10 @@ test("brain: dost Roman Urdu prompt, fake abilities dropped, auto-memory with se
     assert.ok(!system.includes("Work in English only"));
     assert.ok(!system.includes("WISHES RULE"));
     assert.ok(!system.includes("SELF-REPORT"));
+    assert.match(system, /EXISTING APP CONTROL/);
+    assert.match(system, /use_existing_app/);
+    assert.match(system, /naya Chrome profile kabhi na kholo/);
+    assert.match(system, /browse_open\/browser_task agent ka ALAG browser/);
     assert.match(system, /SECRET KABHI YAAD NA RAKHO/);
     assert.match(system, /APNI KAMI KHUD PEHCHANO AUR BATAO/);
     assert.match(system, /mangne ya bheek wala andaaz nahi/);
@@ -814,4 +843,424 @@ test("mobile call: Gemini Live primary, pc_command tool, purani pipeline fallbac
   assert.ok(script.includes("awaaz saaf aur buland rakho"), "buland awaaz ki hidayat, lehja wohi naram dost");
   assert.ok(script.includes("volume<0.6"), "call shuru par kam saved volume full par wapas");
   assert.ok(!html.includes("GEMINI_API_KEY"), "real key page mein nahi");
+});
+
+test("brain: VS folder dedicated action + khuli app reuse prompt", async () => {
+  const e = env();
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  const plan = {
+    steps: [{ action: "open_vscode_folder",
+              detail: JSON.stringify({ name: "testing", where: "Documents" }) }],
+    reply: "Theek hai yaar, testing folder bana kar VS Code mein khol raha hoon.",
+    remember: [],
+  };
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url: String(url), body: JSON.parse(opts.body) });
+    return Response.json({ choices: [{ message: { content: JSON.stringify(plan) } }] });
+  };
+  try {
+    const r = await worker.fetch(req("/brain", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({ prompt: "VS open karke folder ka naam testing rakho" }),
+    }), e);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.deepEqual(body.plan.steps.map(s => s.action), ["open_vscode_folder"],
+      "dedicated action desktop tak pohanchay, screen click wala plan nahi");
+    assert.equal(body.needs_approval, false);
+    const system = calls[0].body.messages[0].content;
+    assert.match(system, /open_vscode_folder/);
+    assert.match(system, /New Folder' ya 'Open Folder' click_text se click karne ki koshish KABHI na karo/);
+    assert.match(system, /KHULI APP PEHLE/);
+    assert.match(system, /list_running_apps/);
+    assert.match(system, /focus_app se usi window ko samne lao/);
+    assert.match(system, /doosra VS nahi khulta/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("brain: basic training usool har kaam se pehle samne hain", async () => {
+  const e = env();
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  const plan = { steps: [], reply: "Theek hai yaar.", remember: [] };
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url: String(url), body: JSON.parse(opts.body) });
+    return Response.json({ choices: [{ message: { content: JSON.stringify(plan) } }] });
+  };
+  try {
+    const r = await worker.fetch(req("/brain", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({ prompt: "kaisa hai yaar" }),
+    }), e);
+    assert.equal(r.status, 200);
+    const system = calls[0].body.messages[0].content;
+    // Purani asal ghaltiyan aur sahi tareeqa, misal ke saath.
+    assert.match(system, /BASIC TRAINING/);
+    assert.match(system, /KHULI APP DOBARA NA KHOLO/);
+    assert.match(system, /doosra VS khol diya/);
+    assert.match(system, /DEDICATED ACTION SE, SCREEN CLICK AAKHRI RASTA/);
+    assert.match(system, /worker rokne ka naam\/ID mang liya/);
+    assert.match(system, /VERIFY PEHLE, 'HO GAYA' BAAD MEIN/);
+    assert.match(system, /screenshot le kar dekho ya doosra rasta/);
+    assert.match(system, /Screen live kabhi na dekho/);
+    assert.match(system, /demo\/system-check task kabhi na chalao/);
+    assert.match(system, /Mic sirf call mein/);
+    assert.match(system, /APPROVAL GHUMA KAR NA LO/);
+    assert.match(system, /CONTROL OWNER KA HAI/);
+    assert.match(system, /FILE STEP KA FORMAT AUR JHOOTA DAWA/);
+    // Mouse/keyboard asal istemal: app ke andar ka kaam GUI steps se,
+    // shortcut sirf file/system ke liye, fail par doosra tareeqa.
+    assert.match(system, /APP KE ANDAR KA KAAM MOUSE\/KEYBOARD SE/);
+    assert.match(system, /kabhi mouse\/keyboard use karta nazar nahi aaya/);
+    assert.match(system, /focus_app\/use_existing_app focus, read_ui_list/);
+    assert.match(system, /click_text\/click, type, hotkey/);
+    assert.match(system, /Direct shortcut .* sirf tab jab kaam asal mein file\/system ka ho/);
+    assert.match(system, /GUI step fail ho to doosra tareeqa try karo/);
+    assert.match(system, /hello\.py likh diya/);
+    assert.match(system, /Documents\/testing\/hello\.py/);
+    assert.match(system, /dawa sirf tab jab step asal mein kamyab aur verify ho/);
+    assert.match(system, /raw technical error kabhi nahi/);
+    assert.match(system, /jawab HAMESHA Roman Urdu/);
+    assert.match(system, /SECRET KABHI YAAD NA RAKHO/);
+    assert.match(system, /APNI KAMI KHUD PEHCHANO/);
+    // Prompt phoolna nahi chahiye, warna har jawab slow hoga.
+    assert.ok(system.length < 14000, "training ke baad bhi prompt mukhtasar: " + system.length);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+
+test("moods: 5 dost styles, server par save, dono clients ko ek hi, ghalat mood reject", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const phone = { "X-Remote-Code": pair.code, "Content-Type": "application/json" };
+  const list = await (await worker.fetch(req("/remote/mood", { headers: phone }), e)).json();
+  assert.equal(list.mood.id, "normal");
+  assert.deepEqual(list.moods.map(m => m.id), ["normal", "mazak", "shararat", "gussa", "serious"]);
+  // Phone se badlo, PC (owner) ko wohi mile
+  const set = await (await worker.fetch(req("/remote/mood", { method: "POST", headers: phone, body: JSON.stringify({ mood: "gussa" }) }), e)).json();
+  assert.equal(set.mood.id, "gussa");
+  assert.match(set.mood.instruction, /kabhi zaleel|zaleel karna/);
+  const pc = await (await worker.fetch(req("/mood", { headers: owner }), e)).json();
+  assert.equal(pc.mood.id, "gussa");
+  // PC se badlo, phone ko wohi mile
+  await worker.fetch(req("/mood", { method: "POST", headers: owner, body: JSON.stringify({ mood: "mazak" }) }), e);
+  const phoneAgain = await (await worker.fetch(req("/remote/mood", { headers: phone }), e)).json();
+  assert.equal(phoneAgain.mood.id, "mazak");
+  assert.equal((await worker.fetch(req("/mood", { method: "POST", headers: owner, body: JSON.stringify({ mood: "pagal" }) }), e)).status, 400);
+  assert.equal((await worker.fetch(req("/remote/mood"), e)).status, 401);
+});
+
+test("awareness + mood brain prompt mein: khuli app, pichla kaam, continue usool", async () => {
+  const e = env();
+  await worker.fetch(req("/mood", { method: "POST", headers: owner, body: JSON.stringify({ mood: "shararat" }) }), e);
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    calls.push(JSON.parse(opts.body));
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ steps: [], reply: "Theek hai yaar." }) } }] });
+  };
+  try {
+    const r = await worker.fetch(req("/command", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({
+        command: "hello.py chala do", source: "laptop",
+        state: {
+          running_apps: [{ title: "testing - Visual Studio Code", process: "Code.exe" }],
+          current_folder: "Documents/testing",
+          checkpoint: { command: "VS mein testing folder banao", done_count: 1 },
+          last_task: { command: "hello.py banao", outcome: "failed", answer: "File nahi bani thi" },
+        },
+      }),
+    }), e);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.mood.id, "shararat");
+    const system = calls[0].messages[0].content;
+    assert.match(system, /MOOD: Shararat Wala/);
+    assert.match(system, /yaar\/tum lehja lazmi/);
+    assert.match(system, /MAUJOODA HAALAT/);
+    assert.match(system, /testing - Visual Studio Code/);
+    assert.match(system, /Documents\/testing/);
+    assert.match(system, /Pichla kaam: hello\.py banao/);
+    assert.match(system, /dobara mat kholo/);
+    assert.match(system, /wahin se continue karo/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("conversation sync: chat + call dono clients par, source label, secret save nahi, dedupe", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const phone = { "X-Remote-Code": pair.code, "Content-Type": "application/json" };
+  // Phone chat command -> user line save
+  const q = await (await worker.fetch(req("/remote/command", { method: "POST", headers: phone, body: JSON.stringify({ command: "Chrome kholo" }) }), e)).json();
+  assert.ok(q.queue_id);
+  // PC report -> agent line save (asal natija)
+  await worker.fetch(req("/report", { method: "POST", headers: owner, body: JSON.stringify({ task_id: "task-1", command: "Chrome kholo", source: "remote-phone", outcome: "done", reply: "Chrome khol diya yaar." }) }), e);
+  // Dobara wohi report -> duplicate nahi
+  await worker.fetch(req("/report", { method: "POST", headers: owner, body: JSON.stringify({ task_id: "task-1", command: "Chrome kholo", source: "remote-phone", outcome: "done", reply: "Chrome khol diya yaar." }) }), e);
+  // Call transcript phone + PC
+  await worker.fetch(req("/remote/conversation", { method: "POST", headers: phone, body: JSON.stringify({ role: "user", kind: "call", text: "kaisa hai yaar" }) }), e);
+  await worker.fetch(req("/conversation", { method: "POST", headers: owner, body: JSON.stringify({ role: "agent", kind: "call", text: "main theek hoon yaar" }) }), e);
+  // Secret kabhi save nahi
+  const sec = await (await worker.fetch(req("/remote/conversation", { method: "POST", headers: phone, body: JSON.stringify({ role: "user", kind: "call", text: "mera password hunter2 hai" }) }), e)).json();
+  assert.equal(sec.saved, false);
+  const pcView = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+  const phoneView = await (await worker.fetch(req("/remote/conversation", { headers: phone }), e)).json();
+  assert.deepEqual(phoneView.messages.map(m => m.text), pcView.messages.map(m => m.text));
+  assert.deepEqual(pcView.messages.map(m => [m.role, m.source, m.kind]), [
+    ["user", "phone", "chat"], ["agent", "phone", "chat"],
+    ["user", "phone", "call"], ["agent", "pc", "call"],
+  ]);
+  assert.ok(!JSON.stringify(pcView).includes("hunter2"));
+  // after= se sirf naye
+  const tail = await (await worker.fetch(req("/conversation?after=" + pcView.messages[1].id, { headers: owner }), e)).json();
+  assert.equal(tail.messages.length, 2);
+  assert.equal((await worker.fetch(req("/remote/conversation"), e)).status, 401);
+});
+
+test("image upload: page compress karta hai, server size error Roman Urdu mein", async () => {
+  const e = env();
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  assert.match(html, /prepareUpload/);
+  assert.match(html, /1600\/Math\.max/);
+  assert.match(html, /image\/jpeg",0\.82/);
+  assert.match(html, /createImageBitmap/);
+  assert.match(html, /tasveer khud chhoti ho jayegi/);
+  assert.match(html, /limit 2 MB hai/);
+  // purani kai-copies wali base64 tarkeeb gayab
+  assert.ok(!html.includes("String.fromCharCode.apply(null,buf.subarray"), "arrayBuffer+binary string copies nahi");
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const phone = { "X-Remote-Code": pair.code, "Content-Type": "application/json" };
+  const big = await worker.fetch(req("/remote/file", { method: "POST", headers: phone, body: JSON.stringify({ name: "bari.zip", data: "A".repeat(3000001) }) }), e);
+  assert.equal(big.status, 413);
+  assert.match((await big.json()).error, /bohat bari hai.*2 MB/);
+  const okFile = await worker.fetch(req("/remote/file", { method: "POST", headers: phone, body: JSON.stringify({ name: "chhoti.jpg", data: "aGVsbG8=" }) }), e);
+  assert.equal(okFile.status, 200);
+});
+
+test("remote page: mood select, conversation sync, call transcript wiring", async () => {
+  const e = env();
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  for (const id of ["mood", "normal", "mazak", "shararat", "gussa", "serious"]) assert.ok(html.includes(id), id);
+  assert.match(html, /syncConversation/);
+  assert.match(html, /flushLiveTranscript/);
+  assert.match(html, /mood\.instruction/);
+  assert.match(html, /Phone.*PC|source==="phone"\?"Phone":"PC"/);
+});
+
+test("chat path: memory recall + enabled skills prompt mein jatay hain, disabled nahi", async () => {
+  const e = env();
+  e._mem.tables.facts.push(
+    { id: 1, key: "pasandeeda_chai", value: "Adrak wali chai pasand hai", kind: "preference", source: "conversation", updated_at: "2026-12-12T00:00:00Z" },
+    { id: 2, key: "subah-report", value: JSON.stringify({ instruction: "Subah report hamesha Roman Urdu mein chhoti si do", enabled: true }), kind: "skill", source: null, updated_at: "2026-12-12T00:00:00Z" },
+    { id: 3, key: "band-skill", value: JSON.stringify({ instruction: "YE BAND SKILL KABHI NA JAYE", enabled: false }), kind: "skill", source: null, updated_at: "2026-12-12T00:00:00Z" },
+  );
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url: String(url), body: JSON.parse(opts.body) });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ steps: [], reply: "Theek hai yaar." }) } }] });
+  };
+  try {
+    const r = await worker.fetch(req("/brain", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({ prompt: "subah report do, chai wali pasand yaad hai na" }),
+    }), e);
+    assert.equal(r.status, 200);
+    const userMsg = calls[0].body.messages.at(-1).content;
+    assert.match(userMsg, /Relevant memories:/);
+    assert.match(userMsg, /Adrak wali chai pasand hai/, "memory recall chat prompt mein");
+    assert.match(userMsg, /Enabled owner skills:/);
+    assert.match(userMsg, /Subah report hamesha Roman Urdu/, "enabled skill chat prompt mein");
+    assert.ok(!userMsg.includes("YE BAND SKILL"), "disabled skill prompt mein nahi");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("live call: live-token ke saath core memories + skills context jata hai", async () => {
+  const e = env();
+  e.GEMINI_API_KEY = "test-secret-not-real";
+  e._mem.tables.facts.push(
+    { id: 1, key: "pasandeeda_chai", value: "Adrak wali chai pasand hai", kind: "preference", source: "conversation", updated_at: "2026-12-12T00:00:00Z" },
+    { id: 2, key: "kaam_ka_waqt", value: "Raat ko zyada kaam karta hai", kind: "habit", source: "conversation", updated_at: "2026-12-12T00:00:00Z" },
+    { id: 3, key: "subah-report", value: JSON.stringify({ instruction: "Subah report Roman Urdu mein do", enabled: true }), kind: "skill", source: null, updated_at: "2026-12-12T00:00:00Z" },
+    { id: 4, key: "band-skill", value: JSON.stringify({ instruction: "YE BAND SKILL KABHI NA JAYE", enabled: false }), kind: "skill", source: null, updated_at: "2026-12-12T00:00:00Z" },
+  );
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ name: "auth_tokens/test-token" }), { status: 200 });
+  try {
+    const r = await worker.fetch(req("/remote/live-token", { method: "POST", headers: owner, body: "{}" }), e);
+    assert.equal(r.status, 200);
+    const d = await r.json();
+    assert.match(d.context, /Adrak wali chai/, "core memory live context mein");
+    assert.match(d.context, /Raat ko zyada kaam/, "habit memory live context mein");
+    assert.match(d.context, /Subah report Roman Urdu/, "enabled skill live context mein");
+    assert.ok(!d.context.includes("YE BAND SKILL"), "disabled skill live context mein nahi");
+    assert.ok(d.context.length <= 2500, "context size cap");
+    assert.match(d.context, /invent kabhi na karo/);
+  } finally { globalThis.fetch = realFetch; }
+  // Mobile + live-test page instruction mein context lagta hai
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  assert.ok(html.includes("data.context"), "mobile live instruction mein memory/skills context");
+  const testHtml = await (await worker.fetch(req("/remote/live-test"), e)).text();
+  assert.ok(testHtml.includes("data.context"), "live-test instruction mein bhi context");
+});
+
+test("call transcript se durable baat auto-memory, secret kabhi nahi, aam jumlay par LLM nahi", async () => {
+  const e = env();
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url: String(url), body: JSON.parse(opts.body) });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ remember: [
+      { kind: "preference", key: "pasandeeda_chai", value: "Adrak wali chai pasand hai" },
+      { kind: "fact", key: "bank_password", value: "hunter2-secret" },
+    ] }) } }] });
+  };
+  try {
+    const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+    const phone = { "X-Remote-Code": pair.code, "Content-Type": "application/json" };
+    // Phone call line, durable ishara ke saath
+    const r = await (await worker.fetch(req("/remote/conversation", {
+      method: "POST", headers: phone,
+      body: JSON.stringify({ role: "user", kind: "call", text: "yaar mujhe adrak wali chai bohat pasand hai, ye yaad rakho" }),
+    }), e)).json();
+    assert.equal(r.saved, true);
+    assert.equal(r.remembered, 1, "sirf durable baat save, secret refused");
+    const chai = e._mem.tables.facts.find(f => f.key === "pasandeeda_chai");
+    assert.equal(chai.kind, "preference");
+    assert.equal(chai.source, "call");
+    assert.ok(!JSON.stringify(e._mem.tables.facts).includes("hunter2"));
+    assert.equal(calls.length, 1);
+    // Aam jumla: extraction LLM bilkul nahi chalta
+    await worker.fetch(req("/remote/conversation", {
+      method: "POST", headers: phone,
+      body: JSON.stringify({ role: "user", kind: "call", text: "kaisa hai yaar, sab theek hai na" }),
+    }), e);
+    assert.equal(calls.length, 1, "bina durable ishara LLM nahi");
+    // Secret wali line: na conversation save, na memory, na LLM
+    const sec = await (await worker.fetch(req("/conversation", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({ role: "user", kind: "call", text: "mera password hunter2 hai, yaad rakho" }),
+    }), e)).json();
+    assert.equal(sec.saved, false);
+    assert.equal(sec.remembered, 0);
+    assert.equal(calls.length, 1, "secret line par LLM nahi");
+    // Desktop call line bhi auto-memory (owner path)
+    const pc = await (await worker.fetch(req("/conversation", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({ role: "user", kind: "call", text: "main roz raat ko kaam karta hoon, meri aadat hai" }),
+    }), e)).json();
+    assert.equal(pc.remembered, 1);
+    assert.equal(calls.length, 2);
+    // Agent ki line se memory nahi banti
+    await worker.fetch(req("/conversation", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({ role: "agent", kind: "call", text: "mujhe chai pasand hai yaad rakho" }),
+    }), e);
+    assert.equal(calls.length, 2, "agent line par extraction nahi");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("read_history: agent database history parhta hai, step final plan se strip", async () => {
+  const e = env();
+  await worker.fetch(req("/conversation", { method: "POST", headers: owner, body: JSON.stringify({ role: "user", kind: "chat", text: "VS mein testing folder banao", ref: "h1" }) }), e);
+  await worker.fetch(req("/conversation", { method: "POST", headers: owner, body: JSON.stringify({ role: "agent", kind: "chat", text: "Folder bana diya yaar", ref: "h2" }) }), e);
+  // Topic search + aakhri entries endpoint se
+  const topic = await (await worker.fetch(req("/history?q=testing", { headers: owner }), e)).json();
+  assert.equal(topic.messages.length, 1);
+  assert.match(topic.messages[0].text, /testing folder/);
+  const recent = await (await worker.fetch(req("/history?limit=1", { headers: owner }), e)).json();
+  assert.equal(recent.messages.length, 1);
+  assert.match(recent.messages[0].text, /Folder bana diya/);
+  assert.equal((await worker.fetch(req("/history?q=testing"), e)).status, 401);
+  // Brain pehle read_history mange, phir asal history dekh kar jawab de
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    calls.push(JSON.parse(opts.body));
+    const content = calls.length === 1
+      ? JSON.stringify({ steps: [{ action: "read_history", detail: "testing folder" }], reply: "Dekhta hoon yaar." })
+      : JSON.stringify({ steps: [{ action: "read_history", detail: "dobara" }], reply: "Yaar testing folder pehle bana tha." });
+    return Response.json({ choices: [{ message: { content } }] });
+  };
+  try {
+    const r = await (await worker.fetch(req("/brain", { method: "POST", headers: owner, body: JSON.stringify({ prompt: "testing folder wala kaam pehle hua tha kya" }) }), e)).json();
+    assert.equal(calls.length, 2, "history la kar dobara poochha");
+    assert.match(calls[0].messages[0].content, /read_history/, "prompt mein history parhne ki salahiyat");
+    assert.match(calls[1].messages.at(-1).content, /VS mein testing folder banao/, "asal history doosray prompt mein");
+    assert.deepEqual(r.plan.steps, [], "read_history laptop tak nahi jata");
+    assert.match(r.plan.reply, /testing folder pehle bana tha/);
+    assert.equal(r.needs_approval, false, "history parhne par approval nahi");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("history se seekhna: threshold par khud, force par foran, lesson memory banti hai", async () => {
+  const e = env();
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    calls.push(JSON.parse(opts.body));
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      remember: [{ kind: "preference", key: "pasandeeda_chai", value: "Adrak wali chai pasand hai" },
+                 { kind: "fact", key: "password_note", value: "password hunter2" }],
+      lessons: [{ key: "sabak_khuli_app", value: "Khuli app dobara nahi kholni, usi window mein kaam karna hai" }],
+    }) } }] });
+  };
+  try {
+    // Kam entries: seekhna nahi chalta (quota bacha)
+    for (let i = 0; i < 3; i++) {
+      await worker.fetch(req("/conversation", { method: "POST", headers: owner, body: JSON.stringify({ role: "user", kind: "chat", text: "baat number " + i + " chai pasand hai", ref: "l" + i }) }), e);
+    }
+    assert.equal(calls.length, 0, "15 se kam nayi entries par LLM nahi");
+    // Force: seekh jata hai, secret memory nahi banti
+    const forced = await (await worker.fetch(req("/history/learn", { method: "POST", headers: owner, body: JSON.stringify({ force: true }) }), e)).json();
+    assert.equal(forced.learned, 1);
+    assert.equal(forced.lessons, 1);
+    const lesson = e._mem.tables.facts.find(f => f.kind === "lesson");
+    assert.ok(lesson && lesson.source === "history-learning");
+    assert.match(lesson.value, /Khuli app dobara nahi/);
+    assert.ok(!JSON.stringify(e._mem.tables.facts).includes("hunter2"), "secret seekha nahi gaya");
+    assert.match(calls[0].messages.at(-1).content, /baat number 0/, "asal history se seekha");
+    // Wohi history dobara nahi parhi jati
+    const again = await (await worker.fetch(req("/history/learn", { method: "POST", headers: owner, body: JSON.stringify({ force: true }) }), e)).json();
+    assert.equal(again.skipped, "no_new_history");
+    assert.equal(calls.length, 1);
+    // 15 nayi entries par khud seekhta hai (gap guzar chuka maan kar)
+    e._db.tables.settings.set("history_learn_last_attempt", "0");
+    for (let i = 0; i < 15; i++) {
+      await worker.fetch(req("/conversation", { method: "POST", headers: owner, body: JSON.stringify({ role: "user", kind: "chat", text: "nayi baat " + i, ref: "n" + i }) }), e);
+    }
+    assert.equal(calls.length, 2, "15 nayi entries par auto-learning chala");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("history database clear + offline batch dedupe, dono clients", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const phone = { "X-Remote-Code": pair.code, "Content-Type": "application/json" };
+  // Desktop outbox batch: wohi ref dobara bhejo to duplicate nahi
+  const batch = { items: [
+    { role: "user", source: "pc", kind: "chat", text: "offline wali baat", ref: "job:9:user" },
+    { role: "agent", source: "pc", kind: "chat", text: "offline jawab", ref: "job:9:agent" },
+    { role: "user", source: "pc", kind: "chat", text: "mera password hunter2 hai", ref: "job:9:secret" },
+  ] };
+  const first = await (await worker.fetch(req("/conversation/batch", { method: "POST", headers: owner, body: JSON.stringify(batch) }), e)).json();
+  assert.deepEqual(first.saved.map(x => x.saved), [true, true, false], "secret batch mein bhi save nahi");
+  await worker.fetch(req("/conversation/batch", { method: "POST", headers: owner, body: JSON.stringify(batch) }), e);
+  let view = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+  assert.equal(view.messages.length, 2, "batch dobara bhejne par duplicate nahi");
+  // Phone se clear: database saaf, PC view bhi khaali
+  const cleared = await (await worker.fetch(req("/remote/conversation", { method: "DELETE", headers: phone, body: JSON.stringify({ code: pair.code }) }), e)).json();
+  assert.equal(cleared.db_cleared, true);
+  assert.equal(cleared.deleted, 2);
+  view = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+  assert.deepEqual(view.messages, []);
+  // Baghair auth clear nahi hota
+  assert.equal((await worker.fetch(req("/conversation", { method: "DELETE" }), e)).status, 401);
+  assert.equal((await worker.fetch(req("/remote/conversation", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: "{}" }), e)).status, 401);
+  // Mobile page clear database se karta hai, confirm ke saath
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  assert.match(html, /database se clear kar dun/);
+  assert.match(html, /conversation_clear/);
 });

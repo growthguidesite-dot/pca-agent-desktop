@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ur">
+<head>
+<meta charset="utf-8">
+<title>PC Agent Control Overlay</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: transparent;
+    font-family: "Segoe UI", system-ui, sans-serif; }
+  /* Exclusive-control overlay: poori screen par phaila hua, lekin sirf
+     kinara aur neeche wali patti nazar aati hai, baqi shaffaf hai taake
+     user agent ko kaam karte dekh sake. User ke aam clicks is overlay
+     par rukte hain, neeche wali app tak nahi pohanchte. Agent ke apne
+     clicks/typing ke waqt backend isay lamha bhar ke liye click-through
+     kar deta hai (backend/control_overlay.py), phir wapas band kar
+     deta hai. Approval ke waqt ye sikud kar sirf patti reh jata hai
+     taake user PC Agent app mein haan/na kar sake, kyunke us waqt
+     agent ruka hota hai. */
+  #frame {
+    position: fixed; inset: 0; border: 3px solid rgba(52, 211, 153, 0.85);
+    border-radius: 10px; pointer-events: none;
+  }
+  body.waiting #frame { border-color: rgba(251, 191, 36, 0.9); }
+  body.stopped #frame { border-color: rgba(248, 113, 113, 0.9); }
+  body.pill #frame { display: none; }
+  #bar {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 12px 10px 16px; border-radius: 999px;
+    background: rgba(18, 18, 22, 0.95); color: #f5f5f7;
+    border: 1px solid rgba(255,255,255,0.16);
+    box-shadow: 0 8px 28px rgba(0,0,0,0.45);
+    user-select: none; -webkit-user-select: none; white-space: nowrap;
+  }
+  body.pill #bar { bottom: 14px; }
+  #dot { width: 11px; height: 11px; border-radius: 50%; flex: none;
+    background: #34d399; animation: pulse 1.2s ease-in-out infinite; }
+  body.waiting #dot { background: #fbbf24; animation: none; }
+  body.stopped #dot { background: #f87171; animation: none; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  #title { font-size: 14px; font-weight: 600; }
+  #sub { font-size: 12px; color: #a1a1aa; }
+  #btnTake {
+    flex: none; border: 0; border-radius: 999px; cursor: pointer;
+    padding: 9px 14px; font-size: 13px; font-weight: 600;
+    background: #f5f5f7; color: #111114;
+  }
+  #btnTake:hover { background: #ffffff; }
+  #btnTake:disabled { opacity: 0.55; cursor: default; }
+</style>
+</head>
+<body>
+<div id="frame"></div>
+<div id="bar">
+  <div id="dot"></div>
+  <div>
+    <div id="title">Agent kaam kar raha hai</div>
+    <div id="sub">Control agent ke paas hai — Esc ya button se wapas lo</div>
+  </div>
+  <button id="btnTake" type="button">Control mujhe do</button>
+</div>
+<script>
+(function () {
+  "use strict";
+  /* Jab koi asal job queued/running ho to overlay poori screen par
+     (mode "full"), approval par sirf patti (mode "pill"), kaam khatam
+     ho to gayab. Desktop ya phone, dono ke task /api/jobs mein aate
+     hain. Button ya Esc = saare active jobs stop, control user ko. */
+  var invoke = window.__TAURI__ && window.__TAURI__.core
+    ? window.__TAURI__.core.invoke : null;
+  var title = document.getElementById("title");
+  var sub = document.getElementById("sub");
+  var btn = document.getElementById("btnTake");
+  var bridge = null;
+  var mode = null;            /* null | "full" | "pill" */
+  var activeIds = [];
+  var stoppingIds = {};   /* stop manga gaya, job abhi band nahi */
+  var failCount = 0;
+
+  function setMode(next) {
+    if (mode === next || !invoke) return;
+    var prev = mode;
+    mode = next;
+    document.body.classList.toggle("pill", next === "pill");
+    var call = next === null
+      ? invoke("hide_indicator")
+      : invoke("show_indicator", { mode: next });
+    call.catch(function () { mode = prev; });
+  }
+  function api(path, opts) {
+    opts = opts || {};
+    return fetch("http://127.0.0.1:" + bridge.port + path, {
+      method: opts.method || "GET",
+      headers: {
+        "Content-Type": "application/json",
+        "X-PC-Agent-Bridge": "1",
+        "X-PC-Agent-Token": bridge.token || ""
+      },
+      body: opts.body
+    }).then(function (r) { return r.json(); });
+  }
+  function render(job) {
+    document.body.classList.toggle(
+      "waiting", job.status === "awaiting_approval");
+    document.body.classList.remove("stopped");
+    btn.disabled = false;
+    btn.textContent = "Control mujhe do";
+    if (job.status === "awaiting_approval") {
+      title.textContent = "Agent approval ka wait kar raha hai";
+      sub.textContent = "PC Agent app ya phone par haan/na karo";
+    } else if (job.status === "queued") {
+      title.textContent = "Agent kaam shuru kar raha hai";
+      sub.textContent = "Control agent ke paas hai — Esc ya button se wapas lo";
+    } else {
+      title.textContent = "Agent kaam kar raha hai";
+      sub.textContent = (job.source === "remote-phone"
+        ? "Phone se aaya kaam chal raha hai" : "Control agent ke paas hai")
+        + " — Esc ya button se wapas lo";
+    }
+  }
+  function poll() {
+    if (!bridge || !bridge.port) {
+      if (!invoke) return;
+      invoke("get_bridge_info").then(function (info) {
+        if (info && info.port) bridge = info;
+      }).catch(function () {});
+      return;
+    }
+    if (invoke) invoke("indicator_heartbeat").catch(function () {});
+    api("/api/jobs").then(function (d) {
+      failCount = 0;
+      var active = ((d && d.jobs) || []).filter(function (j) {
+        return ["queued", "running", "awaiting_approval"]
+          .indexOf(j.status) >= 0;
+      });
+      activeIds = active.map(function (j) { return j.id; });
+      if (!active.length) { stoppingIds = {}; setMode(null); return; }
+      /* Stop manga gaya lekin job abhi asal mein band nahi hua
+         (lamba step chal raha hai): patti par saaf batao, overlay
+         gayab karke jhoota "control mil gaya" na kaho. */
+      if (active.every(function (j) { return stoppingIds[j.id]; })) {
+        document.body.classList.remove("waiting");
+        document.body.classList.add("stopped");
+        title.textContent = "Rok raha hoon, ek lamha";
+        sub.textContent = "Chal raha step band hotay hi control tumhara";
+        btn.disabled = true;
+        btn.textContent = "Rok raha hoon…";
+        setMode("pill");
+        return;
+      }
+      var job = active[active.length - 1];
+      render(job);
+      /* Approval par agent ruka hai: sirf patti, taake user app mein
+         haan/na kar sake. Warna poori screen band. */
+      setMode(job.status === "awaiting_approval" ? "pill" : "full");
+    }).catch(function () {
+      /* Backend band ho jaye to user ko band mat rakho: overlay hata do. */
+      failCount += 1;
+      if (failCount >= 5) { bridge = null; failCount = 0; setMode(null); }
+    });
+  }
+  function takeControl() {
+    if (!bridge || !activeIds.length || btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = "Rok raha hoon…";
+    var ids = activeIds.slice();
+    ids.forEach(function (id) { stoppingIds[id] = true; });
+    Promise.all(ids.map(function (id) {
+      return api("/api/jobs/" + id + "/stop",
+                 { method: "POST", body: "{}" }).catch(function () {});
+    })).then(function () { poll(); });
+  }
+  btn.addEventListener("click", takeControl);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { e.preventDefault(); takeControl(); }
+    /* Overlay focused ho to aam typing yahin rukti hai, app tak nahi
+       jati. Agent ki apni typing backend ke pass-through se jati hai. */
+    e.preventDefault();
+  }, true);
+  setInterval(poll, 700);
+  poll();
+})();
+</script>
+</body>
+</html>

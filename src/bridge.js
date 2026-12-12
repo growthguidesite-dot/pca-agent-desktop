@@ -67,8 +67,12 @@
     if (lens) lens.classList.toggle("danger", pct > LIMITS[key]);
   }
   function fmtUp(s) {
-    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
-    return h + ":" + String(m).padStart(2, "0") + ":" + String(ss).padStart(2, "0");
+    s = Math.max(0, Math.floor(s));
+    var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600),
+        m = Math.floor((s % 3600) / 60), ss = s % 60;
+    if (d > 0) return d + "d " + h + "h";
+    if (h > 0) return h + ":" + String(m).padStart(2, "0");
+    return m + ":" + String(ss).padStart(2, "0");
   }
 
   /* (a) real system readings every 2s while the window is visible */
@@ -88,10 +92,9 @@
       if (up) up.textContent = d.uptime_seconds == null ? "—" : fmtUp(d.uptime_seconds);
       var ring = document.querySelector('[data-lens="up"]');
       if (ring) {
-        var pct = d.uptime_seconds == null ? 0 : Math.min(100, d.uptime_seconds / 864);
+        var pct = d.uptime_seconds == null ? 0 :
+          Math.min(100, (d.uptime_seconds % 86400) / 864);
         ring.style.strokeDashoffset = (CIRC * (1 - pct / 100)).toFixed(1);
-        var lens = ring.closest(".lens");
-        if (lens) lens.classList.toggle("danger", d.uptime_seconds >= 86400);
       }
     }).catch(function () {
       if (online) toast("Bridge offline — start the desktop app again");
@@ -108,13 +111,19 @@
         Math.min(100, 100 * q.brain_requests / q.brain_limit) + "%";
     }).catch(function () { /* not configured yet — keep last value */ });
   }
+  window.PCAgentBridge = { api: api, toast: toast };
   tickSystem(); tickQuota();
   setInterval(tickSystem, 2000);
   setInterval(tickQuota, 15000);
 
   /* (b)+(e) command → live step lines → approval card → final answer only */
   function showStop(show) {
-    var b = $("#btnStop"); if (b) b.hidden = !show;
+    var b = $("#btnSend"); if (!b) return;
+    b.classList.toggle("stopping", !!show);
+    b.type = show ? "button" : "submit";
+    b.disabled = false;
+    b.setAttribute("aria-label", show ? "Stop task" : "Send command");
+    b.title = show ? "Stop" : "Send";
   }
   function showActivity(command) {
     showStop(true);
@@ -144,7 +153,6 @@
   function finishJob(job) {
     clearInterval(pollTimer); pollTimer = null; currentJob = null;
     showStop(false);
-    var send = $("#btnSend"); if (send) send.disabled = false;
     $("#approval").classList.remove("show");
     $("#activity").classList.add("finished"); /* step lines disappear */
     $("#reportBody").textContent = job.answer || job.error || "Done.";
@@ -210,7 +218,6 @@
     if (!v || currentJob) return;
     if (!online) { toast("Backend is not ready yet — wait a moment or reopen the app"); return; }
     input.value = "";
-    $("#btnSend").disabled = true;
     showActivity(v);
     api("/api/command", { method: "POST", body: JSON.stringify({ command: v }) })
       .then(function (d) {
@@ -252,16 +259,16 @@
         $("#btnApprove").disabled = false; $("#btnReject").disabled = false;
       });
   }
-  var stopBtn = $("#btnStop");
-  if (stopBtn) stopBtn.addEventListener("click", function () {
-    if (!currentJob) { toast("Koi task chal hi nahi raha"); return; }
-    stopBtn.disabled = true;
+  var sendBtn = $("#btnSend");
+  if (sendBtn) sendBtn.addEventListener("click", function () {
+    if (!currentJob) return; /* send mode: form submit handles it */
+    sendBtn.disabled = true;
     api("/api/jobs/" + currentJob + "/stop",
         { method: "POST", body: "{}" }).then(function (d) {
       toast(d.ok ? "Stopping…" : (d.error || "Stop failed"));
-      stopBtn.disabled = false;
+      sendBtn.disabled = false;
       pollJob();
-    }).catch(function () { stopBtn.disabled = false; toast("Bridge offline"); });
+    }).catch(function () { sendBtn.disabled = false; toast("Bridge offline"); });
   });
   /* Wired exactly once, to the real backend job. */
   $("#btnApprove").addEventListener("click", function () { decide(true); });
@@ -474,8 +481,13 @@
     $("#approval").classList.remove("show");
     $("#stopped").classList.remove("show");
     var empty = $("#chatempty"); if (empty) empty.style.display = "";
+    /* Saved history screen se chhupa do (delete nahi), nayi baat par
+       wapas dikhegi. Asal delete Settings > Chat history se hai. */
+    var ids = (convSig || "").split(",").map(Number).filter(Boolean);
+    historyHiddenUntil = ids.length ? Math.max.apply(null, ids) : 0;
+    convSig = ""; renderSyncHistory([]);
     $("#cmdinput").value = ""; $("#cmdinput").focus();
-    toast("Chat clear ho gayi — memory waisi ki waisi hai");
+    toast("Chat clear ho gayi — saved history Settings se clear hogi");
   });
 
   /* Voice character + live hub status */
@@ -484,4 +496,69 @@
   if(personaSel)personaSel.addEventListener("change",function(){api("/api/persona",{method:"POST",body:JSON.stringify({persona:personaSel.value})}).then(function(d){toast(d.ok?("Voice character: "+d.persona.name):"Character change nahi hua");loadPersona();}).catch(function(){toast("Bridge offline — character change nahi hua");});});
   function loadLive(){api("/api/health").then(function(d){var el=$("#liveStatus");if(el)el.textContent=d.live&&d.live.connected?"Live phone connection on hai":"Live connection reconnect ho raha hai (fallback on)";}).catch(function(){});}
   loadPersona();loadLive();setInterval(loadLive,10000);
+
+  /* Mood: Worker par save, PC aur phone dono par ek hi. Ek jagah
+     badlo to doosri jagah poll/broadcast se badal jata hai. */
+  function applyMood(m){var sel=$("#moodSelect");if(sel&&m)sel.value=m.id;var st=$("#moodStatus");if(st&&m)st.textContent=m.name+" \u00b7 PC aur phone dono par ek hi mood";}
+  function loadMood(){api("/api/mood").then(function(d){if(d.ok)applyMood(d.mood);}).catch(function(){});}
+  var moodSel=$("#moodSelect");
+  if(moodSel)moodSel.addEventListener("change",function(){api("/api/mood",{method:"POST",body:JSON.stringify({mood:moodSel.value})}).then(function(d){if(d.ok){applyMood(d.mood);toast("Mood: "+d.mood.name+" \u2014 phone par bhi yehi ho gaya");}else toast("Mood change nahi hua");}).catch(function(){toast("Bridge offline \u2014 mood change nahi hua");});});
+  loadMood();setInterval(loadMood,15000);
+
+  /* History ka asal source DATABASE hai (agent wahan se parh kar
+     seekhta hai). Local cache sirf offline dikhane aur outbox ke liye
+     hai; backend database wali baatein cache mein merge kar deta hai
+     (duplicate baghair), is liye screen par ek hi list render hoti hai. */
+  var convAfter=0,convSig="",historyHiddenUntil=0;
+  function renderSyncHistory(msgs){
+    var box=$("#syncHistory");if(!box)return;
+    var sig=msgs.map(function(m){return m.id;}).join(",");
+    if(sig===convSig)return;convSig=sig;
+    box.innerHTML="";
+    var empty=$("#chatempty");
+    if(empty&&msgs.length)empty.style.display="none";
+    msgs.slice(-60).forEach(function(m){
+      var div=document.createElement("div");
+      div.className="syncmsg "+(m.role==="agent"?"agent":"user");
+      var tag=document.createElement("span");tag.className="srclabel";
+      var when=m.ts?new Date(m.ts*1000):null;
+      tag.textContent=(m.source==="phone"?"Phone":"PC")+(m.kind==="call"?" \u00b7 Call":"")+
+        (when?" \u00b7 "+when.toLocaleDateString()+" "+when.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"");
+      var bub=document.createElement("span");bub.className="bubble";
+      bub.textContent=m.text||"";
+      div.appendChild(tag);div.appendChild(bub);box.appendChild(div);
+    });
+    var log=$("#chatlog");if(log)log.scrollTop=log.scrollHeight;
+  }
+  function loadHistory(){
+    api("/api/history").then(function(d){
+      if(!d.ok||!Array.isArray(d.messages))return;
+      var msgs=d.messages.filter(function(m){return (m.id||0)>historyHiddenUntil;});
+      renderSyncHistory(msgs);
+      var st=$("#historyStatus");
+      if(st)st.textContent=d.messages.length?
+        d.messages.length+" messages database mein save hain"+(d.pending_sync?" ("+d.pending_sync+" bhejna baaki)":""):
+        "Abhi koi history database mein save nahi hai";
+    }).catch(function(){});
+  }
+  function syncConversation(){
+    if(document.visibilityState==="hidden")return;
+    api("/api/conversation?after="+convAfter+"&limit=100").then(function(d){
+      if(d.ok&&Array.isArray(d.messages))
+        d.messages.forEach(function(m){convAfter=Math.max(convAfter,m.id||0);});
+      loadHistory();
+    }).catch(function(){loadHistory();});
+  }
+  loadHistory();syncConversation();setInterval(syncConversation,5000);
+  var clearHistBtn=$("#btnClearHistory");
+  if(clearHistBtn)clearHistBtn.addEventListener("click",function(){
+    if(!window.confirm("Saari chat history database se clear kar dun? Phone par bhi saaf ho jayegi, ye wapas nahi ayegi. Memory waisi ki waisi rahegi."))return;
+    api("/api/history",{method:"DELETE"}).then(function(d){
+      if(d.ok){convSig="";historyHiddenUntil=0;renderSyncHistory([]);
+        var empty=$("#chatempty");if(empty)empty.style.display="";
+        toast(d.db_cleared?"History database se clear ho gayi":"History is PC se clear ho gayi, database server miltay hi saaf ho jayegi");}
+      else toast("History clear nahi hui");
+      loadHistory();
+    }).catch(function(){toast("Bridge offline \u2014 history clear nahi hui");});
+  });
 })();

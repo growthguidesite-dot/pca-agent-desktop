@@ -4,7 +4,7 @@ Implemented here so hands.py stays focused on mouse/keyboard:
 screen understanding, resume checkpoints, file search + document reading,
 browser extract/click/fill, code projects, shortcuts, PC health.
 """
-import json, os, re, shutil, subprocess, sys, time, zipfile
+import json, os, re, shutil, subprocess, sys, threading, time, zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -14,7 +14,11 @@ HOME = Path.home()
 _APPDATA = os.environ.get("APPDATA")
 STATE_DIR = (Path(_APPDATA) / "PC Agent" / "state") if _APPDATA else HOME / ".pc-agent"
 CHECKPOINT = STATE_DIR / "checkpoint.json"
+LAST_TASK = STATE_DIR / "last_task.json"
 SHORTCUTS = STATE_DIR / "shortcuts.json"
+HISTORY = STATE_DIR / "history.json"
+HISTORY_CLEAR_PENDING = STATE_DIR / "history_clear_pending.json"
+HISTORY_LIMIT = 500
 INBOX = HOME / "Downloads" / "PC Agent Inbox"
 
 def _ensure_state():
@@ -41,8 +45,13 @@ def screen_understand(items=None, query=""):
 
 def click_text(text):
     found = screen_understand(query=text)["matches"]
-    if not found: return {"ok": False, "error": f"No screen item named '{text}'."}
-    import hands; return hands.click(found[0]["x"], found[0]["y"]) | {"clicked": found[0]}
+    if not found: return {"ok": False, "error": f"Screen par '{text}' naam ka item nahi mila, is liye click nahi hua."}
+    # Exact naam pehle: "Send" dhoondte hue "Send feedback" na dab jaye.
+    exact = [i for i in found
+             if str(i.get("name", "")).strip().lower()
+             == str(text).strip().lower()]
+    item = (exact or found)[0]
+    import hands; return hands.click(item["x"], item["y"]) | {"clicked": item}
 
 # 2 resume ---------------------------------------------------------------
 def save_checkpoint(command, steps, done_count, task_id=None):
@@ -62,6 +71,196 @@ def load_checkpoint():
 def clear_checkpoint():
     try: CHECKPOINT.unlink()
     except FileNotFoundError: pass
+    return {"ok": True}
+
+# Awareness: pichlay kaam ka natija disk par, taake app dobara khulay
+# to bhi agent ko yaad rahe kaam kahan ruka tha, sifar se shuru na kare.
+def save_last_task(command, outcome, answer=""):
+    _ensure_state()
+    data = {"command": str(command or "")[:500],
+            "outcome": str(outcome or "")[:40],
+            "answer": str(answer or "")[:500], "saved_at": time.time()}
+    LAST_TASK.write_text(json.dumps(data), encoding="utf-8")
+    return data
+
+def load_last_task():
+    try:
+        data = json.loads(LAST_TASK.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+# Desktop chat history: ASAL SOURCE DATABASE HAI -------------------------
+# User hidayat 2026-12-13: history desktop disk par nahi, database mein
+# rakho taake agent usay read kar sakay aur seekh sakay. Is liye Worker
+# DB (conversation table) asal source hai; ye local file sirf OFFLINE
+# CACHE + OUTBOX hai: jo entry DB tak nahi pohanchi woh synced=False ke
+# saath yahan rehti hai aur bridge baad mein bhej deta hai (ref dedupe,
+# duplicate nahi banta). DB se aayi entries synced=True hoti hain.
+_history_lock = threading.Lock()
+# Worker ke looksSecret wala hi filter (worker/src/index.js SECRET_RE),
+# taake dono jagah ek hi usool ho: secret history mein kabhi save nahi.
+_SECRET_RE = re.compile(
+    r"(password|passwd|pwd|passcode|token|secret|api[_\s-]?key|otp|"
+    r"one[-\s]?time code|pin code|cvv|card number|credit card|"
+    r"debit card|bank account|iban|private key|bearer\s|"
+    r"sk-[a-z0-9]|ghp_[a-z0-9]|xox[bap]-)", re.I)
+
+def looks_secret(text):
+    text = str(text or "")
+    if _SECRET_RE.search(text):
+        return True
+    digits = re.sub(r"[^0-9]", "", text)
+    return 13 <= len(digits) <= 19 and bool(
+        re.search(r"[0-9][0-9 -]{11,}[0-9]", text))
+
+def _read_history():
+    try:
+        data = json.loads(HISTORY.read_text(encoding="utf-8"))
+        entries = data.get("entries") if isinstance(data, dict) else data
+        return [e for e in entries if isinstance(e, dict)] \
+            if isinstance(entries, list) else []
+    except Exception:
+        return []  # file nahi/corrupt hai to khaali history, crash nahi
+
+def _write_history(entries):
+    _ensure_state()
+    tmp = HISTORY.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"entries": entries[-HISTORY_LIMIT:]}),
+                   encoding="utf-8")
+    os.replace(tmp, HISTORY)  # atomic: aadhi file kabhi na likhi jaye
+
+def _history_key(entry):
+    return (str(entry.get("role") or ""), str(entry.get("source") or ""),
+            str(entry.get("kind") or ""),
+            " ".join(str(entry.get("text") or "").split()).lower())
+
+def _is_duplicate(entries, entry):
+    ref = entry.get("ref")
+    for old in entries:
+        if ref and old.get("ref") == ref:
+            return True
+        # Server sync wali copy ka ref alag hota hai (task_id:user) aur
+        # local copy ka job:... is liye wohi baat qareebi waqt mein
+        # dobara aye to duplicate maano, purani dohrai hui baat nahi.
+        if _history_key(old) == _history_key(entry) and abs(
+                float(old.get("ts") or 0) - float(entry.get("ts") or 0)) < 600:
+            return True
+    return False
+
+def append_history(role, text, source="pc", kind="chat", ref=None, ts=None, synced=False, server_id=None):
+    """Ek entry history mein. Secret/khaali/duplicate ho to None."""
+    text = str(text or "").strip()[:4000]
+    if not text or looks_secret(text):
+        return None
+    entry = {"role": "agent" if role == "agent" else "user",
+             "source": "phone" if source == "phone" else "pc",
+             "kind": "call" if kind == "call" else "chat",
+             "text": text, "ref": str(ref)[:120] if ref else None,
+             "synced": bool(synced),
+             "server_id": int(server_id) if server_id else None,
+             "ts": float(ts) if ts else time.time()}
+    with _history_lock:
+        entries = _read_history()
+        if _is_duplicate(entries, entry):
+            return None
+        entry["id"] = max([int(e.get("id") or 0) for e in entries],
+                          default=0) + 1
+        entries.append(entry)
+        _write_history(entries)
+    return entry
+
+def merge_history(server_messages):
+    """Server conversation entries local history mein, duplicate baghair.
+
+    Server band ho to bhi purani guftagu disk se dikhti hai; server wapas
+    aye to wohi baatein dobara nahi banti (ref + qareebi-waqt dedupe).
+    """
+    added = 0
+    for msg in server_messages or []:
+        if not isinstance(msg, dict):
+            continue
+        ts = None
+        created = str(msg.get("created_at") or "")
+        if created:
+            try:
+                from datetime import datetime, timezone
+                ts = datetime.fromisoformat(
+                    created.replace("Z", "+00:00")).astimezone(
+                        timezone.utc).timestamp()
+            except Exception:
+                ts = None
+        ref = msg.get("ref") or (
+            "server:%s" % msg["id"] if msg.get("id") is not None else None)
+        if ts and ts <= history_cleared_at():
+            continue  # clear ke baad purani DB copy wapas na aye
+        if append_history(msg.get("role"), msg.get("text"),
+                          source=msg.get("source"), kind=msg.get("kind"),
+                          ref=ref, ts=ts, synced=True,
+                          server_id=msg.get("id")):
+            added += 1
+    return added
+
+def load_history(limit=HISTORY_LIMIT):
+    with _history_lock:
+        entries = _read_history()
+    entries.sort(key=lambda e: float(e.get("ts") or 0))
+    return entries[-max(1, min(int(limit or HISTORY_LIMIT), HISTORY_LIMIT)):]
+
+def pending_history(limit=100):
+    """Outbox: woh entries jo abhi database tak nahi pohanchin."""
+    with _history_lock:
+        entries = _read_history()
+    out = [e for e in entries if not e.get("synced") and e.get("ref")]
+    out.sort(key=lambda e: float(e.get("ts") or 0))
+    return out[:max(1, min(int(limit or 100), 500))]
+
+def mark_history_synced(ref, server_id=None):
+    if not ref:
+        return False
+    with _history_lock:
+        entries = _read_history()
+        changed = False
+        for e in entries:
+            if e.get("ref") == ref and not e.get("synced"):
+                e["synced"] = True
+                if server_id:
+                    e["server_id"] = int(server_id)
+                changed = True
+        if changed:
+            _write_history(entries)
+    return changed
+
+def history_cleared_at():
+    try:
+        data = json.loads((STATE_DIR / "history_clear_pending.json").read_text(encoding="utf-8"))
+        return float(data.get("cleared_at") or 0)
+    except Exception:
+        return 0.0
+
+def history_clear_pending():
+    try:
+        data = json.loads((STATE_DIR / "history_clear_pending.json").read_text(encoding="utf-8"))
+        return bool(data.get("pending"))
+    except Exception:
+        return False
+
+def set_history_clear_pending(pending, cleared_at=None):
+    _ensure_state()
+    data = {"pending": bool(pending),
+            "cleared_at": float(cleared_at or time.time())}
+    (STATE_DIR / "history_clear_pending.json").write_text(json.dumps(data), encoding="utf-8")
+    return data
+
+def clear_history():
+    """Local cache saaf. DB clear bridge karta hai; offline ho to
+    pending tombstone reh jata hai taake purani DB copy merge se wapas
+    na aye aur baad mein DB bhi saaf ho jaye."""
+    with _history_lock:
+        try:
+            HISTORY.unlink()
+        except FileNotFoundError:
+            pass
     return {"ok": True}
 
 # 3 file search + documents ---------------------------------------------
@@ -161,20 +360,7 @@ def run_tests(spec, stop_event=None):
     if isinstance(spec,str): spec={"command":spec}
     cmd=spec.get("command") or "python -m pytest -q"; cwd=spec.get("path") or str(HOME)
     import hands as _hands
-    _kw={} if _hands.IS_WINDOWS else {"start_new_session":True}
-    proc=subprocess.Popen(str(cmd),shell=True,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,**_kw)
-    deadline=time.monotonic()+180
-    while True:
-        try:
-            out,err=proc.communicate(timeout=0.25); break
-        except subprocess.TimeoutExpired:
-            if stop_event is not None and stop_event.is_set():
-                _hands.kill_process_tree(proc); out,err=proc.communicate()
-                return {"ok":False,"returncode":proc.returncode,"stdout":(out or "")[-4000:],"stderr":(err or "")[-4000:],"stopped":True,"error":"stopped by Owner"}
-            if time.monotonic()>deadline:
-                _hands.kill_process_tree(proc); out,err=proc.communicate()
-                return {"ok":False,"returncode":proc.returncode,"stdout":(out or "")[-4000:],"stderr":((err or "")+"\nTimed out.").strip()[-4000:],"error":"command timed out"}
-    return {"ok":proc.returncode==0,"returncode":proc.returncode,"stdout":(out or "")[-4000:],"stderr":(err or "")[-4000:]}
+    return _hands._run_shell(cmd, stop_event=stop_event, timeout=180, cwd=cwd)
 
 # 6 shortcuts ------------------------------------------------------------
 def _load_shortcuts():
