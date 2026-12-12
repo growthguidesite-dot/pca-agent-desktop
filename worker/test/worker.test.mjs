@@ -718,9 +718,20 @@ test("gemini live spike: test page, token endpoint auth, mint via secret", async
   for (const v of ["Puck", "Achird", "Fenrir", "Sadachbia", "Zubenelgenubi", "Umbriel"]) {
     assert.ok(html.includes(`value="${v}"`), `young voice option ${v}`);
   }
-  assert.ok(html.includes('value="Fenrir" selected'), "default voice is Fenrir (user chose third preview)");
+  assert.ok(html.includes('value="Fenrir" selected'), "default Live preset is Fenrir, closest energy to chosen style");
   assert.ok(html.includes("voiceName:voiceEl.value"), "selected voice sent in Live setup");
-  assert.ok(html.includes("pcagent_voice"), "voice choice remembered");
+  assert.ok(html.includes("pcagent_voice_v3cheeky"), "voice choice remembered under fresh key so old saved voice cannot override chosen style");
+  assert.ok(html.includes("Teesri wali shararti dost awaaz"), "chosen #3 style labelled on page");
+  assert.ok(html.includes('src="/remote/live-test/preview.mp3"'), "custom #3 TTS preview player on page");
+  assert.ok(html.includes("custom awaaz abhi seedhi nahi lagti"), "page honestly says custom voice is not directly in Live");
+  assert.ok(html.includes("Teesri wali shararti dost wali energy rakho"), "Live instruction matches #3 cheeky dost style");
+  assert.ok(html.includes("mood theek karne ki koshish karo"), "mood-lifting friend behaviour in instruction");
+  const preview = await worker.fetch(req("/remote/live-test/preview.mp3"), e);
+  assert.equal(preview.status, 200);
+  assert.match(preview.headers.get("content-type"), /audio\/mpeg/);
+  const previewBytes = new Uint8Array(await preview.arrayBuffer());
+  assert.ok(previewBytes.length > 50000, "preview mp3 has real audio bytes");
+  assert.equal(String.fromCharCode(previewBytes[0], previewBytes[1], previewBytes[2]), "ID3", "preview is an mp3");
   const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
   assert.doesNotThrow(() => new Function(script));
   const unauth = await worker.fetch(req("/remote/live-token", {
