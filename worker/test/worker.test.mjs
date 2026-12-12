@@ -358,7 +358,7 @@ test("hub selects pc-agent subprotocol, never echoes pairing code", async () => 
   globalThis.Response = RealResponse;
 });
 
-test("tts uses a valid Orpheus voice at 24kHz; page voice/scroll fixes", async () => {
+test("tts uses a valid Orpheus voice, wav only; page voice/scroll fixes", async () => {
   const e = env();
   const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
   const calls = [];
@@ -380,7 +380,7 @@ test("tts uses a valid Orpheus voice at 24kHz; page voice/scroll fixes", async (
   assert.equal(calls.length, 6);
   for (const c of calls) {
     assert.ok(valid.includes(c.body.voice), "invalid Orpheus voice: " + c.body.voice);
-    assert.equal(c.body.sample_rate, 24000);
+    assert.equal(c.body.sample_rate, undefined, "sample_rate unconfirmed for Orpheus: must not send");
     assert.equal(c.body.response_format, "wav");
   }
   const html = await (await worker.fetch(req("/remote"), e)).text();
@@ -571,8 +571,8 @@ test("remote page: Stop/End cancel pending voice, VAD gates silence, gratitude s
   assert.ok(stopHandler.slice(0, 400).includes("/remote/stop"), "call Stop hits /remote/stop");
   assert.ok(stopHandler.slice(0, 400).includes("cancelPendingVoice"), "call Stop cancels pending");
   // Silence gate: mostly-silence segments never reach Whisper.
-  assert.ok(script.includes("voicedMs<350"), "voiced-duration gate");
-  assert.ok(script.includes("triggerFrames<3"), "sustained-speech trigger, not one frame");
+  assert.ok(script.includes("voicedMs<250"), "voiced-duration gate");
+  assert.ok(script.includes("triggerFrames<2"), "sustained-speech trigger, not one frame");
   assert.ok(script.includes("echoGuardUntil"), "agent-voice echo guard after TTS");
   assert.ok(script.includes('transcribeBlob(blob,"audio/wav",seconds,"call")'), "call mode flagged for server filter");
   assert.ok(script.includes("d.suspect"), "suspect transcript sends nothing");
@@ -607,11 +607,102 @@ test("remote page: chat mode ends call + mic off, no background listening, voice
   assert.ok(script.includes("Math.max(.10,noise*12)"), "echo-proof barge threshold");
   assert.ok(script.includes("bargeFrames<12"), "sustained barge-in only");
   // Playback failure falls back to browser voice instead of silence.
-  assert.ok(script.includes("else if(seq===speechSeq&&await speakBrowser(sentences[i],seq))spoke=true"), "play failure -> browser fallback");
+  assert.ok(script.includes("browser awaaz chali"), "play failure -> browser fallback");
   // Volume accidentally 0 (slider drag while scrolling) rescued on call start.
-  assert.ok(script.includes("if(volume<0.05){volume=1;"), "volume rescue");
+  assert.ok(script.includes("if(volume<0.2){volume=1;"), "volume rescue");
   // Faster turns: small first TTS chunk, 800ms call poll, TTS timeouts.
   assert.ok(script.includes("out[0].length>90"), "small first TTS chunk");
   assert.ok(script.includes("setTimeout(r,800)"), "800ms reply poll in call");
   assert.ok(script.includes("ctl.abort(),12000"), "client TTS timeout");
+});
+
+test("brain: invented worker-stop blocked, [natija] never leaks, Roman Urdu clarification", async () => {
+  const e = env();
+  // Contaminated history: stored reply already carries the internal
+  // annotation and the episode outcome is pending. Neither may be
+  // shown to the model inside the reply text again.
+  e._mem.tables.episodes.push({
+    id: 1,
+    command: "VS kholo naye folder mein",
+    summary: JSON.stringify({ reply: "Theek hai yaar. [natija: pending]" }),
+    outcome: "pending",
+    created_at: "2026-12-12T00:00:00Z",
+  });
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  let plan = {
+    steps: [{ action: "run_code", detail: "taskkill /IM worker.exe /F" }],
+    reply: "I need the worker's name or ID to stop it, and the name you'd like for the new folder in VS. Once I have those, I'll stop the worker, open VS, and create the folder. [natija: pending]",
+  };
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url: String(url), body: JSON.parse(opts.body) });
+    return Response.json({ choices: [{ message: { content: JSON.stringify(plan) } }] });
+  };
+  const brain = async (prompt) => {
+    const r = await worker.fetch(req("/brain", {
+      method: "POST", headers: owner, body: JSON.stringify({ prompt }),
+    }), e);
+    assert.equal(r.status, 200);
+    return r.json();
+  };
+  try {
+    // The exact screenshot case: owner correcting a misheard command.
+    let body = await brain("I didn't say that I just opened VS and opened it in new folder.");
+    assert.deepEqual(body.plan.steps, [], "no invented stop step runs");
+    assert.equal(body.needs_approval, false);
+    assert.ok(!body.plan.reply.includes("[natija"), "annotation stripped");
+    assert.ok(!/worker'?s name or ID/i.test(body.plan.reply), "no invented ID ask");
+    assert.match(body.plan.reply, /ghalat samjha/, "Roman Urdu clarification");
+    // Prompt guards + history hygiene.
+    const system = calls[0].body.messages[0].content;
+    assert.match(system, /jawab HAMESHA Roman Urdu/);
+    assert.ok(!system.includes("Owner English bole to English"), "no English exception");
+    assert.match(system, /SAMAJH NA AAYE TO RUKO/);
+    assert.match(system, /KAAM INVENT NA KARO/);
+    const historyText = calls[0].body.messages.map(m => m.content).join("\n");
+    assert.ok(!historyText.includes("[natija:"), "history carries no annotation");
+    // Annotation in an otherwise fine reply is stripped, steps kept.
+    plan = { steps: [{ action: "open_app", detail: "Chrome" }],
+             reply: "Theek hai yaar, Chrome khol raha hoon. [natija: pending] [status: running]" };
+    body = await brain("Chrome kholo");
+    assert.deepEqual(body.plan.steps.map(s => s.action), ["open_app"]);
+    assert.equal(body.plan.reply, "Theek hai yaar, Chrome khol raha hoon.");
+    // Correction turn with planned steps: nothing runs, clarification.
+    plan = { steps: [{ action: "open_app", detail: "VS Code" }],
+             reply: "Theek hai yaar, VS khol raha hoon." };
+    body = await brain("Maine ye nahi kaha tha");
+    assert.deepEqual(body.plan.steps, []);
+    assert.match(body.plan.reply, /ghalat samjha/);
+    // A real, explicit stop request is NOT blocked by the guard.
+    plan = { steps: [{ action: "run_code", detail: "Stop-Process -Name worker" }],
+             reply: "Theek hai yaar, worker band kar raha hoon." };
+    body = await brain("worker band karo");
+    assert.deepEqual(body.plan.steps.map(s => s.action), ["run_code"]);
+    assert.equal(body.needs_approval, true, "run_code still needs approval");
+    assert.match(body.plan.reply, /worker band/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("tts provider failure surfaces status; page shows voice diagnostic", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: "rate limited" }), { status: 429 });
+  try {
+    const r = await worker.fetch(req("/remote/tts", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: pair.code, text: "Haan yaar.", persona: "dost" }),
+    }), e);
+    assert.equal(r.status, 502);
+    const d = await r.json();
+    assert.equal(d.provider_status, 429, "provider status must reach the phone diagnostic");
+  } finally { globalThis.fetch = realFetch; }
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script));
+  assert.ok(html.includes('id="voiceDiag"'), "visible voice diagnostic line");
+  assert.ok(script.includes("decodeAudioData"), "WebAudio playback path");
+  assert.ok(script.includes("provider_status"), "client shows provider status");
+  assert.ok(script.includes("now-lastVoice>750"), "0.75s silence window");
+  assert.ok(!script.includes("catch{return null}"), "TTS errors never swallowed silently");
 });

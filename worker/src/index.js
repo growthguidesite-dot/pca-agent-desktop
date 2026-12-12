@@ -48,7 +48,10 @@ var ABILITIES = [
 ];
 var SYSTEM_PROMPT = [
   "Tum PC Agent ho, ek dost jaisa personal agent jo owner ke Windows laptop par kaam karta hai. Normal insaan ki tarah baat bhi karo aur kaam bhi karo: dostana, saaf, mukhtasar. Naam PC Agent hi hai.",
-  "Zubaan: default Roman Urdu mein jawab do, dostana lehjay mein. Owner English bole to English mein jawab do. Kabhi 'Sir' wala formal lehja istemal na karo.",
+  "Zubaan: jawab HAMESHA Roman Urdu mein do, dostana lehjay mein, chahe owner English bole ya awaaz ka transcript English mein aaye. Reply field mein English jumla kabhi na likho, sirf naam aur technical lafz (VS Code, Chrome, file) English reh sakte hain. Kabhi 'Sir' wala formal lehja istemal na karo.",
+  "SAMAJH NA AAYE TO RUKO: command adhoora, uljha hua ya ghalat suna hua lage, ya owner correction kare (masalan 'maine ye nahi kaha', 'I didn't say that', 'ghalat suna'), to koi step plan na karo. Sirf ek chhota sa Roman Urdu clarification sawal poochho ke asal mein kya karwana hai. Pichli conversation sirf context hai, naya hukum nahi: purana kaam khud dobara shuru na karo.",
+  "KAAM INVENT NA KARO: jo owner ne wazeh na kaha ho woh kabhi plan ya reply mein na lao, khaas taur par kisi worker, process ya app ko rokna/band karna, kuch delete karna, ya folder/file banana. Aise invented kaam ke liye naam ya ID bhi na mango. Koi cheez rokni sirf tab hai jab owner wazeh kahe ke kisay rokna hai.",
+  "Reply mein andar ki system annotation kabhi na likho, masalan natija ya status wali bracket note. Ye sirf system ke liye hai, owner ke liye nahi.",
   'Tum sirf JSON mein jawab dete ho: {"steps": [{"action": "...", "detail": "..."}, ...], "reply": "...", "remember": [{"kind": "...", "key": "...", "value": "..."}]}.',
   "Har command ko chhotay steps mein todo, ek waqt mein ek action, sirf in abilities se: " + ABILITIES.join(", ") + ".",
   "Screen pehle se maloom nahi. Kisi app ke kaam ka pehla step UI list parhna hai, phir jo nazar aaye usi par amal karo. Andaza laga kar click na karo.",
@@ -330,6 +333,8 @@ body[data-state="thinking"] .orb{animation:swirl 7s linear infinite;filter:hue-r
 body[data-state="speaking"] .orb{animation:pulse .9s ease-in-out infinite;filter:hue-rotate(52deg)}
 body[data-state="error"] .orb{animation:none;filter:grayscale(.55) hue-rotate(-58deg) brightness(.75);box-shadow:0 0 46px rgba(248,113,113,.28)}
 #stateLabel{margin:52px 0 0;font-size:14px;font-weight:500;color:var(--muted);letter-spacing:.02em;min-height:20px}
+#voiceDiag{position:fixed;left:24px;right:24px;bottom:calc(86px + env(safe-area-inset-bottom));margin:0;text-align:center;color:#8A94A6;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+body[data-mode="chat"] #voiceDiag{display:none}
 #heard{position:fixed;left:24px;right:24px;bottom:calc(118px + env(safe-area-inset-bottom));margin:0;text-align:center;color:#C7CEDA;font-size:15px;line-height:1.45;max-height:66px;overflow:hidden;opacity:0;transition:opacity .6s;overflow-wrap:anywhere}
 #heard.show{opacity:.92}
 .controls{position:fixed;left:0;right:0;bottom:calc(34px + env(safe-area-inset-bottom));display:flex;justify-content:center;align-items:center;gap:34px;z-index:5}
@@ -447,6 +452,7 @@ body[data-mode="call"] #chatView{display:none}
 </main>
 <div id="imgViewer" role="dialog" aria-label="Screen image"><img id="imgViewerImg" alt="PC screen"></div>
 <p id="heard" role="status" aria-live="polite"></p>
+<p id="voiceDiag" role="status" aria-live="polite"></p>
 <nav class="controls" aria-label="Controls">
 <button class="ctl" id="kbBtn" type="button" aria-label="Type a command"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg></button>
 <button class="ctl" id="call" type="button" aria-label="Start or end call"><svg class="ic-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><svg class="ic-end" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M12 15.5c-4.9 0-9.4-2.3-12-6.1C1.6 6.6 4.4 4.6 7.3 4.6c.8 0 1.5.5 1.8 1.2l.9 2.1c.3.7 0 1.5-.6 1.9l-1.1.8a12.6 12.6 0 0 0 7.4 0l-1.1-.8c-.6-.4-.9-1.2-.6-1.9l.9-2.1c.3-.7 1-1.2 1.8-1.2 2.9 0 5.7 2 7.3 4.8-2.6 3.8-7.1 6.1-12 6.1Z" transform="rotate(135 12 12)"/></svg><span class="sr" id="callLabel">Start call</span></button>
@@ -492,7 +498,8 @@ let persona={id:"dost",name:"Hannah awaaz",rate:1.1,pitch:1.02,ack:"Theek hai ya
 let speechSeq=0,ws=null,wsRetry=1000,turn={},audioEl=null,audioUnlocked=false,volume=1,pcOnline=null;
 /* voiceGen: Stop/End-call increments it; any transcription or command
    captured under an older generation is discarded, never queued. */
-let voiceGen=0,echoGuardUntil=0;
+let voiceGen=0,echoGuardUntil=0,playCtx=null,playGain=null,playSource=null,lastVoiceDiag="";
+function voiceDiag(msg){lastVoiceDiag=msg;const el=$("voiceDiag");if(el)el.textContent=msg;try{console.log("[pc-agent voice]",msg)}catch{}}
 const $=(id)=>document.getElementById(id);
 const STATES={idle:"Ready",listening:"Sun raha hoon",thinking:"Soch raha hoon",speaking:"Bol raha hoon",error:"Masla hai"};
 let heardTimer=null;
@@ -516,7 +523,7 @@ function splitSentences(text){
   if(out.length&&out[out.length-1].length+1+part.length<=180)out[out.length-1]+=" "+part;else out.push(part)}
  /* Pehla chunk chhota: pehli awaaz jaldi shuru ho, baaki peeche
     parallel fetch hotay rehte hain. */
- if(out.length&&out[0].length>90){let cut=out[0].lastIndexOf(" ",90);if(cut<40)cut=90;out.splice(0,1,out[0].slice(0,cut).trim(),out[0].slice(cut).trim())}
+ if(out.length>1&&out[0].length>90){let cut=out[0].lastIndexOf(" ",90);if(cut<40)cut=90;out.splice(0,1,out[0].slice(0,cut).trim(),out[0].slice(cut).trim())}
  return out.filter(Boolean);
 }
 /* One reusable audio element, unlocked inside the first user tap.
@@ -528,16 +535,22 @@ function ensureAudio(){
 }
 async function unlockAudio(){
  ensureAudio();
+ try{
+  if(!playCtx){const AC=window.AudioContext||window.webkitAudioContext;if(AC){playCtx=new AC();playGain=playCtx.createGain();playGain.gain.value=volume;playGain.connect(playCtx.destination)}}
+  if(playCtx&&playCtx.state==="suspended")await playCtx.resume();
+  if(playCtx){const b=playCtx.createBuffer(1,1,22050),src=playCtx.createBufferSource();src.buffer=b;src.connect(playGain);src.start(0)}
+ }catch(err){voiceDiag("Audio unlock masla: "+(err&&err.name||err))}
  if("speechSynthesis" in window){try{speechSynthesis.getVoices()}catch{}}
  if(audioUnlocked)return;
  try{
   audioEl.src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
   await audioEl.play();audioEl.pause();audioEl.removeAttribute("src");audioUnlocked=true;
- }catch{/* a later tap can still unlock */}
+ }catch(err){voiceDiag("Audio element unlock nahi hua: "+(err&&err.name||err)+" \u2014 dobara tap karo")}
 }
 function stopSpeech(){
  speechSeq++;echoGuardUntil=Date.now()+600;
  if(audioEl){try{audioEl.pause()}catch{}}
+ if(playSource){try{playSource.onended=null;playSource.stop()}catch{}playSource=null}
  if("speechSynthesis" in window)speechSynthesis.cancel();
  if(document.body.dataset.state==="speaking")setState(callOn?"listening":"idle");
 }
@@ -546,20 +559,25 @@ function isGratitude(t){return /^(thank(s| you)( so much| yaar| dost)?|shukriya(
 async function speak(text){
  const seq=++speechSeq;const sentences=splitSentences(text);if(!sentences.length)return true;
  setState("speaking");
- let next=fetchSentence(sentences[0]);let spoke=false;
+ let next=fetchSentence(sentences[0]);let spoke=false,diag="";
  for(let i=0;i<sentences.length;i++){
    if(seq!==speechSeq)return false;
    const item=await next;
    if(i+1<sentences.length)next=fetchSentence(sentences[i+1]);
    if(seq!==speechSeq)return false;
-   if(item&&item.blob){if(await playBlob(item.blob,seq))spoke=true;
+   if(item&&item.blob){diag="Server awaaz mili ("+item.blob.size+" bytes, "+(item.ms||"?")+" ms)";
+     if(await playBlob(item.blob,seq)){spoke=true;diag+=" \u00b7 chal gayi"}
      /* Audio file aa gayi lekin play nahi hui (autoplay/decode):
         khamoshi ki jagah browser awaaz bolo. */
-     else if(seq===speechSeq&&await speakBrowser(sentences[i],seq))spoke=true}
-   else if(await speakBrowser(sentences[i],seq))spoke=true;
+     else{diag+=" \u00b7 play nahi hui";
+       if(seq===speechSeq&&await speakBrowser(sentences[i],seq)){spoke=true;diag+=" \u00b7 browser awaaz chali"}}}
+   else{diag="Server awaaz nahi mili: "+((item&&item.error)||"unknown");
+     if(await speakBrowser(sentences[i],seq)){spoke=true;diag+=" \u00b7 browser awaaz chali"}
+     else diag+=" \u00b7 browser awaaz bhi nahi chali"}
  }
  if(seq===speechSeq){echoGuardUntil=Date.now()+900;setState(callOn?"listening":"idle",spoke?undefined:"Awaaz nahi chal saki \\u2014 jawab upar likha hai. Volume aur silent mode check karo.")}
- if(seq===speechSeq&&!spoke)setState("error","Awaaz nahi chal saki \\u2014 jawab upar likha hai. Volume aur silent mode check karo.");
+ if(seq===speechSeq)voiceDiag(diag+" \u00b7 volume "+Math.round(volume*100)+"%");
+ if(seq===speechSeq&&!spoke)setState("error","Awaaz nahi chal saki \\u2014 "+diag+". Jawab upar likha hai.");
  return spoke;
 }
 async function fetchSentence(text){
@@ -567,13 +585,37 @@ async function fetchSentence(text){
   if(!turn.tts_start)mark("tts_start");
   const ctl=new AbortController();const killer=setTimeout(()=>ctl.abort(),12000);
   const r=await fetch("/remote/tts",{method:"POST",signal:ctl.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,text,persona:persona.id})}).finally(()=>clearTimeout(killer));
-  if(!r.ok)throw new Error("tts "+r.status);
   const ms=Number(r.headers.get("x-pc-agent-tts-ms")||0);if(ms){turn.server_tts_ms=ms;renderLatency()}
-  const blob=await r.blob();if(!blob.size)throw new Error("empty tts");
-  return{blob};
- }catch{return null}
+  if(!r.ok){let d={};try{d=await r.json()}catch{}
+   return{error:"HTTP "+r.status+(d.provider_status?" (provider "+d.provider_status+(d.provider_status===429?", quota/rate limit":"")+")":"")+(d.error?" "+d.error:"")}}
+  const blob=await r.blob();if(!blob.size)return{error:"khaali audio"};
+  return{blob,ms};
+ }catch(err){return{error:"network/timeout: "+(err&&err.name||err)}}
 }
-function playBlob(blob,seq){
+async function playBlob(blob,seq){
+ /* WebAudio pehle: mic khula ho to HTMLAudioElement aksar earpiece/
+    communication route par chala jata hai aur awaaz ghayab lagti hai.
+    Gesture mein unlock hua shared context ye masla nahi karta. */
+ try{
+  if(!playCtx)await unlockAudio();
+  if(playCtx){
+   if(playCtx.state==="suspended")await playCtx.resume();
+   const buf=await blob.arrayBuffer();
+   const decoded=await playCtx.decodeAudioData(buf.slice(0));
+   if(seq!==speechSeq)return false;
+   return await new Promise(resolve=>{
+    const src=playCtx.createBufferSource();src.buffer=decoded;
+    src.playbackRate.value=persona.rate||1.08;
+    if(playGain)playGain.gain.value=volume;
+    src.connect(playGain||playCtx.destination);playSource=src;
+    let done=false;const finish=(ok)=>{if(done)return;done=true;if(playSource===src)playSource=null;resolve(ok&&seq===speechSeq)};
+    src.onended=()=>finish(true);
+    if(!turn.playback_start)mark("playback_start");
+    try{src.start(0)}catch{finish(false)}
+    setTimeout(()=>finish(false),45000);
+   });
+  }
+ }catch(err){voiceDiag("WebAudio play masla: "+(err&&err.name||err)+" \u2014 doosra tareeqa try kar raha hoon")}
  return new Promise(resolve=>{
   const url=URL.createObjectURL(blob);const audio=ensureAudio();
   let done=false;const finish=(ok)=>{if(done)return;done=true;URL.revokeObjectURL(url);resolve(ok&&seq===speechSeq)};
@@ -760,7 +802,7 @@ function downsample(input,from,to){
  return out;
 }
 /* Call loop: energy VAD with adaptive noise floor.
-   Silence window is 1.1s so a natural pause does not cut the sentence,
+   Silence window is 0.75s so a natural pause does not cut the sentence,
    pre-roll keeps the first syllable, and barge-in needs sustained
    speech above a higher threshold so the agent's own voice (echo)
    does not interrupt itself. No simultaneous SpeechRecognition: on
@@ -791,8 +833,8 @@ async function callLoop(){
    if(rms>threshold&&now>=echoGuardUntil){
     triggerFrames++;
     if(agentSpeaking){bargeFrames++;if(bargeFrames<12)return;stopSpeech()}
-    if(triggerFrames<3)return;
-    bargeFrames=0;triggerFrames=0;speaking=true;speechStarted=now;lastVoice=now;voicedMs=3*frameMs;
+    if(triggerFrames<2)return;
+    bargeFrames=0;triggerFrames=0;speaking=true;speechStarted=now;lastVoice=now;voicedMs=2*frameMs;
     /* Barge-in: drop the pre-roll, it holds the agent's own voice. */
     speechSamples=agentSpeaking?[]:ring.slice();ring=[];ringSamples=0;
     setState("listening","Bolo, sun raha hoon\\u2026");
@@ -801,21 +843,23 @@ async function callLoop(){
   }
   speechSamples.push(new Float32Array(input));
   if(rms>threshold*.8){lastVoice=now;voicedMs+=frameMs}
-  const done=now-lastVoice>1100&&now-speechStarted>700;
+  const done=now-lastVoice>750&&now-speechStarted>600;
   const tooLong=now-speechStarted>30000;
   if(!done&&!tooLong)return;
   speaking=false;
   const chunks=speechSamples;speechSamples=[];ring=[];ringSamples=0;
   /* Mostly-silence segment (a click, a cough, echo tail): never send
      it to Whisper, that is where "Thank you" hallucinations come from. */
-  if(voicedMs<350){voicedMs=0;return}
+  if(voicedMs<250){voicedMs=0;return}
   voicedMs=0;
-  if(callBusy)return;callBusy=true;turn={};mark("mic_end");
+  if(callBusy){voiceDiag("Pehla jawab abhi aa raha hai \u2014 ye baat nahi bheji, dobara bolo");setState("thinking","Ek minute, pehla jawab aa raha hai\u2026");return}callBusy=true;turn={};mark("mic_end");
   const gen=voiceGen;
   try{
    let total=0;for(const c of chunks)total+=c.length;
    const merged=new Float32Array(total);let off=0;for(const c of chunks){merged.set(c,off);off+=c.length}
-   const pcm=downsample(merged,ctx.sampleRate,16000),blob=encodeWav(pcm,16000),seconds=pcm.length/16000;
+   /* Aakhri khamoshi kaat do (sirf 200ms rakho): upload aur STT tez. */
+   const keep=Math.max(0,merged.length-Math.floor(ctx.sampleRate*.55));
+   const pcm=downsample(merged.slice(0,keep),ctx.sampleRate,16000),blob=encodeWav(pcm,16000),seconds=pcm.length/16000;
    mark("upload_start");setState("thinking","Samajh raha hoon\\u2026");
    const d=await transcribeBlob(blob,"audio/wav",seconds,"call");mark("stt_done");
    if(gen!==voiceGen||!callOn){/* Stop/End during transcription: discard, queue nothing */}
@@ -866,7 +910,7 @@ $("call").addEventListener("click",async()=>{
  /* Volume slider scroll karte hue 0 ho gaya ho to call par awaaz
     ghayab lagti hai. Call shuru karna sunne ki niyat hai, is liye
     volume wapas 100% kar do aur saaf bata do. */
- if(volume<0.05){volume=1;$("volume").value=100;$("volumeVal").textContent="100%";try{localStorage.setItem("pcAgentVolume","100")}catch{}}
+ if(volume<0.2){volume=1;if(playGain)playGain.gain.value=1;$("volume").value=100;$("volumeVal").textContent="100%";try{localStorage.setItem("pcAgentVolume","100")}catch{}}
  try{
   setState("thinking","Mic khol raha hoon\\u2026");
   callStream=await openMic();
@@ -904,7 +948,7 @@ async function loadDownloads(){const d=await api("/remote/files");if(!d.ok)retur
    }})}
  (d.files||[]).forEach(f=>{const a=document.createElement("a");a.href="#";a.textContent=f.name;a.onclick=async(e)=>{e.preventDefault();const r=await fetch("/remote/file/download?id="+encodeURIComponent(f.id),{headers:{"X-Remote-Code":CODE}});if(!r.ok)return;const u=URL.createObjectURL(await r.blob());const t=document.createElement("a");t.href=u;t.download=f.name;t.click();setTimeout(()=>URL.revokeObjectURL(u),5000)};$("downloads").appendChild(a)})}
 try{const savedVol=localStorage.getItem("pcAgentVolume");if(savedVol!==null){$("volume").value=savedVol;volume=Number(savedVol)/100;$("volumeVal").textContent=savedVol+"%"}}catch{}
-$("volume").addEventListener("input",()=>{volume=Number($("volume").value)/100;$("volumeVal").textContent=$("volume").value+"%";if(audioEl)audioEl.volume=volume;try{localStorage.setItem("pcAgentVolume",$("volume").value)}catch{}});
+$("volume").addEventListener("input",()=>{volume=Number($("volume").value)/100;$("volumeVal").textContent=$("volume").value+"%";if(audioEl)audioEl.volume=volume;if(playGain)playGain.gain.value=volume;try{localStorage.setItem("pcAgentVolume",$("volume").value)}catch{}});
 $("file").addEventListener("change",()=>{const f=$("file").files[0];$("fileName").textContent=f?f.name:"File choose karo (2 MB tak)"});
 document.addEventListener("visibilitychange",()=>{if(document.hidden){endCall("Page background mein gaya, call aur mic band kar diye.");stopChatRecording(true);endHold(true)}});
 function closeSheets(){document.querySelectorAll(".sheet.open").forEach(s=>{if(s.id!=="approval")s.classList.remove("open")});if(!$("approval").classList.contains("open"))$("scrim").classList.remove("open")}
@@ -1246,7 +1290,7 @@ async function retrieveRecentConversation(env) {
       }
       const turns = [];
       if (r.command) turns.push({ role: "user", content: String(r.command).slice(0, 1e3) });
-      if (reply) turns.push({ role: "assistant", content: JSON.stringify({ steps: [], reply: String(reply).slice(0, 1500) + (r.outcome ? " [natija: " + r.outcome + "]" : "") }) });
+      if (reply) turns.push({ role: "assistant", content: JSON.stringify({ steps: [], reply: cleanReply(reply).slice(0, 1500) }) });
       return turns;
     });
   } catch {
@@ -1401,7 +1445,7 @@ Now produce the FINAL plan for the original command, using the search results ab
   if (second.error) {
     const plan = {
       steps: steps.filter((s) => String(s.action || "").toLowerCase() !== "search_web"),
-      reply: (first.plan?.reply || "") + " (Web search results could not be loaded, so I could not verify the current facts.)"
+      reply: cleanReply(first.plan?.reply || "") + " (Web search ke natayej nahi mil sakay, is liye taaza maloomat verify nahi ho sakin.)"
     };
     await saveRemembered(env, first.plan?.remember, "conversation").catch(() => 0);
     return { plan, searched: true, search_error: second.error };
@@ -1414,15 +1458,46 @@ Now produce the FINAL plan for the original command, using the search results ab
   return { plan: finalPlan, searched: true };
 }
 __name(runPlanWithSearch, "runPlanWithSearch");
-function sanitisePlan(plan) {
+// Internal annotations ([natija: pending], [status: done], ...) are
+// system bookkeeping. They were once appended to assistant history
+// turns and the model learned to copy them into owner-facing replies,
+// so strip them server-side no matter what the model returns.
+function cleanReply(text) {
+  return String(text || "")
+    .replace(/\[\s*(natija|outcome|status|result|internal|system|note)\s*:[^\]]*\]/gi, "")
+    .replace(/\[\s*(pending|done|failed|stopped|running)\s*\]/gi, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([.!?])/g, "$1")
+    .trim();
+}
+__name(cleanReply, "cleanReply");
+// The owner correcting a misheard command ("I didn't say that",
+// "maine ye nahi kaha") is not a new order: no steps may run off it.
+var CORRECTION_RE = /(didn'?t say|did not say|never said|not what i (said|meant)|maine (ye|yeh|aisa)? ?nahi kaha|mein ne (ye|yeh)? ?nahi kaha|ghalat suna|galat suna|ye nahi kaha)/i;
+// Stopping/killing something only counts as requested when the owner
+// actually said so in this command.
+var STOP_REQUEST_RE = /\b(stop|kill|terminate|band karo|band kar do|band karna|rok do|rokna|roko|close karo|shut ?down)\b/i;
+var INVENTED_STOP_RE = /\b(stop|kill|terminate|shut ?down)\b[^.!?]{0,60}\b(worker|process|service|app|program)\b|\b(worker|process|service)\b[^.!?]{0,60}\b(stop|kill|terminate|band kar\w*|rok do|rok raha|rok dunga)\b/i;
+var STOP_STEP_RE = /(taskkill|stop-process|stop-service|net stop|sc stop|killall|pkill)/i;
+var CLARIFY_REPLY = "Samajh gaya yaar, lagta hai maine ghalat samjha tha. Koi kaam shuru nahi kiya. Tum asal mein kya karwana chahte ho, zara dobara bata do?";
+function sanitisePlan(plan, command) {
   const steps = Array.isArray(plan?.steps) ? plan.steps.slice(0, 50) : [];
-  return {
-    steps: steps.filter((s) => s && typeof s === "object").map((s) => ({
-      action: String(s.action || "").trim().toLowerCase().slice(0, 40),
-      detail: String(s.detail ?? "").slice(0, 200000)
-    })).filter((s) => ABILITIES.includes(s.action) || SENSITIVE_ACTIONS.includes(s.action)),
-    reply: String(plan?.reply || "").slice(0, 4000)
-  };
+  const cleanSteps = steps.filter((s) => s && typeof s === "object").map((s) => ({
+    action: String(s.action || "").trim().toLowerCase().slice(0, 40),
+    detail: String(s.detail ?? "").slice(0, 200000)
+  })).filter((s) => ABILITIES.includes(s.action) || SENSITIVE_ACTIONS.includes(s.action));
+  const reply = cleanReply(plan?.reply || "").slice(0, 4000);
+  const cmd = String(command || "");
+  // Invented stop: reply or a step wants to stop/kill a worker or
+  // process the owner never asked to stop in this command. The reply
+  // text was previously unchecked, so the Brain could promise (and
+  // ask IDs for) an action that was never requested or even planned.
+  const inventedStop = !STOP_REQUEST_RE.test(cmd) &&
+    (INVENTED_STOP_RE.test(reply) || cleanSteps.some((s) => STOP_STEP_RE.test(s.detail)));
+  if (inventedStop || (CORRECTION_RE.test(cmd) && cleanSteps.length > 0)) {
+    return { steps: [], reply: CLARIFY_REPLY };
+  }
+  return { steps: cleanSteps, reply };
 }
 __name(sanitisePlan, "sanitisePlan");
 function needsApproval(plan) {
@@ -1551,10 +1626,10 @@ var index_default = {
       const res = await fetch("https://api.groq.com/openai/v1/audio/speech", { signal: AbortSignal.timeout(15000),
         method: "POST",
         headers: { Authorization: "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav", sample_rate: 24000 })
+        body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav" })
       });
       if (!res.ok) {
-        return json({ ok: false, error: "tts_unavailable", fallback: "browser", persona: personaPublic(persona), timings: { tts_ms: Date.now() - started } }, 502);
+        return json({ ok: false, error: "tts_unavailable", provider_status: res.status, fallback: "browser", persona: personaPublic(persona), timings: { tts_ms: Date.now() - started } }, 502);
       }
       return new Response(res.body, { status: 200, headers: { "content-type": "audio/wav", "cache-control": "no-store", "x-pc-agent-tts-ms": String(Date.now() - started), "x-pc-agent-persona": persona.id } });
     }
@@ -1818,7 +1893,7 @@ var index_default = {
       const memories = await retrieveMemories(env, body.prompt);
       const result = await runPlanWithSearch(env, body.prompt, memories, body.persona);
       if (result.error) return json({ ok: false, error: result.error }, 502);
-      const plan = sanitisePlan(result.plan); return json({ ok: true, plan, needs_approval: needsApproval(plan), searched: result.searched || false, quota: await getQuota(env) });
+      const plan = sanitisePlan(result.plan, body.prompt); return json({ ok: true, plan, needs_approval: needsApproval(plan), searched: result.searched || false, quota: await getQuota(env) });
     }
     if (request.method === "POST" && path === "/command") {
       const commandStarted = Date.now();
@@ -1834,9 +1909,9 @@ var index_default = {
       return json({
         ok: true,
         task_id: taskId,
-        plan: sanitisePlan(result.plan),
+        plan: sanitisePlan(result.plan, body.command),
         memories,
-        needs_approval: needsApproval(sanitisePlan(result.plan)),
+        needs_approval: needsApproval(sanitisePlan(result.plan, body.command)),
         searched: result.searched || false,
         persona: personaPublic(await getPersona(env, body.persona)),
         timings: { brain_ms: Date.now() - commandStarted, server_at: Date.now() },
@@ -1952,8 +2027,8 @@ var index_default = {
       const persona = await getPersona(env, body.persona);
       const text = String(body.text || "").trim().slice(0, 190);
       if (!text) return json({ ok: false, error: "text is required" }, 400);
-      const res = await fetch("https://api.groq.com/openai/v1/audio/speech", { signal: AbortSignal.timeout(15000), method: "POST", headers: { Authorization: "Bearer " + (env.GROQ_API_KEY || ""), "Content-Type": "application/json" }, body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav", sample_rate: 24000 }) });
-      if (!res.ok) return json({ ok: false, error: "tts_unavailable", fallback: "windows-speech" }, 502);
+      const res = await fetch("https://api.groq.com/openai/v1/audio/speech", { signal: AbortSignal.timeout(15000), method: "POST", headers: { Authorization: "Bearer " + (env.GROQ_API_KEY || ""), "Content-Type": "application/json" }, body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav" }) });
+      if (!res.ok) return json({ ok: false, error: "tts_unavailable", provider_status: res.status, fallback: "windows-speech" }, 502);
       return new Response(res.body, { headers: { "content-type": "audio/wav", "cache-control": "no-store" } });
     }
     return json({ ok: false, error: "not found: " + path }, 404);
