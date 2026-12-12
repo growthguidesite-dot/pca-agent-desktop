@@ -46,11 +46,148 @@
     t.textContent = msg; t.classList.add("show");
     setTimeout(function () { t.classList.remove("show"); }, 3200);
   }
+
+  /* Stage 3: ek hi agent-state nizam. State hamesha asal event se:
+     idle/listening/thinking/speaking/working/approval/done/offline.
+     Orb, status label, chat header aur topbar dot sab yahin se. */
+  var agentState = "idle", lastWorld = null, lastWishes = null, lastQuota = null;
+  var STATE_LABELS = { idle: "Ready", listening: "Listening", thinking: "Thinking",
+    speaking: "Speaking", working: "Working", approval: "Waiting for approval",
+    done: "Done", offline: "Offline" };
+  function setAgentState(state, label) {
+    if (!STATE_LABELS[state]) state = "idle";
+    agentState = state;
+    document.body.setAttribute("data-agent-state", state);
+    var orb = $("#orbwrap"); if (orb) orb.setAttribute("data-state", state);
+    var txt = label || STATE_LABELS[state];
+    var os = $("#orbstate"); if (os) os.innerHTML = "<b></b>";
+    if (os) os.querySelector("b").textContent = txt;
+    var cs = $("#chatAgentState"); if (cs) cs.textContent = txt.toUpperCase();
+    /* Stage 4: Meri Duniya ke core par bhi wohi asal state label. */
+    document.querySelectorAll(".wv-core-state").forEach(function (el) {
+      el.textContent = txt;
+    });
+    /* Stage 5: typing indicator + waveform bhi asal state se.
+       Waveform audio level nahi, sirf state animation hai. */
+    var tl = $("#typingLabel");
+    if (tl && (state === "thinking" || state === "working"))
+      tl.textContent = txt + "…";
+    var vw = $("#voiceWave");
+    if (vw) vw.classList.toggle("on", state === "listening");
+    var form = $("#cmdform");
+    if (form) form.classList.toggle("listening", state === "listening");
+    var cw = $("#callWave");
+    if (cw) cw.classList.toggle("on",
+      state === "listening" || state === "speaking");
+  }
+  function showTyping(show, label) {
+    var row = $("#typingRow"); if (!row) return;
+    row.hidden = !show;
+    if (show && label) {
+      var tl = $("#typingLabel"); if (tl) tl.textContent = label;
+    }
+    if (show) {
+      var log = $("#chatlog"); if (log) log.scrollTop = log.scrollHeight;
+    }
+  }
+  /* Stage 4: window chhupi ho to duniya ki sajawati animation ruk
+     jaye (CSS body.wv-hidden se). Koi timer/loop nahi badha. */
+  document.addEventListener("visibilitychange", function () {
+    document.body.classList.toggle("wv-hidden",
+      document.visibilityState === "hidden");
+  });
+  /* Stage 7: polling scheduler. Jo data sirf screen par dikhta hai
+     (quota, mood, wishes, world, live status) woh window chhupi ho
+     to poll nahi hota; wapas aane par ek dafa foran taza ho jata
+     hai. Phone task discovery aur job poll jaan boojh kar chalte
+     rehte hain taake chhupi window mein bhi approval/notification
+     miss na ho. Visible haalat mein waqfa bilkul wohi purana hai. */
+  var visibleTasks = [];
+  function everyVisible(fn, ms) {
+    visibleTasks.push(fn);
+    return setInterval(function () {
+      if (document.visibilityState !== "hidden") fn();
+    }, ms);
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") return;
+    visibleTasks.forEach(function (fn) { try { fn(); } catch (e) {} });
+    tickSystem(); syncConversation();
+  });
+  function agentBusy() {
+    return ["thinking", "working", "approval", "listening", "speaking"]
+      .indexOf(agentState) >= 0;
+  }
+
+  /* Windows notification (Tauri notification plugin; browser mein Web
+     Notification fallback). Sirf chhota fixed Roman Urdu paigham jata
+     hai, command/reply ka text nahi, hassas maloomat kabhi nahi.
+     App saamne ho to toast/card hi kaafi hai, notification tab aata
+     hai jab window peeche ho. Ek kaam, ek notification (dedupe). */
+  var NOTIFY_MESSAGES = {
+    done: "Yaar, kaam ho gaya hai. App khol kar natija dekh lo.",
+    failed: "Yaar, kaam nahi ho saka. App khol kar wajah dekh lo.",
+    approval: "Yaar, ek kaam ke liye tumhari approval chahiye hai.",
+    wish: "Yaar, meri ek nayi khwahish hai, app mein dekh lo."
+  };
+  var notifiedKeys = {};
+  function notifyEnabled() {
+    try { return localStorage.getItem("pcAgentNotify") !== "0"; } catch (e) { return true; }
+  }
+  function notifyDesktop(kind, key) {
+    if (!notifyEnabled() || !NOTIFY_MESSAGES[kind]) return;
+    var dedupe = kind + ":" + (key || "");
+    if (notifiedKeys[dedupe]) return;
+    notifiedKeys[dedupe] = true;
+    if (document.visibilityState !== "hidden" && document.hasFocus()) return;
+    var invoke = window.__TAURI__ && window.__TAURI__.core &&
+      window.__TAURI__.core.invoke;
+    var body = NOTIFY_MESSAGES[kind];
+    if (invoke) {
+      invoke("plugin:notification|is_permission_granted").then(function (granted) {
+        if (granted) return "granted";
+        return invoke("plugin:notification|request_permission");
+      }).then(function (perm) {
+        if (perm === "granted" || perm === true) {
+          return invoke("plugin:notification|notify",
+            { options: { title: "PC Agent", body: body } });
+        }
+      }).catch(function () { /* notification na jaye to kaam nahi rukta */ });
+    } else if (window.Notification && Notification.permission === "granted") {
+      try { new Notification("PC Agent", { body: body }); } catch (e) {}
+    }
+  }
+  var notifySwitch = $("#notifySwitch");
+  function renderNotifySwitch() {
+    if (!notifySwitch) return;
+    notifySwitch.setAttribute("aria-checked", notifyEnabled() ? "true" : "false");
+    var st = $("#notifyStatus");
+    if (st) st.textContent = notifyEnabled()
+      ? "Notification on hai: kaam ho jaye, fail ho ya approval chahiye ho to Windows notification ayega"
+      : "Notification band hai";
+  }
+  if (notifySwitch) notifySwitch.addEventListener("click", function () {
+    var on = !notifyEnabled();
+    try { localStorage.setItem("pcAgentNotify", on ? "1" : "0"); } catch (e) {}
+    renderNotifySwitch();
+    toast(on ? "Notification on ho gaya" : "Notification band kar diya");
+    if (on) {
+      var invoke = window.__TAURI__ && window.__TAURI__.core &&
+        window.__TAURI__.core.invoke;
+      if (invoke) invoke("plugin:notification|request_permission").catch(function () {});
+      else if (window.Notification && Notification.permission === "default") {
+        Notification.requestPermission().catch(function () {});
+      }
+    }
+  });
+  renderNotifySwitch();
   function setStatus(text, ok) {
     var lbl = document.querySelector(".topbar .status .lbl");
     if (lbl) lbl.textContent = text;
     var dot = document.querySelector(".topbar .livedot");
     if (dot) dot.style.background = ok ? "" : "var(--red)";
+    if (!ok && !agentBusy()) setAgentState("offline");
+    if (ok && agentState === "offline") setAgentState("idle");
   }
   function setLens(key, pct) {
     var ring = document.querySelector('[data-lens="' + key + '"]');
@@ -105,16 +242,17 @@
   function tickQuota() {
     api("/api/quota").then(function (d) {
       var q = d && d.quota; if (!q) return;
+      lastQuota = q; renderInsights();
       var used = $("#qused"); if (used) used.textContent = q.brain_requests;
       var fill = $("#qfill");
       if (fill && q.brain_limit) fill.style.width =
         Math.min(100, 100 * q.brain_requests / q.brain_limit) + "%";
     }).catch(function () { /* not configured yet — keep last value */ });
   }
-  window.PCAgentBridge = { api: api, toast: toast };
+  window.PCAgentBridge = { api: api, toast: toast, setAgentState: setAgentState };
   tickSystem(); tickQuota();
   setInterval(tickSystem, 2000);
-  setInterval(tickQuota, 15000);
+  everyVisible(tickQuota, 15000);
 
   /* (b)+(e) command → live step lines → approval card → final answer only */
   function showStop(show) {
@@ -137,8 +275,11 @@
     $("#stopped").classList.remove("show");
     $("#approval").classList.remove("show");
     $("#actLabel").textContent = "Thinking…";
-    var orb = $("#orbwrap"); orb.setAttribute("data-state", "thinking");
-    $("#orbstate").innerHTML = "<b>Thinking</b>";
+    var ut = $("#usertime");
+    if (ut) ut.textContent = new Date().toLocaleTimeString([],
+      { hour: "2-digit", minute: "2-digit" });
+    setAgentState("thinking");
+    showTyping(true, "Thinking…");
     seenEvents = 0;
   }
   function addStepLine(text) {
@@ -146,24 +287,31 @@
     li.className = "act-step";
     li.innerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg><span></span><span class="st-time"></span>';
     li.querySelector("span").textContent = text;
+    var st = li.querySelector(".st-time");
+    if (st) st.textContent = new Date().toLocaleTimeString([],
+      { hour: "2-digit", minute: "2-digit" });
     $("#actSteps").appendChild(li);
     $("#actLabel").textContent = text;
+    showTyping(true, text);
+    if (agentState !== "approval") setAgentState("working");
     var log = $("#chatlog"); log.scrollTop = log.scrollHeight;
   }
   function finishJob(job) {
     clearInterval(pollTimer); pollTimer = null; currentJob = null;
     showStop(false);
+    showTyping(false);
     $("#approval").classList.remove("show");
     $("#activity").classList.add("finished"); /* step lines disappear */
     $("#reportBody").textContent = job.answer || job.error || "Done.";
-    var orb = $("#orbwrap");
-    orb.setAttribute("data-state", job.status === "done" ? "done" : "idle");
-    $("#orbstate").innerHTML = "<b>" + (job.status === "done" ? "Done" : "Ready") + "</b>";
+    setAgentState(job.status === "done" ? "done" : (online ? "idle" : "offline"));
     setTimeout(function () {
-      orb.setAttribute("data-state", "idle");
-      $("#orbstate").innerHTML = "<b>Ready</b>";
+      if (!agentBusy())
+        setAgentState(online ? "idle" : "offline");
     }, 3200);
     tickQuota();
+    if (job.status === "done" || job.status === "failed") {
+      notifyDesktop(job.status, job.id || job.task_id || Date.now());
+    }
     var log = $("#chatlog"); log.scrollTop = log.scrollHeight;
   }
   function pollJob() {
@@ -179,8 +327,10 @@
         $("#approvalText").textContent = job.approval.question;
         $("#btnApprove").disabled = false; $("#btnReject").disabled = false;
         $("#approval").classList.add("show");
-        $("#orbwrap").setAttribute("data-state", "approval");
-        $("#orbstate").innerHTML = "<b>Waiting for approval</b>";
+        showTyping(false);
+        setAgentState("approval");
+        var log2 = $("#chatlog"); if (log2) log2.scrollTop = log2.scrollHeight;
+        notifyDesktop("approval", job.id + ":" + (job.approval.question || ""));
       } else {
         $("#approval").classList.remove("show");
       }
@@ -193,7 +343,7 @@
      them and adopt the newest unseen one into the same activity view
      (approval/stop then work from the desktop too). */
   function discoverRemoteJobs() {
-    if (currentJob || document.visibilityState === "hidden") return;
+    if (currentJob) return;
     api("/api/jobs").then(function (d) {
       if (!d.ok || currentJob) return;
       var remote = (d.jobs || []).filter(function (j) {
@@ -246,7 +396,8 @@
         if (d.ok) {
           $("#approval").classList.remove("show");
           toast(approved ? "Approved — kaam aage badh raha hai" : "Rejected — ye step nahi chalega");
-          $("#orbstate").innerHTML = "<b>Working</b>";
+          setAgentState("working");
+          showTyping(true, "Working…");
         } else {
           /* e.g. 409: job no longer awaiting (already decided/stopped) */
           toast(d.error || "Approval nahi gaya — dobara try karo");
@@ -260,8 +411,8 @@
       });
   }
   var sendBtn = $("#btnSend");
-  if (sendBtn) sendBtn.addEventListener("click", function () {
-    if (!currentJob) return; /* send mode: form submit handles it */
+  function stopJob() {
+    if (!currentJob || !sendBtn) return;
     sendBtn.disabled = true;
     api("/api/jobs/" + currentJob + "/stop",
         { method: "POST", body: "{}" }).then(function (d) {
@@ -269,6 +420,19 @@
       sendBtn.disabled = false;
       pollJob();
     }).catch(function () { sendBtn.disabled = false; toast("Bridge offline"); });
+  }
+  if (sendBtn) sendBtn.addEventListener("click", function () {
+    if (!currentJob) return; /* send mode: form submit handles it */
+    stopJob();
+  });
+  /* Stage 5: Esc = chal raha kaam roko. Call overlay khula ho to
+     Esc wahan ka hai, yahan nahi; control overlay alag window hai. */
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !currentJob) return;
+    var ov = $("#callOverlay");
+    if (ov && ov.classList.contains("on")) return;
+    e.preventDefault();
+    stopJob();
   });
   /* Wired exactly once, to the real backend job. */
   $("#btnApprove").addEventListener("click", function () { decide(true); });
@@ -282,18 +446,18 @@
     api("/api/mic/start", { method: "POST", body: "{}" }).then(function (d) {
       if (!d.ok) { toast(d.error || "Microphone unavailable"); return; }
       recording = true; mic.classList.add("live");
-      $("#orbwrap").setAttribute("data-state", "thinking");
-      $("#orbstate").innerHTML = "<b>Listening</b>";
+      mic.setAttribute("aria-pressed", "true");
+      setAgentState("listening");
     }).catch(function () { toast("Bridge offline — mic unavailable"); });
   }
   function micUp(e) {
     e.preventDefault();
     if (!recording) return;
     recording = false; mic.classList.remove("live");
-    $("#orbstate").innerHTML = "<b>Transcribing</b>";
+    mic.setAttribute("aria-pressed", "false");
+    setAgentState("thinking", "Transcribing");
     api("/api/mic/stop", { method: "POST", body: "{}" }).then(function (d) {
-      $("#orbwrap").setAttribute("data-state", "idle");
-      $("#orbstate").innerHTML = "<b>Ready</b>";
+      setAgentState(online ? "idle" : "offline");
       if (!d.ok) { toast(d.error || "Didn't hear anything"); return; }
       $("#cmdinput").value = d.text;
       $("#cmdinput").focus();
@@ -449,14 +613,16 @@
       var phone = $("#btnPhone"); if (phone) phone.classList.add("linked");
       var expires = d.expires_at ? Date.parse(d.expires_at) : Date.now() + 86400000;
       clearInterval(pairTimer);
-      pairTimer = setInterval(function () {
+      var tickPairTimer = function () {
         var left = Math.max(0, Math.floor((expires - Date.now()) / 1000));
         var el = $("#pairtimer");
         if (el) el.textContent = String(Math.floor(left / 3600)).padStart(2, "0") +
           ":" + String(Math.floor((left % 3600) / 60)).padStart(2, "0") +
           ":" + String(left % 60).padStart(2, "0");
         if (!left) clearInterval(pairTimer);
-      }, 1000);
+      };
+      tickPairTimer();
+      pairTimer = setInterval(tickPairTimer, 1000);
       toast("Pairing code ready — scan with your phone");
     }).catch(function () { toast("Bridge offline — pairing unavailable"); });
   }
@@ -475,6 +641,7 @@
     if (currentJob) { toast("Task chal raha hai — pehle Stop karo ya khatam hone do"); return; }
     $("#activity").hidden = true;
     $("#usermsg").hidden = true;
+    showTyping(false);
     $("#userbubble").textContent = "";
     $("#actSteps").innerHTML = ""; $("#actPlan").textContent = "";
     $("#reportBody").textContent = "";
@@ -495,15 +662,442 @@
   var personaSel=$("#personaSelect");
   if(personaSel)personaSel.addEventListener("change",function(){api("/api/persona",{method:"POST",body:JSON.stringify({persona:personaSel.value})}).then(function(d){toast(d.ok?("Voice character: "+d.persona.name):"Character change nahi hua");loadPersona();}).catch(function(){toast("Bridge offline — character change nahi hua");});});
   function loadLive(){api("/api/health").then(function(d){var el=$("#liveStatus");if(el)el.textContent=d.live&&d.live.connected?"Live phone connection on hai":"Live connection reconnect ho raha hai (fallback on)";}).catch(function(){});}
-  loadPersona();loadLive();setInterval(loadLive,10000);
+  loadPersona();loadLive();everyVisible(loadLive,10000);
 
   /* Mood: Worker par save, PC aur phone dono par ek hi. Ek jagah
      badlo to doosri jagah poll/broadcast se badal jata hai. */
-  function applyMood(m){var sel=$("#moodSelect");if(sel&&m)sel.value=m.id;var st=$("#moodStatus");if(st&&m)st.textContent=m.name+" \u00b7 PC aur phone dono par ek hi mood";}
+  function applyMood(m){var sel=$("#moodSelect");if(sel&&m)sel.value=m.id;var st=$("#moodStatus");var chip=$("#moodChip");if(chip&&m)chip.textContent=m.name+" \u00b7 dost lehja";if(st&&m)st.textContent=m.name+" \u00b7 PC aur phone dono par ek hi mood";}
   function loadMood(){api("/api/mood").then(function(d){if(d.ok)applyMood(d.mood);}).catch(function(){});}
   var moodSel=$("#moodSelect");
   if(moodSel)moodSel.addEventListener("change",function(){api("/api/mood",{method:"POST",body:JSON.stringify({mood:moodSel.value})}).then(function(d){if(d.ok){applyMood(d.mood);toast("Mood: "+d.mood.name+" \u2014 phone par bhi yehi ho gaya");}else toast("Mood change nahi hua");}).catch(function(){toast("Bridge offline \u2014 mood change nahi hua");});});
-  loadMood();setInterval(loadMood,15000);
+  loadMood();everyVisible(loadMood,15000);
+
+  /* Meri khwahishen: agent ki apni kamiyan/khwahishen, PC aur phone
+     dono par ek hi fehrist. "Abhi nahi" par woh khwahish band ho jati
+     hai aur agent dobara zor nahi deta. */
+  function renderWishes(wishes){
+    lastWishes=wishes||[];renderInsights();
+    var box=$("#wishlist");if(!box)return;
+    var open=(wishes||[]).filter(function(w){return w.status==="open";});
+    box.innerHTML="";
+    if(!open.length){
+      box.innerHTML='<div class="memitem"><span class="grow">Abhi koi khwahish nahi hai. Kami mehsoos hui to dost ki tarah khud bata dun ga.</span></div>';
+      return;
+    }
+    open.forEach(function(w){
+      var div=document.createElement("div");div.className="memitem";
+      var span=document.createElement("span");span.className="grow";
+      span.textContent="Meri khwahish ye hai: "+w.text+
+        (w.blocked?" Mujhe ye kami mehsoos hoti hai, is se ye kaam rukta hai: "+w.blocked:"")+
+        (w.compare?" "+w.compare:"");
+      div.appendChild(span);
+      [["declined","Abhi nahi"],["done","Poori ho gayi"]].forEach(function(pair){
+        var b=document.createElement("button");b.className="btn-ghost";b.type="button";
+        b.textContent=pair[1];
+        b.addEventListener("click",function(){
+          api("/api/wishes",{method:"POST",body:JSON.stringify({action:"status",key:w.key,status:pair[0]})})
+            .then(function(d){if(d.ok){renderWishes(d.wishes);
+              toast(pair[0]==="declined"?"Theek hai yaar, is par dobara zor nahi dun ga":"Wah yaar, ye khwahish poori ho gayi");}
+              else toast("Khwahish update nahi hui");})
+            .catch(function(){toast("Bridge offline \u2014 khwahish update nahi hui");});
+        });
+        div.appendChild(b);
+      });
+      box.appendChild(div);
+    });
+  }
+  var seenWishKeys = null;
+  function loadWishes(){api("/api/wishes").then(function(d){
+    if(!d.ok)return;
+    var open=(d.wishes||[]).filter(function(w){return w.status==="open";});
+    if(seenWishKeys===null){seenWishKeys={};open.forEach(function(w){seenWishKeys[w.key]=true;});}
+    else open.forEach(function(w){
+      if(!seenWishKeys[w.key]){seenWishKeys[w.key]=true;notifyDesktop("wish",w.key);}
+    });
+    renderWishes(d.wishes);
+  }).catch(function(){});}
+  var wishReviewBtn=$("#btnWishReview");
+  if(wishReviewBtn)wishReviewBtn.addEventListener("click",function(){
+    wishReviewBtn.disabled=true;toast("Khud jaiza le raha hoon\u2026");
+    api("/api/wishes",{method:"POST",body:JSON.stringify({action:"review",force:true})})
+      .then(function(d){wishReviewBtn.disabled=false;
+        if(d.ok){renderWishes(d.wishes);
+          toast(d.new_wishes&&d.new_wishes.length?"Nayi khwahish guftagu mein bata di hai":"Jaiza ho gaya, nayi khwahish nahi hai");}
+        else toast("Jaiza nahi ho saka");})
+      .catch(function(){wishReviewBtn.disabled=false;toast("Bridge offline \u2014 jaiza nahi ho saka");});
+  });
+  loadWishes();everyVisible(loadWishes,30000);
+
+  /* Meri Duniya: diary, sabak, goals, shakhsiyat. Data Worker DB se,
+     PC aur phone dono par ek jaisa. Goals ijazat se hi aagay. */
+/* VISUAL DUNIYA: beech mein orb, gird asal knowledge ke sitaaray.
+   Har nuqta DB ke asal record se hai, click par tafseel khulti hai.
+   Neeche live sargarmi: abhi kya kar raha hai, aaj kahan gaya. */
+/* Rang Stage 2 tokens se: green/cyan/warning/violet/pink. */
+var WV_KINDS={knowledge:["Knowledge","#00E6A0"],sabak:["Sabak","#00D9FF"],
+ khwahish:["Khwahish","#FFB703"],goal:["Goal","#A78BFA"],
+ skill:["Skill","#4DA3FF"],dost:["Dost AI","#F472B6"]};
+/* Stage 4: har module ka apna SVG icon (static markup, user data nahi). */
+var WV_ICONS={
+ knowledge:'<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/>',
+ sabak:'<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 1 3.5 10.9c-.7.6-1 1.3-1 2.1h-5c0-.8-.3-1.5-1-2.1A6 6 0 0 1 12 3z"/>',
+ khwahish:'<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6-5.4-3-5.4 3 1.1-6L3.2 9.4l6.1-.8z"/>',
+ goal:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4"/>',
+ skill:'<path d="M13 2 4.5 13.5H10L9 22l8.5-11.5H12z"/>',
+ diary:'<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M8 15h5"/>'};
+/* Module ki jagah stage ke % mein; connection line bhi yahin se. */
+var WV_MOD_POS={knowledge:[18,14],sabak:[82,14],khwahish:[14,50],
+ goal:[86,50],skill:[18,86],diary:[82,86]};
+function wvEl(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;
+ if(text!=null)e.textContent=text;return e;}
+function wvTime(iso){if(!iso)return"";var d=new Date(iso);if(isNaN(d))return"";
+ return d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});}
+function renderWorldVisual(box,w){
+ var wrap=wvEl("div","wv-wrap");
+ var act=(w&&w.activity)||{},now=act.now||{state:"aaram",label:"Aaram kar raha hoon"};
+ var head=wvEl("div","wv-head");
+ var badge=wvEl("span","wv-now wv-now-"+(now.state||"aaram"),
+   (now.state==="kaam"?"Kaam par hoon":now.state==="approval"?"Approval ka intezar":
+    now.state==="research"?"Research kar raha hoon":now.state==="call"?"Call par hoon":"Aaram kar raha hoon"));
+ head.appendChild(badge);
+ head.appendChild(wvEl("span","wv-nowlabel",now.label||""));
+ wrap.appendChild(head);
+ var st=(w&&w.stats)||{};
+ var stats=wvEl("div","wv-stats");
+ [["Knowledge",st.knowledge],["Sabak",st.lessons],["Khwahishen",st.wishes],
+  ["Goals",st.goals],["Skills",st.skills],["Diary din",st.diary_days]
+ ].forEach(function(pair){var c=wvEl("span","wv-stat");
+  c.appendChild(wvEl("b",null,String(pair[1]==null?0:pair[1])));
+  c.appendChild(wvEl("small",null,pair[0]));stats.appendChild(c);});
+ wrap.appendChild(stats);
+ var stage=wvEl("div","wv-stage");stage.setAttribute("role","group");
+ stage.setAttribute("aria-label","Agent ki duniya ka manzar");
+ var svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+ svg.setAttribute("class","wv-lines");svg.setAttribute("viewBox","0 0 100 100");
+ svg.setAttribute("preserveAspectRatio","none");
+ svg.setAttribute("aria-hidden","true");stage.appendChild(svg);
+ /* Stage 4: SVG orbital paths (ghoomti hui dashed ellipses). */
+ [[46,40,"p1"],[37,32,"p2"],[27,23,"p3"]].forEach(function(o){
+  var el=document.createElementNS("http://www.w3.org/2000/svg","ellipse");
+  el.setAttribute("cx","50");el.setAttribute("cy","50");
+  el.setAttribute("rx",String(o[0]));el.setAttribute("ry",String(o[1]));
+  el.setAttribute("class","wv-orbit-path "+o[2]);svg.appendChild(el);});
+ [46,34,22].forEach(function(r){var ring=wvEl("i","wv-ring");
+  ring.style.width=(r*2)+"%";ring.style.height=(r*2)+"%";stage.appendChild(ring);});
+ /* Core ke gird depth rings; raftaar/rang asal agent state se (CSS). */
+ ["r3","r2","r1"].forEach(function(r){
+  var cr=wvEl("i","wv-core-ring "+r);cr.setAttribute("aria-hidden","true");
+  stage.appendChild(cr);});
+ var orb=wvEl("div","wv-orb wv-orb-"+(now.state||"aaram"));
+ orb.appendChild(wvEl("span",null,(w.personality&&w.personality.mood?w.personality.mood.name:"Dost")));
+ orb.appendChild(wvEl("small","wv-core-state",STATE_LABELS[agentState]||"Ready"));
+ stage.appendChild(orb);
+ /* Stage 4: 6 orbital modules — icon, asal count, status, core se
+    glowing connection. Click par wohi detail panel, wohi data. */
+ var MODULES=[["knowledge","Knowledge",st.knowledge],["sabak","Sabak",st.lessons],
+  ["khwahish","Khwahish",st.wishes],["goal","Goal",st.goals],
+  ["skill","Skill",st.skills],["diary","Diary",st.diary_days]];
+ function wvShowDetail(){detail.classList.remove("wv-detail-in");
+  void detail.offsetWidth;detail.classList.add("wv-detail-in");}
+ MODULES.forEach(function(mod){
+  var kind=mod[0],count=mod[2]==null?0:mod[2],pos=WV_MOD_POS[kind];
+  var mline=document.createElementNS("http://www.w3.org/2000/svg","line");
+  mline.setAttribute("x1","50");mline.setAttribute("y1","50");
+  mline.setAttribute("x2",String(pos[0]));mline.setAttribute("y2",String(pos[1]));
+  mline.setAttribute("class","wv-modline wv-modline-"+kind);svg.appendChild(mline);
+  var b=wvEl("button","wv-module wv-mod-"+kind+(count?"":" is-empty"));b.type="button";
+  b.style.left=pos[0]<50?"max(var(--mod-clamp,64px),"+pos[0]+"%)":"min(calc(100% - var(--mod-clamp,64px)),"+pos[0]+"%)";
+  b.style.top=pos[1]+"%";
+  b.setAttribute("aria-pressed","false");
+  b.setAttribute("aria-label",mod[1]+" module, "+count+" record, "+
+   (count?"active":"khaali"));
+  b.title=mod[1]+" · "+count;
+  var icon=wvEl("span","wv-mod-icon");icon.setAttribute("aria-hidden","true");
+  icon.innerHTML='<svg viewBox="0 0 24 24">'+WV_ICONS[kind]+"</svg>";
+  b.appendChild(icon);
+  var text=wvEl("span","wv-mod-text");
+  text.appendChild(wvEl("span","wv-mod-label",mod[1]));
+  text.appendChild(wvEl("small","wv-mod-status",count?"Active":"Khaali hai"));
+  b.appendChild(text);
+  b.appendChild(wvEl("b","wv-mod-count",String(count)));
+  b.addEventListener("mouseenter",function(){stage.setAttribute("data-hover",kind);});
+  b.addEventListener("mouseleave",function(){stage.removeAttribute("data-hover");});
+  b.addEventListener("focus",function(){stage.setAttribute("data-hover",kind);});
+  b.addEventListener("blur",function(){stage.removeAttribute("data-hover");});
+  b.addEventListener("click",function(){
+   var all=stage.querySelectorAll(".wv-module.on,.wv-node.on");
+   for(var j=0;j<all.length;j++){all[j].classList.remove("on");
+    all[j].setAttribute("aria-pressed","false");}
+   b.classList.add("on");b.setAttribute("aria-pressed","true");
+   stage.setAttribute("data-selected",kind);
+   detail.innerHTML="";
+   detail.appendChild(wvEl("small","wv-kind","Module"));
+   detail.appendChild(wvEl("b",null,mod[1]+" \u00b7 "+count));
+   var items=[];
+   if(kind==="diary"){
+    (w.diary||[]).slice(0,3).forEach(function(d){items.push(d.day+": "+d.text);});
+    if(!items.length)items.push(w.diary_enabled===false
+      ?"Diary band hai. Settings ke Memory hisay se on ho sakti hai."
+      :"Aaj ki diary abhi bani nahi hai.");
+   }else{
+    ((w.visual&&w.visual.nodes)||[]).filter(function(n){return n.kind===kind;})
+     .slice(0,5).forEach(function(n){items.push(n.label);});
+    if(kind==="sabak"&&!items.length)
+     (w.lessons||[]).slice(0,5).forEach(function(l){items.push(l.text);});
+    if(kind==="khwahish"&&!items.length)
+     (w.wishes||[]).slice(0,5).forEach(function(x){items.push(x.text);});
+    if(!items.length)items.push("Abhi is module mein kuch record nahi hai, yaar.");
+   }
+   items.forEach(function(t){detail.appendChild(wvEl("p",null,"\u2022 "+t));});
+   wvShowDetail();
+  });
+  stage.appendChild(b);
+ });
+ var detail=wvEl("div","wv-detail");
+ detail.appendChild(wvEl("b",null,"Meri duniya"));
+ detail.appendChild(wvEl("p",null,
+   "Har chamakta nuqta meri asal knowledge, sabak, khwahish, goal ya skill hai. Kisi nuqtay ko chhoo kar dekho, tafseel yahan khulegi. Jaise jaise main seekhta rahoon ga, ye duniya barhti jayegi."));
+ var nodes=((w.visual&&w.visual.nodes)||[]).slice(0,42);
+ if(!nodes.length){
+  var empty=wvEl("p","wv-empty","Abhi duniya khaali hai, yaar. Research aur kaam se knowledge jama hogi to yahan sitaaray bante jayenge.");
+  stage.appendChild(empty);
+ }
+ nodes.forEach(function(n,i){
+  var ang=i*2.399963,rad=17+((i*37)%29);
+  var x=50+Math.cos(ang)*rad*0.96,y=50+Math.sin(ang)*rad*0.82;
+  var line=document.createElementNS("http://www.w3.org/2000/svg","line");
+  line.setAttribute("x1","50");line.setAttribute("y1","50");
+  line.setAttribute("x2",String(x));line.setAttribute("y2",String(y));
+  line.setAttribute("class","wv-line");svg.appendChild(line);
+  var meta=WV_KINDS[n.kind]||[n.kind,"#E9F1FF"];
+  var b=wvEl("button","wv-node");b.type="button";
+  b.style.left=x+"%";b.style.top=y+"%";b.style.setProperty("--nc",meta[1]);
+  b.title=meta[0]+": "+n.label;
+  b.setAttribute("aria-label",meta[0]+": "+n.label);
+  var dot=wvEl("i",null);dot.style.animationDelay=(-(i%9)*0.5)+"s";
+  b.appendChild(dot);
+  b.appendChild(wvEl("span",null,n.label.length>26?n.label.slice(0,26)+"…":n.label));
+  b.addEventListener("click",function(){
+   var all=stage.querySelectorAll(".wv-node.on,.wv-module.on");
+   for(var j=0;j<all.length;j++){all[j].classList.remove("on");
+    all[j].setAttribute("aria-pressed","false");}
+   stage.removeAttribute("data-selected");
+   b.classList.add("on");detail.innerHTML="";
+   detail.appendChild(wvEl("small","wv-kind",meta[0]+(n.status?" · "+n.status:"")+(n.time?" · "+wvTime(n.time):"")));
+   detail.appendChild(wvEl("b",null,n.label));
+   if(n.detail)detail.appendChild(wvEl("p",null,n.detail));
+   (n.sources||[]).forEach(function(s){
+    if(!s||!s.url)return;var a=wvEl("a","wv-src",s.title||s.url);
+    a.href=s.url;a.target="_blank";a.rel="noopener noreferrer";detail.appendChild(a);});
+   wvShowDetail();
+  });
+  stage.appendChild(b);
+ });
+ wrap.appendChild(stage);
+ var legend=wvEl("div","wv-legend");
+ Object.keys(WV_KINDS).forEach(function(k){
+  var count=nodes.filter(function(n){return n.kind===k;}).length;
+  if(!count)return;var c=wvEl("span","wv-chip");
+  var dot=wvEl("i",null);dot.style.background=WV_KINDS[k][1];
+  c.appendChild(dot);c.appendChild(wvEl("span",null,WV_KINDS[k][0]+" "+count));
+  legend.appendChild(c);});
+ wrap.appendChild(legend);
+ wrap.appendChild(detail);
+ if(act.places&&act.places.length){
+  wrap.appendChild(wvEl("p","wv-subhead","Aaj kahan kahan gaya"));
+  var places=wvEl("div","wv-places");
+  act.places.forEach(function(p){places.appendChild(
+   wvEl("span","wv-place",p.label+(p.count>1?" ×"+p.count:"")));});
+  wrap.appendChild(places);
+ }
+ wrap.appendChild(wvEl("p","wv-subhead","Aaj ki sargarmi"));
+ var tl=wvEl("div","wv-timeline");
+ if(act.today&&act.today.length){
+  act.today.slice().reverse().forEach(function(t){
+   var row=wvEl("div","wv-tl wv-tl-"+(t.kind||"kaam"));
+   row.appendChild(wvEl("time",null,wvTime(t.time)));
+   var mid=wvEl("div",null);mid.appendChild(wvEl("b",null,t.label));
+   if(t.detail)mid.appendChild(wvEl("small",null,t.detail));
+   row.appendChild(mid);tl.appendChild(row);});
+ }else{
+  tl.appendChild(wvEl("p","wv-empty","Aaj abhi koi sargarmi record mein nahi hai."));
+ }
+ wrap.appendChild(tl);
+ box.appendChild(wrap);
+}
+
+  var worldState=null;
+  function worldItem(box,text){
+    var div=document.createElement("div");div.className="memitem";
+    var span=document.createElement("span");span.className="grow";
+    span.textContent=text;div.appendChild(span);box.appendChild(div);
+    return div;
+  }
+  function renderWorld(w){
+    worldState=w;lastWorld=w;renderInsights();
+    var box=$("#worldbox");if(!w)return;
+    var side=$("#worldside");
+    if(side){side.innerHTML="";renderWorldVisual(side,w);}
+    if(!box)return;
+    /* Stage 7: Settings wali duniya sirf tab bane jab Settings
+       khula ho; warna doosri poori orbital copy har minute banti
+       thi. Settings khulte hi cached data se ban jati hai. */
+    var settingsView=$("#view-settings");
+    if(settingsView&&!settingsView.classList.contains("on")){
+      worldBoxDirty=true;return;
+    }
+    worldBoxDirty=false;
+    box.innerHTML="";
+    renderWorldVisual(box,w);
+    worldItem(box,w.personality.name+" \u00b7 "+w.personality.mood.name+" \u2014 "+w.personality.summary);
+    if(!w.diary_enabled)worldItem(box,"Diary band hai. Chaho to upar se on kar do.");
+    else if(w.diary&&w.diary.length)w.diary.slice(0,3).forEach(function(d){
+      worldItem(box,"Diary "+d.day+": "+d.text);});
+    else worldItem(box,"Aaj ki diary abhi bani nahi hai.");
+    if(w.lessons&&w.lessons.length)
+      worldItem(box,"Seekhay sabak: "+w.lessons.map(function(l){return l.text;}).join(" | "));
+    if(w.wishes&&w.wishes.length)
+      worldItem(box,"Meri khwahishen: "+w.wishes.map(function(x){return x.text;}).join(" | "));
+    (w.goals||[]).filter(function(g){return g.status==="proposed"||g.status==="approved";})
+      .slice(0,3).forEach(function(g){
+        var div=worldItem(box,(g.status==="approved"?"Mera goal: ":"Mera tajweez karda goal: ")+
+          g.title+" \u2014 "+g.why);
+        var pairs=g.status==="proposed"
+          ?[["approved","Ijazat hai"],["declined","Abhi nahi"]]
+          :[["done","Poora ho gaya"]];
+        pairs.forEach(function(pair){
+          var b=document.createElement("button");b.className="btn-ghost";b.type="button";
+          b.textContent=pair[1];
+          b.addEventListener("click",function(){
+            api("/api/world",{method:"POST",body:JSON.stringify(
+              {action:"goal_status",key:g.key,status:pair[0]})})
+              .then(function(d){if(d.ok){renderWorld(d.world);
+                toast(pair[0]==="approved"?"Shukriya yaar, goal shuru kar diya":
+                      pair[0]==="done"?"Wah yaar, goal poora ho gaya":
+                      "Theek hai yaar, is goal par zor nahi dun ga");}
+                else toast("Goal update nahi hua");})
+              .catch(function(){toast("Bridge offline \u2014 goal update nahi hua");});
+          });
+          div.appendChild(b);
+        });
+      });
+    if(w.knowledge&&w.knowledge.length)w.knowledge.slice(0,3).forEach(function(k){
+      var kd=worldItem(box,"Research note: "+k.title+" \u2014 "+k.note);
+      (k.sources||[]).forEach(function(src){if(!src||!src.url)return;
+        var a=document.createElement("a");a.className="wv-src";a.href=src.url;
+        a.target="_blank";a.rel="noopener noreferrer";a.textContent=src.title||src.url;
+        kd.querySelector(".grow").appendChild(a);});});
+    var rs=$("#researchStatus");
+    if(rs&&w.research)rs.textContent=w.research.enabled
+      ?"Background research on hai, har "+w.research.interval_hours+" ghantay. Tumhara kaam chal raha ho to ruk jati hai, nayi skill sirf tajweez banti hai."
+      :"Background research band hai.";
+    var rt=$("#btnResearchToggle");
+    if(rt&&w.research)rt.textContent=w.research.enabled?"Research band karo":"Research on karo";
+    var ri=$("#researchInterval");
+    if(ri&&w.research)ri.value=String(w.research.interval_hours);
+    var t=$("#btnDiaryToggle");
+    if(t)t.textContent=w.diary_enabled?"Diary band karo":"Diary on karo";
+  }
+  var worldBoxDirty=false;
+  document.querySelectorAll('[data-view="settings"]').forEach(function(btn){
+    btn.addEventListener("click",function(){
+      setTimeout(function(){
+        if(worldBoxDirty&&lastWorld)renderWorld(lastWorld);
+      },0);
+    });
+  });
+  function loadWorld(){api("/api/world").then(function(d){
+    if(d.ok)renderWorld(d.world);}).catch(function(){});}
+  var diaryToggleBtn=$("#btnDiaryToggle");
+  if(diaryToggleBtn)diaryToggleBtn.addEventListener("click",function(){
+    var on=!(worldState&&worldState.diary_enabled);
+    api("/api/world",{method:"POST",body:JSON.stringify(
+      {action:"diary_toggle",enabled:on})})
+      .then(function(d){if(d.ok){renderWorld(d.world);
+        toast(on?"Diary on ho gayi":"Diary band ho gayi");}
+        else toast("Diary change nahi hui");})
+      .catch(function(){toast("Bridge offline \u2014 diary change nahi hui");});
+  });
+  var diaryRefreshBtn=$("#btnDiaryRefresh");
+  if(diaryRefreshBtn)diaryRefreshBtn.addEventListener("click",function(){
+    api("/api/world",{method:"POST",body:JSON.stringify({action:"diary_refresh"})})
+      .then(function(d){if(d.ok){renderWorld(d.world);toast("Aaj ki diary taza ho gayi");}
+        else toast("Diary taza nahi hui");})
+      .catch(function(){toast("Bridge offline \u2014 diary taza nahi hui");});
+  });
+  var researchToggleBtn=$("#btnResearchToggle");
+  if(researchToggleBtn)researchToggleBtn.addEventListener("click",function(){
+    var on=!(worldState&&worldState.research&&worldState.research.enabled);
+    api("/api/world",{method:"POST",body:JSON.stringify(
+      {action:"research_toggle",enabled:on})})
+      .then(function(d){if(d.ok){renderWorld(d.world);
+        toast(on?"Background research on ho gayi":"Background research band ho gayi");}
+        else toast("Research change nahi hui");})
+      .catch(function(){toast("Bridge offline \u2014 research change nahi hui");});
+  });
+  var researchNowBtn=$("#btnResearchNow");
+  if(researchNowBtn)researchNowBtn.addEventListener("click",function(){
+    researchNowBtn.disabled=true;toast("Background research kar raha hoon\u2026");
+    api("/api/world",{method:"POST",body:JSON.stringify({action:"research_now"})})
+      .then(function(d){researchNowBtn.disabled=false;
+        if(d.ok){renderWorld(d.world);
+          toast(d.research&&d.research.researched
+            ?"Research ho gayi, duniya mein note jama kar diya"
+            :"Research abhi nahi hui: "+((d.research&&d.research.skipped)||"wajah maloom nahi"));}
+        else toast("Research nahi ho saki");})
+      .catch(function(){researchNowBtn.disabled=false;
+        toast("Bridge offline \u2014 research nahi hui");});
+  });
+  var researchIntervalSel=$("#researchInterval");
+  if(researchIntervalSel)researchIntervalSel.addEventListener("change",function(){
+    api("/api/world",{method:"POST",body:JSON.stringify(
+      {action:"research_interval",hours:Number(researchIntervalSel.value)})})
+      .then(function(d){if(d.ok){renderWorld(d.world);toast("Research waqt set ho gaya");}
+        else toast("Waqt set nahi hua");})
+      .catch(function(){toast("Bridge offline \u2014 waqt set nahi hua");});
+  });
+  /* Stage 3 Insights: sirf maujooda cached data, koi naya backend nahi. */
+  function insList(el,items,empty){
+    if(!el)return;el.innerHTML="";
+    if(!items||!items.length){el.appendChild(wvEl("p",null,empty));return;}
+    var ul=document.createElement("ul");
+    items.slice(0,6).forEach(function(t){
+      var li=document.createElement("li");li.textContent=t;ul.appendChild(li);});
+    el.appendChild(ul);
+  }
+  function renderInsights(){
+    var statsEl=$("#insStats");if(!statsEl)return;
+    var w=lastWorld,st=(w&&w.stats)||{};
+    statsEl.innerHTML="";
+    [["Knowledge",st.knowledge],["Sabak",st.lessons],["Khwahishen",st.wishes],
+     ["Goals",st.goals],["Skills",st.skills],["Diary din",st.diary_days]
+    ].forEach(function(pair){
+      var c=wvEl("span","chip cyan",pair[0]+" "+(pair[1]==null?"—":pair[1]));
+      statsEl.appendChild(c);});
+    var nowEl=$("#insNow");
+    if(nowEl)nowEl.textContent=w&&w.activity&&w.activity.now
+      ?"Abhi: "+(w.activity.now.label||w.activity.now.state||"")
+      :"Duniya ka data abhi loading hai.";
+    insList($("#insWishes"),
+      (lastWishes||[]).filter(function(x){return x.status==="open";})
+        .map(function(x){return x.text;}),
+      "Abhi koi khuli khwahish nahi hai.");
+    insList($("#insLessons"),
+      ((w&&w.lessons)||[]).map(function(l){return l.text;}),
+      "Abhi koi sabak record nahi hai.");
+    insList($("#insDiary"),
+      ((w&&w.diary)||[]).slice(0,3).map(function(d){return d.day+": "+d.text;}),
+      w&&w.diary_enabled===false?"Diary band hai.":"Aaj ki diary abhi bani nahi hai.");
+    var q=$("#insQuota");
+    if(q)q.textContent=lastQuota
+      ?lastQuota.brain_requests+" / "+(lastQuota.brain_limit||"—"):"—";
+  }
+  document.querySelectorAll('[data-view="insights"]').forEach(function(b){
+    b.addEventListener("click",function(){renderInsights();loadWorld();loadWishes();});
+  });
+  loadWorld();everyVisible(loadWorld,60000);
+
+
 
   /* History ka asal source DATABASE hai (agent wahan se parh kar
      seekhta hai). Local cache sirf offline dikhane aur outbox ke liye
@@ -517,16 +1111,50 @@
     box.innerHTML="";
     var empty=$("#chatempty");
     if(empty&&msgs.length)empty.style.display="none";
+    /* Stage 5: din ki grouping (Aaj/Kal/tareekh), PC/Phone rang,
+       dono taraf avatar + pehchan. Data wohi, sirf peshkash. */
+    var lastDay="";
+    function dayLabel(d){
+      var t=new Date();t.setHours(0,0,0,0);
+      var y=new Date(t.getTime()-86400000);
+      var dd=new Date(d);dd.setHours(0,0,0,0);
+      if(dd.getTime()===t.getTime())return "Aaj";
+      if(dd.getTime()===y.getTime())return "Kal";
+      return d.toLocaleDateString([],{day:"numeric",month:"short",year:"numeric"});
+    }
     msgs.slice(-60).forEach(function(m){
-      var div=document.createElement("div");
-      div.className="syncmsg "+(m.role==="agent"?"agent":"user");
-      var tag=document.createElement("span");tag.className="srclabel";
       var when=m.ts?new Date(m.ts*1000):null;
-      tag.textContent=(m.source==="phone"?"Phone":"PC")+(m.kind==="call"?" \u00b7 Call":"")+
-        (when?" \u00b7 "+when.toLocaleDateString()+" "+when.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"");
+      if(when){
+        var dl=dayLabel(when);
+        if(dl!==lastDay){
+          lastDay=dl;
+          var g=document.createElement("div");g.className="daygroup";
+          g.textContent=dl;box.appendChild(g);
+        }
+      }
+      var agent=m.role==="agent";
+      var div=document.createElement("div");
+      div.className="syncmsg "+(agent?"agent":"user")+
+        (m.source==="phone"?" src-phone":" src-pc");
+      var meta=document.createElement("span");meta.className="msgmeta";
+      var tag=document.createElement("span");tag.className="srclabel";
+      tag.textContent=(agent?"PC Agent":"Tum")+" \u00b7 "+
+        (m.source==="phone"?"Phone":"PC")+(m.kind==="call"?" \u00b7 Call":"");
+      meta.appendChild(tag);
+      if(when){
+        var tm=document.createElement("span");tm.className="msgtime";
+        tm.textContent=when.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+        meta.appendChild(tm);
+      }
       var bub=document.createElement("span");bub.className="bubble";
       bub.textContent=m.text||"";
-      div.appendChild(tag);div.appendChild(bub);box.appendChild(div);
+      var body=document.createElement("span");body.className="msgbody";
+      body.appendChild(meta);body.appendChild(bub);
+      var av=document.createElement("span");av.className="avatar";
+      av.textContent=agent?"PC":"TUM";av.setAttribute("aria-hidden","true");
+      if(agent){div.appendChild(av);div.appendChild(body);}
+      else{div.appendChild(body);div.appendChild(av);}
+      box.appendChild(div);
     });
     var log=$("#chatlog");if(log)log.scrollTop=log.scrollHeight;
   }

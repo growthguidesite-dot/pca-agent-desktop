@@ -8,12 +8,89 @@
 <title>PC Agent — Redesign Preview</title>
 <link rel="stylesheet" href="fonts.css" />
 <style>
+  /* ============================================================
+     PC AGENT DESIGN SYSTEM — Stage 2 (Premium Futuristic)
+     Sirf visual tokens + reusable components. Layout, IDs aur
+     functionality Stage 3+ ke liye mehfooz hain, yahan nahi badle.
+     Performance profiles neeche body[data-perf] se define hain;
+     auto-detection engine Stage 6 mein aayega.
+     ============================================================ */
   :root{
-    --bg:#05070D; --panel:#0B1020; --panel2:#0E1530; --line:#1B2A4A;
-    --text:#E9F1FF; --dim:#8FA3C8; --faint:#5B6E94;
-    --cyan:#00E5FF; --violet:#A78BFA; --amber:#FFB703; --red:#FF3B5C; --green:#2EE6A8;
+    /* --- exact brand colours (brief) --- */
+    --bg:#050B1C;            /* background */
+    --bg-2:#09142D;          /* secondary background */
+    --panel:#0B1733;         /* panel background */
+    --cyan:#00D9FF;          /* primary cyan */
+    --blue:#1677FF;          /* blue */
+    --purple:#873CFF;        /* purple */
+    --green:#00E6A0;         /* green */
+    --text:#F4F7FF;          /* primary text */
+    --text-2:#91A4CC;        /* secondary text */
+    /* --- derived tokens --- */
+    --panel-2:#0E1D42;       /* raised panel / hover surface */
+    --panel-glass:rgba(11,23,51,.72);
+    --border:rgba(0,217,255,.16);
+    --border-strong:rgba(0,217,255,.38);
+    --border-soft:rgba(145,164,204,.16);
+    --danger:#FF3B5C;
+    --warning:#FFB703;
+    --pink:#F472B6;
+    --on-accent:#03222E;
+    /* --- legacy aliases: purani CSS inhi naamon se chalti hai --- */
+    --panel2:var(--panel-2); --line:var(--border);
+    --dim:var(--text-2); --faint:#64779E;
+    --violet:#A78BFA; --amber:var(--warning); --red:var(--danger);
+    /* --- typography (bundled Rajdhani / Share Tech Mono) --- */
+    --font-ui:"Rajdhani",system-ui,sans-serif;
+    --font-mono:"Share Tech Mono",monospace;
+    --fs-display:32px; --fs-h1:26px; --fs-h2:21px; --fs-h3:18px;
+    --fs-body:16px; --fs-body-s:15px; --fs-label:13px; --fs-caption:12px;
+    --fw-regular:500; --fw-medium:600; --fw-bold:700;
+    --ls-tight:.02em; --ls-label:.14em; --ls-wide:.24em;
+    --lh-body:1.5; --lh-tight:1.25;
+    /* --- spacing scale (4px base) --- */
+    --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px;
+    --sp-5:20px; --sp-6:24px; --sp-8:32px; --sp-10:40px;
+    /* --- radius scale --- */
+    --r-xs:8px; --r-sm:11px; --r-md:14px; --r-lg:18px; --r-xl:24px; --r-pill:999px;
+    /* --- shadows + glow (profile se scale hotay hain) --- */
+    --glow-scale:1;
+    --shadow-card:0 10px 30px rgba(1,4,14,.45);
+    --shadow-pop:0 16px 44px rgba(1,4,14,.6);
+    --glow-cyan:0 0 calc(14px * var(--glow-scale)) rgba(0,217,255,.35);
+    --glow-purple:0 0 calc(14px * var(--glow-scale)) rgba(135,60,255,.4);
+    --glow-green:0 0 calc(14px * var(--glow-scale)) rgba(0,230,160,.35);
+    --glow-danger:0 0 calc(14px * var(--glow-scale)) rgba(255,59,92,.35);
+    /* --- gradients --- */
+    --grad-bg:radial-gradient(1100px 640px at 18% -10%,rgba(22,119,255,.14),transparent 60%),
+              radial-gradient(900px 560px at 88% 0%,rgba(135,60,255,.10),transparent 55%),
+              linear-gradient(180deg,var(--bg-2),var(--bg) 42%);
+    --grad-panel:linear-gradient(165deg,rgba(0,217,255,.05),rgba(135,60,255,.03) 55%,transparent),var(--panel-glass);
+    --grad-primary:linear-gradient(120deg,var(--blue),var(--cyan));
+    --grad-accent:linear-gradient(120deg,var(--purple),var(--blue));
+    --grad-green:linear-gradient(120deg,#00B87E,var(--green));
+    /* --- motion (sirf transform/opacity) --- */
+    --dur-fast:.16s; --dur-med:.24s; --dur-slow:.4s;
+    --ease:cubic-bezier(.22,.8,.3,1);
+    --anim-scale:1;         /* profile animation raftaar ka multiplier */
+    --blur:0px;             /* backdrop blur sirf overlay par, low mein band */
     --rail:76px; --top:56px;
   }
+  /* --- Performance visual profiles (Stage 2: sirf CSS definition) ---
+     HIGH:     poora glow, gehri shadows, tez animation, particles on.
+     BALANCED: default — moderate glow/shadow, normal raftaar.
+     LOW:      glow taqreeban band, halki shadow, blur band,
+               particles chhupe, animation dheemi/kam.
+     Profile chunna (auto/manual) Stage 6 ka kaam hai; abhi
+     body[data-perf] localStorage ya reduced-motion se set hota hai. */
+  body[data-perf="high"]{--glow-scale:1.5;--anim-scale:.85;--blur:10px;
+    --shadow-card:0 14px 38px rgba(1,4,14,.55);--shadow-pop:0 20px 54px rgba(1,4,14,.7)}
+  body[data-perf="balanced"]{--glow-scale:1;--anim-scale:1;--blur:6px}
+  body[data-perf="low"]{--glow-scale:.25;--anim-scale:1.6;--blur:0px;
+    --shadow-card:0 4px 14px rgba(1,4,14,.4);--shadow-pop:0 8px 22px rgba(1,4,14,.5)}
+  body[data-perf="low"] .particles{display:none}
+  body[data-perf="low"] .orb::before,body[data-perf="low"] .orb::after{animation:none}
+  body[data-perf="low"] .ring.r2{animation:none}
   *{box-sizing:border-box}
   html,body{height:100%}
   body{
@@ -471,23 +548,890 @@
   .calllog{width:100%;max-width:620px;font-size:15px;line-height:1.5}
   .calllog div{margin:6px 0;padding:8px 12px;border-radius:12px;background:var(--panel2)}
   .calllog .me{background:#1e3a8a;text-align:right}
+.wv-wrap{margin:0 0 14px}
+.wv-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:0 0 10px}
+.wv-now{font-size:12px;font-weight:700;letter-spacing:.04em;padding:5px 11px;border-radius:999px;border:1px solid rgba(46,230,168,.45);color:#2EE6A8;background:rgba(46,230,168,.08)}
+.wv-now-kaam{border-color:rgba(0,229,255,.5);color:#00E5FF;background:rgba(0,229,255,.08)}
+.wv-now-approval{border-color:rgba(255,183,3,.55);color:#FFB703;background:rgba(255,183,3,.08)}
+.wv-now-research{border-color:rgba(167,139,250,.55);color:#A78BFA;background:rgba(167,139,250,.09)}
+.wv-now-call{border-color:rgba(244,114,182,.55);color:#F472B6;background:rgba(244,114,182,.08)}
+.wv-nowlabel{font-size:13px;color:#8FA3C8}
+.wv-stats{display:grid;grid-template-columns:repeat(6,1fr);gap:7px;margin:0 0 10px}
+.wv-stat{display:flex;flex-direction:column;align-items:center;gap:1px;padding:8px 2px;border:1px solid rgba(120,150,200,.18);border-radius:12px;background:rgba(255,255,255,.03)}
+.wv-stat b{font-size:17px;line-height:1;color:#E9F1FF}
+.wv-stat small{font-size:10px;color:#7C8DB0;letter-spacing:.03em}
+.wv-stage{position:relative;height:min(430px,92vw);min-height:300px;border:1px solid rgba(120,150,200,.2);border-radius:20px;overflow:hidden;background:radial-gradient(circle at 50% 50%,rgba(0,229,255,.13),rgba(5,8,18,.2) 42%,rgba(3,5,12,.65) 78%),#070B16}
+.wv-lines{position:absolute;inset:0;width:100%;height:100%}
+.wv-line{stroke:rgba(125,211,252,.16);stroke-width:.22}
+.wv-ring{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:1px solid rgba(125,211,252,.13);border-radius:50%;pointer-events:none}
+.wv-orb{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:104px;height:104px;border-radius:50%;display:grid;place-items:center;text-align:center;padding:12px;background:radial-gradient(circle at 38% 30%,rgba(255,255,255,.65),rgba(255,255,255,0) 36%),radial-gradient(circle at 50% 55%,#A5F6FF,#22D3EE 42%,#0369A1 74%,#082F49);box-shadow:0 0 42px rgba(0,229,255,.5),inset 0 0 28px rgba(255,255,255,.3);animation:wvBreathe 3.6s ease-in-out infinite;z-index:3}
+.wv-orb span{font-size:12px;font-weight:700;color:#04263B;line-height:1.25}
+.wv-orb-approval{background:radial-gradient(circle at 38% 30%,rgba(255,255,255,.65),rgba(255,255,255,0) 36%),radial-gradient(circle at 50% 55%,#FEF3C7,#FFB703 42%,#B45309 76%,#451A03);box-shadow:0 0 42px rgba(255,183,3,.5)}
+.wv-orb-research{background:radial-gradient(circle at 38% 30%,rgba(255,255,255,.65),rgba(255,255,255,0) 36%),radial-gradient(circle at 50% 55%,#E9D5FF,#A78BFA 42%,#5B21B6 76%,#2E1065);box-shadow:0 0 42px rgba(167,139,250,.55)}
+@keyframes wvBreathe{0%,100%{transform:translate(-50%,-50%) scale(1)}50%{transform:translate(-50%,-50%) scale(1.06)}}
+.wv-node{position:absolute;transform:translate(-50%,-50%);z-index:2;display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:0;cursor:pointer;padding:4px;max-width:92px;font:inherit}
+.wv-node i{width:11px;height:11px;border-radius:50%;background:var(--nc);box-shadow:0 0 10px var(--nc),0 0 3px var(--nc);flex:none;transition:transform .18s}
+.wv-node span{font-size:9.5px;line-height:1.2;color:rgba(220,232,250,.82);text-align:center;text-shadow:0 1px 4px #000;max-width:88px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.wv-node:hover i,.wv-node:focus-visible i{transform:scale(1.45)}
+.wv-node.on i{transform:scale(1.7);outline:2px solid rgba(255,255,255,.75);outline-offset:2px}
+.wv-empty{position:absolute;left:18px;right:18px;bottom:16px;margin:0;text-align:center;font-size:13px;color:#8FA3C8}
+.wv-legend{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0}
+.wv-chip{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#B9C8E2;border:1px solid rgba(120,150,200,.2);border-radius:999px;padding:4px 9px}
+.wv-chip i{width:8px;height:8px;border-radius:50%}
+.wv-detail{border:1px solid rgba(120,150,200,.22);border-radius:16px;background:rgba(255,255,255,.035);padding:13px 15px;margin:0 0 12px}
+.wv-detail b{display:block;font-size:15px;color:#E9F1FF;margin:0 0 5px;overflow-wrap:anywhere}
+.wv-detail p{margin:0;font-size:13.5px;line-height:1.55;color:#A9BAD6;overflow-wrap:anywhere}
+.wv-kind{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#7DD3FC;margin:0 0 5px}
+.wv-src{display:block;margin-top:7px;font-size:12.5px;color:#7DD3FC;overflow-wrap:anywhere}
+.wv-subhead{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#7C8DB0;margin:12px 0 8px}
+.wv-places{display:flex;flex-wrap:wrap;gap:6px}
+.wv-place{font-size:12.5px;color:#D7E4FA;border:1px solid rgba(0,229,255,.3);background:rgba(0,229,255,.06);border-radius:999px;padding:5px 10px}
+.wv-timeline{display:flex;flex-direction:column}
+.wv-tl{display:flex;gap:11px;padding:8px 2px;border-bottom:1px solid rgba(120,150,200,.12)}
+.wv-tl:last-child{border-bottom:0}
+.wv-tl time{flex:none;width:64px;font-size:12px;color:#7C8DB0;padding-top:2px}
+.wv-tl b{display:block;font-size:13.5px;color:#E4EDFB;font-weight:600}
+.wv-tl small{display:block;font-size:12px;color:#8FA3C8;margin-top:1px;overflow-wrap:anywhere}
+@media (max-width:520px){.wv-stats{grid-template-columns:repeat(3,1fr)}.wv-stage{height:360px}.wv-orb{width:88px;height:88px}.wv-node span{display:none}.wv-node.on span{display:-webkit-box}}
+@media (prefers-reduced-motion:reduce){.wv-orb{animation:none}}
+
+  /* TAWAZUN LAYOUT (user 2026-12-13): orb thoda bara, duniya NORMAL
+     planet/map visual beech mein, chat NORMAL side par. Chat poori
+     screen nahi legi, koi cheez dabi hui nahi. */
+  .content{display:grid;grid-template-columns:288px minmax(0,1fr) minmax(360px,38%);align-items:stretch}
+  .sidepanel{width:auto;flex:none;border-right:1px solid var(--line);background:var(--panel);
+    overflow-y:auto;padding:18px 16px 20px;scrollbar-width:thin;scrollbar-color:transparent transparent}
+  .sidepanel:hover{scrollbar-color:#26365C transparent}
+  .sidepanel .orbwrap{width:224px;height:224px;margin:6px auto 0}
+  .sidepanel .orb{width:148px;height:148px}
+  .sidepanel .ring.r1{inset:22px}.sidepanel .ring.r2{inset:42px}.sidepanel .ring.r3{inset:6px}
+  .sidepanel .orbstate{text-align:center;font-size:15px;margin-top:6px}
+  .sidepanel .syslabel{margin-top:22px;padding-top:0;text-align:center;font-size:11px}
+  .sidepanel .lenses{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:12px}
+  .sidepanel .lens{width:auto;gap:4px}
+  .sidepanel .lens .dial{width:54px;height:54px}
+  .sidepanel .lens .num{font-size:13px}
+  .sidepanel .lens .num.small{font-size:10px}
+  .sidepanel .lens .cap{font-size:10px;letter-spacing:.12em}
+  .moodchip{margin:26px auto 0;width:fit-content;padding:6px 14px;border:1px solid rgba(0,229,255,.35);
+    border-radius:999px;color:var(--cyan);font-size:13px;font-weight:600;background:rgba(0,229,255,.06)}
+  .orbnote{margin:14px 6px 0;text-align:center;color:var(--faint);font-size:14px;line-height:1.5}
+  .worldmain{min-width:0;overflow-y:auto;padding:18px 20px 22px;background:radial-gradient(circle at 50% 38%,rgba(0,229,255,.05),transparent 55%),var(--bg);
+    scrollbar-width:thin;scrollbar-color:transparent transparent}
+  .worldmain:hover{scrollbar-color:#26365C transparent}
+  .sideworld h3{margin:0 0 10px;font-size:12px;letter-spacing:.24em;color:var(--dim);font-weight:700;text-align:center}
+  .worldmain .wv-head{justify-content:center}
+  .worldmain .wv-stats{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:0 0 12px}
+  .worldmain .wv-stat{flex-direction:row;gap:6px;padding:5px 11px;border-radius:999px}
+  .worldmain .wv-stat b{font-size:14px}
+  .worldmain .wv-stage{height:min(560px,calc(100dvh - 300px));min-height:400px;border-radius:22px}
+  .worldmain .wv-orb{width:118px;height:118px}
+  .worldmain .wv-legend{justify-content:center}
+  .chatmain{width:auto;min-width:0;border-left:1px solid var(--line)}
+  .chatmain .chatlog{padding:18px 20px}
+  .chatmain .msg{max-width:94%}
+  .chatmain .cmdbox{margin:auto 16px 16px}
+  @media (max-width:1180px){
+    .content{grid-template-columns:238px minmax(0,1fr) minmax(320px,40%)}
+    .sidepanel .orbwrap{width:188px;height:188px}
+    .sidepanel .orb{width:124px;height:124px}
+    .worldmain .wv-stage{min-height:350px}
+  }
+  @media (max-width:900px){
+    .content{grid-template-columns:196px minmax(0,1fr) 300px}
+    .sidepanel{padding:12px 10px 16px}
+    .sidepanel .orbwrap{width:156px;height:156px}
+    .sidepanel .orb{width:104px;height:104px}
+    .sidepanel .lenses{grid-template-columns:repeat(2,1fr)}
+    .worldmain{padding:12px}
+    .worldmain .wv-stage{min-height:320px}
+    .worldmain .wv-orb{width:92px;height:92px}
+    .chatmain .chatlog{padding:14px}
+    .chatmain .cmdbox{margin:auto 12px 12px}
+  }
+  @media (max-width:640px){
+    .content{display:flex;flex-direction:column;overflow-y:auto}
+    .sidepanel{border-right:none;border-bottom:1px solid var(--line);overflow:visible}
+    .worldmain{overflow:visible}
+    .worldmain .wv-stage{height:380px;min-height:380px}
+    .chatmain{min-height:62dvh;border-left:none}
+  }
+
+  /* ============================================================
+     STAGE 2 COMPONENTS — reusable design-system classes +
+     maujooda components par tokens ka itlaq (layout nahi badla).
+     Nayi classes Stage 3+ mein istemal hongi: .ds-card, .btn*,
+     .nav-item, .panel, .status-dot, .chip, .badge, .input.
+     ============================================================ */
+  body{background:var(--grad-bg);font-family:var(--font-ui);font-size:var(--fs-body);line-height:var(--lh-body)}
+  ::selection{background:rgba(0,217,255,.32);color:var(--text)}
+  :focus-visible{outline:2px solid var(--cyan);outline-offset:2px;border-radius:var(--r-xs)}
+  button{transition:color var(--dur-fast) var(--ease),background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),transform var(--dur-fast) var(--ease),opacity var(--dur-fast) var(--ease)}
+  button:active{transform:scale(.97)}
+  svg.ic{width:22px;height:22px;stroke-width:1.7}
+  svg.ic.sm{width:17px;height:17px} svg.ic.lg{width:27px;height:27px}
+
+  /* --- panels / cards (glass, patli glowing border) --- */
+  .panel,.ds-card{background:var(--grad-panel);border:1px solid var(--border);
+    border-radius:var(--r-lg);box-shadow:var(--shadow-card)}
+  .ds-card{padding:var(--sp-5)}
+  .rail,.topbar,.sidepanel,.side,.subnav{background:var(--grad-panel)}
+  .rail{border-right:1px solid var(--border)}
+  .topbar{border-bottom:1px solid var(--border)}
+  .sidepanel{border-right:1px solid var(--border)}
+  .chatmain,.side{border-left:1px solid var(--border)}
+  .srow,.memitem,.wv-detail{border-color:var(--border-soft);border-radius:var(--r-md);box-shadow:var(--shadow-card)}
+  .srow:hover,.memitem:hover{border-color:var(--border-strong)}
+  .wv-stage{border-color:var(--border);box-shadow:var(--shadow-card),inset 0 0 60px rgba(0,217,255,.05)}
+
+  /* --- buttons --- */
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-2);
+    min-height:44px;padding:0 var(--sp-5);border-radius:var(--r-sm);
+    font-family:var(--font-ui);font-size:var(--fs-body-s);font-weight:var(--fw-bold);letter-spacing:var(--ls-tight)}
+  .btn-primary{background:var(--grad-primary);color:var(--on-accent);box-shadow:var(--glow-cyan)}
+  .btn-primary:hover{filter:brightness(1.12)}
+  .btn-accent{background:var(--grad-accent);color:#fff;box-shadow:var(--glow-purple)}
+  .btn-ghost,.btn-ghost:hover{border-radius:var(--r-sm)}
+  .btn-ghost{border:1px solid var(--border);color:var(--text);background:rgba(11,23,51,.5)}
+  .btn-ghost:hover{border-color:var(--border-strong);color:var(--cyan);box-shadow:var(--glow-cyan)}
+  .btn-danger{border-radius:var(--r-sm);box-shadow:var(--glow-danger)}
+  .btn-icon{width:44px;height:44px;min-width:44px;padding:0;border-radius:var(--r-sm);
+    display:grid;place-items:center;color:var(--text-2);border:1px solid transparent}
+  .btn-icon:hover{color:var(--cyan);border-color:var(--border);background:var(--panel-2)}
+  .iconbtn{border-radius:var(--r-sm)}
+  .iconbtn:hover{border-color:var(--border-strong);background:var(--panel-2);box-shadow:var(--glow-cyan)}
+  .callbtn{border-color:rgba(0,230,160,.45);background:rgba(0,230,160,.12);box-shadow:var(--glow-green)}
+  .callbtn:hover{background:rgba(0,230,160,.2)}
+  .sendbtn{background:var(--grad-primary);color:var(--on-accent);box-shadow:var(--glow-cyan)}
+  .micbtn{border-color:var(--border);background:var(--panel-2)}
+  .micbtn:hover{border-color:var(--border-strong);box-shadow:var(--glow-cyan)}
+  .btn-approve{border-radius:var(--r-sm)}
+  .btn-reject{border-radius:var(--r-sm)}
+  .btn-reject:hover{background:rgba(255,59,92,.1);box-shadow:var(--glow-danger)}
+  .btn-clearchat{border-color:var(--border);border-radius:var(--r-sm)}
+  .btn-clearchat:hover{border-color:rgba(255,59,92,.55);box-shadow:var(--glow-danger)}
+
+  /* --- navigation items (rail + settings subnav) --- */
+  .nav-item{display:flex;align-items:center;gap:var(--sp-3);min-height:48px;
+    padding:0 var(--sp-4);border-radius:var(--r-sm);color:var(--text-2);
+    font-size:var(--fs-body);font-weight:var(--fw-medium);letter-spacing:var(--ls-tight);text-align:left}
+  .nav-item:hover{color:var(--text);background:rgba(0,217,255,.05)}
+  .nav-item.on,.nav-item[aria-current="page"]{color:var(--cyan);background:rgba(0,217,255,.09);
+    box-shadow:inset 0 0 0 1px var(--border)}
+  .railbtn{border-radius:var(--r-md)}
+  .railbtn:hover{background:rgba(0,217,255,.05)}
+  .railbtn.on{background:rgba(0,217,255,.1);box-shadow:inset 0 0 0 1px var(--border),var(--glow-cyan)}
+  .railbtn.on::before{background:var(--grad-primary)}
+  .subbtn{border-radius:var(--r-sm)}
+  .subbtn:hover{background:rgba(0,217,255,.05)}
+  .subbtn.on{background:rgba(0,217,255,.09);box-shadow:inset 0 0 0 1px var(--border)}
+  .raildot{background:radial-gradient(circle at 35% 35%,#B8F4FF,var(--cyan) 45%,var(--blue) 100%);
+    box-shadow:var(--glow-cyan);animation-duration:calc(3.2s * var(--anim-scale))}
+
+  /* --- status indicators --- */
+  .status-dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--text-2)}
+  .status-dot.online{background:var(--green);box-shadow:0 0 9px var(--green);animation:pulse 1.8s infinite}
+  .status-dot.offline{background:var(--danger);box-shadow:0 0 9px rgba(255,59,92,.7)}
+  .status-dot.working{background:var(--cyan);box-shadow:0 0 9px var(--cyan);animation:pulse 1.1s infinite}
+  .status-dot.approval{background:var(--warning);box-shadow:0 0 9px var(--warning);animation:pulse 1.1s infinite}
+  .livedot{background:var(--green);box-shadow:0 0 9px var(--green)}
+  .topbar .status{letter-spacing:var(--ls-label);font-size:var(--fs-label)}
+
+  /* --- chips / badges --- */
+  .chip,.badge{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;
+    border-radius:var(--r-pill);border:1px solid var(--border);color:var(--text-2);
+    font-size:var(--fs-caption);font-weight:var(--fw-bold);letter-spacing:var(--ls-tight);
+    background:rgba(11,23,51,.55)}
+  .chip.cyan,.badge.cyan{color:var(--cyan);border-color:var(--border-strong)}
+  .chip.green,.badge.green{color:var(--green);border-color:rgba(0,230,160,.45)}
+  .chip.purple,.badge.purple{color:var(--violet);border-color:rgba(135,60,255,.5)}
+  .moodchip{border-color:var(--border-strong);background:rgba(0,217,255,.07);box-shadow:var(--glow-cyan)}
+  .quota{border-color:var(--border);background:rgba(11,23,51,.55)}
+  .qfill{background:var(--grad-primary)}
+
+  /* --- inputs / selects --- */
+  .input,select.sel,.callrow select{background:var(--panel-2);color:var(--text);
+    border:1px solid var(--border);border-radius:var(--r-sm);font-family:var(--font-ui)}
+  select.sel:hover,.callrow select:hover{border-color:var(--border-strong)}
+  .cmdbox{background:var(--grad-panel);border-color:var(--border);border-radius:var(--r-xl);box-shadow:var(--shadow-card)}
+  .cmdbox:focus-within{border-color:var(--border-strong);box-shadow:var(--shadow-card),var(--glow-cyan)}
+  .switch{background:var(--panel-2);border-color:var(--border)}
+  .switch[aria-checked="true"]{background:rgba(0,217,255,.18);border-color:var(--cyan)}
+  .switch[aria-checked="true"]::after{background:var(--cyan);box-shadow:0 0 9px var(--cyan)}
+
+  /* --- chat surfaces (shakal sirf, chat redesign Stage 5) --- */
+  .msg.user .bubble{background:linear-gradient(135deg,rgba(22,119,255,.28),rgba(0,217,255,.14));
+    border:1px solid var(--border);border-radius:var(--r-md) var(--r-md) 4px var(--r-md)}
+  .syncmsg .bubble{background:var(--panel-2);border:1px solid var(--border-soft);border-radius:var(--r-md)}
+  .syncmsg.agent .bubble{background:rgba(11,23,51,.6)}
+  .approval{border-radius:var(--r-md);box-shadow:var(--shadow-card),0 0 calc(18px * var(--glow-scale)) rgba(255,183,3,.18)}
+  .toast{background:var(--grad-panel);border-color:var(--border-strong);border-radius:var(--r-md);box-shadow:var(--shadow-pop),var(--glow-cyan)}
+  .updbanner{background:var(--grad-panel);border-color:var(--border-strong);border-radius:var(--r-md);box-shadow:var(--shadow-pop)}
+  .calloverlay{background:rgba(5,11,28,.94);backdrop-filter:blur(var(--blur))}
+  body[data-perf="low"] .calloverlay{backdrop-filter:none}
+  .callstart{background:var(--grad-primary);color:var(--on-accent);box-shadow:var(--glow-cyan)}
+  .callstart.stop{background:linear-gradient(120deg,#C2183F,var(--danger));color:#fff;box-shadow:var(--glow-danger)}
+  .callclose{background:var(--panel-2);border-color:var(--border)}
+
+  /* --- orb / world glow tokens se --- */
+  .orb{animation-duration:calc(3.6s * var(--anim-scale))}
+  .particles{animation-duration:calc(26s * var(--anim-scale))}
+  .wv-orb{animation-duration:calc(3.6s * var(--anim-scale))}
+
+  /* --- scrollbar (patla, hover par) --- */
+  *{scrollbar-width:thin;scrollbar-color:transparent transparent}
+  *:hover{scrollbar-color:rgba(0,217,255,.28) transparent}
+  ::-webkit-scrollbar{width:6px;height:6px}
+  ::-webkit-scrollbar-thumb{background:transparent;border-radius:6px}
+  *:hover::-webkit-scrollbar-thumb{background:rgba(0,217,255,.28)}
+  ::-webkit-scrollbar-track{background:transparent}
+
+  /* --- reduced motion: Windows setting ka ehteram --- */
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;
+      transition-duration:.01ms !important;scroll-behavior:auto !important}
+    .particles{display:none}
+  }
+
+  /* ============================================================
+     STAGE 3 — MAIN DASHBOARD: labeled sidebar, AI core states,
+     Meri Duniya modules, Insights/About, chat presentation.
+     Sirf layout/shakal; IDs, endpoints aur functionality wohi.
+     ============================================================ */
+  :root{--rail:198px}
+  .rail{align-items:stretch;padding:18px 14px;gap:6px}
+  .brand{display:flex;align-items:center;gap:11px;padding:2px 6px 18px}
+  .brand .raildot{margin:0;width:38px;height:38px;flex:none}
+  .brand b{display:block;font-size:19px;letter-spacing:.06em;line-height:1.1}
+  .brand small{display:block;color:var(--faint);font-size:11.5px;letter-spacing:.18em;text-transform:uppercase}
+  .railbtn{width:auto;height:50px;display:flex;align-items:center;gap:12px;
+    padding:0 14px;justify-content:flex-start;font-size:16px;font-weight:600;
+    letter-spacing:.03em;border-radius:var(--r-md)}
+  .railbtn .navlbl{flex:1;text-align:left}
+  .railbtn.on::before{left:-14px;top:10px;bottom:10px}
+  .railfoot{padding:12px 8px 2px;color:var(--faint);font-size:12px;line-height:1.45;
+    border-top:1px solid var(--border-soft)}
+  .railfoot b{color:var(--text-2)}
+  /* dashboard tawazun: orb panel normal-bara, duniya beech, chat ~36% */
+  .content{grid-template-columns:272px minmax(0,1fr) minmax(350px,36%)}
+  .app{height:100dvh}
+  .maincol{min-height:0}
+  .content{height:100%;min-height:0}
+  .content>*{min-height:0}
+  .chatmain{min-height:0;height:100%}
+  .sidepanel{padding:22px 18px}
+  .sidepanel .orbwrap{width:236px;height:236px}
+  .sidepanel .orb{width:156px;height:156px}
+  .worldmain h3.worldtitle{font-size:21px;letter-spacing:.22em;color:var(--text);
+    text-align:center;margin:2px 0 4px}
+  .worldsub{text-align:center;color:var(--faint);font-size:13.5px;margin:0 0 12px}
+  /* AI core states — asal events se, body[data-agent-state] + orbwrap */
+  .orbwrap[data-state="listening"] .orb{
+    background:radial-gradient(circle at 38% 32%,rgba(255,255,255,.5),rgba(255,255,255,0) 34%),
+      radial-gradient(circle at 50% 55%,#A7F3D0 0%,var(--green) 38%,#047857 72%,#022C22 100%);
+    box-shadow:0 0 calc(48px*var(--glow-scale)) rgba(0,230,160,.5),inset 0 0 34px rgba(255,255,255,.25)}
+  .orbwrap[data-state="listening"] .ring{border-color:rgba(0,230,160,.35)}
+  .orbwrap[data-state="speaking"] .orb{animation:breathe calc(1.15s*var(--anim-scale)) ease-in-out infinite;
+    box-shadow:0 0 calc(58px*var(--glow-scale)) rgba(0,217,255,.65),inset 0 0 38px rgba(255,255,255,.35)}
+  .orbwrap[data-state="speaking"] .particles{animation-duration:calc(9s*var(--anim-scale))}
+  .orbwrap[data-state="working"] .orb{
+    background:radial-gradient(circle at 38% 32%,rgba(255,255,255,.5),rgba(255,255,255,0) 34%),
+      radial-gradient(circle at 50% 55%,#BFDBFE 0%,var(--blue) 40%,#1E3A8A 74%,#0B1733 100%);
+    box-shadow:0 0 calc(50px*var(--glow-scale)) rgba(22,119,255,.55),inset 0 0 34px rgba(255,255,255,.25)}
+  .orbwrap[data-state="working"] .ring.r2{animation-duration:calc(7s*var(--anim-scale))}
+  .orbwrap[data-state="offline"] .orb{filter:grayscale(.85) brightness(.55);animation:none;
+    box-shadow:0 0 12px rgba(145,164,204,.18)}
+  .orbwrap[data-state="offline"] .particles{animation-play-state:paused;opacity:.35}
+  body[data-agent-state="listening"] .orbstate b{color:var(--green)}
+  body[data-agent-state="speaking"] .orbstate b{color:var(--cyan)}
+  body[data-agent-state="working"] .orbstate b{color:#7DB4FF}
+  body[data-agent-state="offline"] .orbstate b{color:var(--danger)}
+  body[data-perf="low"] .orbwrap[data-state="speaking"] .orb{animation:none}
+  /* Meri Duniya ke 6 modules — core ke gird orbital cards */
+  .wv-module{position:absolute;z-index:4;transform:translate(-50%,-50%);
+    display:flex;align-items:center;gap:7px;padding:7px 12px;min-height:38px;
+    border-radius:var(--r-pill);border:1px solid var(--border);
+    background:rgba(9,20,45,.82);color:var(--text);font-size:13px;font-weight:700;
+    letter-spacing:.04em;box-shadow:var(--shadow-card);white-space:nowrap}
+  .wv-module i{width:9px;height:9px;border-radius:50%;background:var(--mc);
+    box-shadow:0 0 9px var(--mc);flex:none}
+  .wv-module b{color:var(--mc);font-family:var(--font-mono);font-size:13px}
+  .wv-module:hover{border-color:var(--mc);box-shadow:var(--shadow-card),0 0 calc(14px*var(--glow-scale)) var(--mc)}
+  .wv-module.on{border-color:var(--mc);background:rgba(14,29,66,.95)}
+  .wv-mod-knowledge{--mc:#00E6A0;left:17%;top:13%}
+  .wv-mod-sabak{--mc:#00D9FF;left:83%;top:13%}
+  .wv-mod-khwahish{--mc:#FFB703;left:12%;top:50%}
+  .wv-mod-goal{--mc:#A78BFA;left:88%;top:50%}
+  .wv-mod-skill{--mc:#7DD3FC;left:17%;top:87%}
+  .wv-mod-diary{--mc:#F472B6;left:83%;top:87%}
+  /* Insights / About */
+  .pageview{flex:1;min-height:0;overflow-y:auto;padding:28px 34px 44px;width:100%}
+  .pageview h2{margin:0 0 6px;font-size:var(--fs-h1);letter-spacing:.05em}
+  .pageview .sub{color:var(--dim);margin:0 0 24px;font-size:15.5px}
+  .insgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;max-width:1080px}
+  .inscard{padding:var(--sp-5)}
+  .inscard h3{margin:0 0 12px;font-size:14px;letter-spacing:.18em;color:var(--cyan);text-transform:uppercase}
+  .inscard .big{font-size:34px;font-weight:700;line-height:1.1}
+  .inscard p,.inscard li{color:var(--text-2);font-size:14.5px;line-height:1.55}
+  .inscard ul{margin:0;padding-left:18px}
+  .insstats{display:flex;flex-wrap:wrap;gap:8px}
+  .aboutlogo{width:74px;height:74px;border-radius:50%;margin-bottom:16px;
+    background:radial-gradient(circle at 35% 35%,#B8F4FF,var(--cyan) 45%,var(--blue) 100%);
+    box-shadow:var(--glow-cyan);animation:breathe calc(3.2s*var(--anim-scale)) ease-in-out infinite}
+  /* chat presentation: avatar, waqt, saaf hierarchy (Stage 5 nahi) */
+  .syncmsg{display:flex;gap:9px;align-items:flex-end}
+  .syncmsg.user{justify-content:flex-end}
+  .avatar{width:30px;height:30px;flex:none;border-radius:50%;display:grid;place-items:center;
+    font-size:10.5px;font-weight:700;letter-spacing:.05em;color:var(--on-accent);
+    background:var(--grad-primary);box-shadow:var(--glow-cyan)}
+  .syncmsg .msgbody{max-width:86%;min-width:0}
+  .syncmsg.user .msgbody{text-align:right}
+  .syncmsg .bubble{max-width:100%;overflow-wrap:anywhere}
+  .msgtime{display:block;font-size:11px;color:var(--faint);margin-top:3px}
+  .msg.user{flex-direction:column;align-items:flex-end}
+  .msg.user .msgtime{margin-top:4px}
+  .act-report{position:relative}
+  .activity.finished .act-report{border-left:3px solid var(--cyan);
+    padding:4px 0 4px 14px;margin-left:2px}
+  .chathead .agentstate{margin-left:auto;font-size:11px;letter-spacing:.16em;color:var(--faint)}
+  .chathead .livedot{margin-left:0}
+  @media (max-width:1180px){
+    :root{--rail:178px}
+    .content{grid-template-columns:232px minmax(0,1fr) minmax(320px,38%)}
+    .sidepanel .orbwrap{width:200px;height:200px}
+    .sidepanel .orb{width:132px;height:132px}
+    .wv-module{font-size:12px;padding:6px 10px}
+    .wv-mod-khwahish{left:16%}.wv-mod-goal{left:84%}
+  }
+  @media (max-width:900px){
+    :root{--rail:150px}
+    .rail{padding:14px 10px}
+    .brand b{font-size:16px}.brand small{display:none}
+    .railbtn{padding:0 10px;font-size:14.5px;gap:9px}
+    .content{grid-template-columns:206px minmax(0,1fr) 300px}
+    .sidepanel .orbwrap{width:168px;height:168px}
+    .sidepanel .orb{width:112px;height:112px}
+    .wv-module span{display:none}
+    .pageview{padding:20px 18px 36px}
+  }
+  @media (max-width:640px){
+    :root{--rail:60px}
+    .rail{align-items:center;padding:12px 6px}
+    .brand{padding-bottom:12px}.brand .brandtxt,.railbtn .navlbl,.railfoot{display:none}
+    .railbtn{width:48px;padding:0;justify-content:center}
+    .railbtn.on::before{left:-6px}
+  }
+
+  /* ============================================================
+     STAGE 4 — INTERACTIVE AI WORLD: orbital modules, SVG paths,
+     core rings, state-synced animation. Sirf transform/opacity,
+     koi JS render loop nahi. Stage 5/6 yahan nahi hai.
+     ============================================================ */
+  .wv-stage{background:
+    radial-gradient(circle at 50% 46%,rgba(0,217,255,.16),rgba(135,60,255,.07) 42%,transparent 68%),
+    linear-gradient(rgba(0,217,255,.045) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(0,217,255,.045) 1px,transparent 1px),
+    radial-gradient(circle at 50% 50%,rgba(9,20,45,.35),rgba(3,5,12,.72) 80%),var(--bg);
+    background-size:auto,44px 44px,44px 44px,auto,auto;
+    border-color:var(--border);box-shadow:inset 0 0 60px rgba(0,217,255,.06),var(--shadow-card)}
+  /* SVG orbital paths + module connection lines */
+  .wv-orbit-path{fill:none;stroke:rgba(0,217,255,.20);stroke-width:.28;
+    stroke-dasharray:1.6 2.2;transform-box:view-box;transform-origin:center;
+    animation:wvOrbitSpin calc(110s*var(--anim-scale)) linear infinite}
+  .wv-orbit-path.p2{stroke:rgba(135,60,255,.26);animation-duration:calc(150s*var(--anim-scale));
+    animation-direction:reverse}
+  .wv-orbit-path.p3{stroke:rgba(0,230,160,.16);animation-duration:calc(80s*var(--anim-scale))}
+  @keyframes wvOrbitSpin{to{transform:rotate(360deg)}}
+  .wv-modline{stroke-width:.34;opacity:.34;transition:opacity var(--dur-med) var(--ease)}
+  .wv-modline-knowledge{stroke:var(--green)} .wv-modline-sabak{stroke:var(--cyan)}
+  .wv-modline-khwahish{stroke:var(--warning)} .wv-modline-goal{stroke:var(--violet)}
+  .wv-modline-skill{stroke:#4DA3FF} .wv-modline-diary{stroke:var(--pink)}
+  .wv-stage[data-hover="knowledge"] .wv-modline-knowledge,
+  .wv-stage[data-selected="knowledge"] .wv-modline-knowledge,
+  .wv-stage[data-hover="sabak"] .wv-modline-sabak,
+  .wv-stage[data-selected="sabak"] .wv-modline-sabak,
+  .wv-stage[data-hover="khwahish"] .wv-modline-khwahish,
+  .wv-stage[data-selected="khwahish"] .wv-modline-khwahish,
+  .wv-stage[data-hover="goal"] .wv-modline-goal,
+  .wv-stage[data-selected="goal"] .wv-modline-goal,
+  .wv-stage[data-hover="skill"] .wv-modline-skill,
+  .wv-stage[data-selected="skill"] .wv-modline-skill,
+  .wv-stage[data-hover="diary"] .wv-modline-diary,
+  .wv-stage[data-selected="diary"] .wv-modline-diary{opacity:1;stroke-width:.55}
+  .wv-line{stroke:rgba(145,164,204,.15)}
+  /* central core: depth rings, state se rang/raftaar */
+  .wv-core-ring{position:absolute;left:50%;top:50%;aspect-ratio:1;border-radius:50%;
+    transform:translate(-50%,-50%);pointer-events:none;z-index:1;
+    border:1px dashed rgba(0,217,255,.34);
+    animation:wvRingSpin calc(46s*var(--anim-scale)) linear infinite}
+  .wv-core-ring.r1{width:min(176px,48%)}
+  .wv-core-ring.r2{width:min(228px,62%);border-color:rgba(135,60,255,.30);
+    animation-duration:calc(70s*var(--anim-scale));animation-direction:reverse}
+  .wv-core-ring.r3{width:min(286px,78%);border-style:dotted;border-color:rgba(0,230,160,.22);
+    animation-duration:calc(95s*var(--anim-scale))}
+  @keyframes wvRingSpin{from{transform:translate(-50%,-50%) rotate(0)}
+    to{transform:translate(-50%,-50%) rotate(360deg)}}
+  .worldmain .wv-orb{width:126px;height:126px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:2px;
+    box-shadow:0 0 calc(52px*var(--glow-scale)) rgba(0,217,255,.55),
+      0 18px 44px rgba(1,4,14,.55),inset 0 0 30px rgba(255,255,255,.30),
+      inset -14px -18px 34px rgba(3,20,48,.55)}
+  .wv-orb .wv-core-state{font-size:10px;font-weight:700;letter-spacing:.18em;
+    text-transform:uppercase;color:rgba(4,38,59,.78)}
+  body[data-agent-state="listening"] .wv-orb{
+    background:radial-gradient(circle at 38% 30%,rgba(255,255,255,.65),rgba(255,255,255,0) 36%),
+      radial-gradient(circle at 50% 55%,#A7F3D0,var(--green) 44%,#047857 76%,#022C22);
+    box-shadow:0 0 calc(52px*var(--glow-scale)) rgba(0,230,160,.55),inset 0 0 28px rgba(255,255,255,.3);
+    animation-duration:calc(2.6s*var(--anim-scale))}
+  body[data-agent-state="speaking"] .wv-orb{animation-duration:calc(1.1s*var(--anim-scale));
+    box-shadow:0 0 calc(64px*var(--glow-scale)) rgba(0,217,255,.7),inset 0 0 34px rgba(255,255,255,.38)}
+  body[data-agent-state="thinking"] .wv-orb{
+    background:radial-gradient(circle at 38% 30%,rgba(255,255,255,.6),rgba(255,255,255,0) 36%),
+      radial-gradient(circle at 50% 55%,#E9D5FF,var(--violet) 42%,#5B21B6 76%,#2E1065);
+    box-shadow:0 0 calc(52px*var(--glow-scale)) rgba(135,60,255,.55),inset 0 0 28px rgba(255,255,255,.3);
+    animation-duration:calc(2.2s*var(--anim-scale))}
+  body[data-agent-state="working"] .wv-orb{
+    background:radial-gradient(circle at 38% 30%,rgba(255,255,255,.6),rgba(255,255,255,0) 36%),
+      radial-gradient(circle at 50% 55%,#BFDBFE,#4DA3FF 42%,var(--blue) 72%,#0B1733);
+    box-shadow:0 0 calc(56px*var(--glow-scale)) rgba(22,119,255,.6),inset 0 0 30px rgba(255,255,255,.32);
+    animation-duration:calc(1.7s*var(--anim-scale))}
+  body[data-agent-state="working"] .wv-core-ring{animation-duration:calc(18s*var(--anim-scale))}
+  body[data-agent-state="approval"] .wv-orb{
+    background:radial-gradient(circle at 38% 30%,rgba(255,255,255,.65),rgba(255,255,255,0) 36%),
+      radial-gradient(circle at 50% 55%,#FEF3C7,var(--warning) 44%,#B45309 78%,#451A03);
+    box-shadow:0 0 calc(52px*var(--glow-scale)) rgba(255,183,3,.55),inset 0 0 28px rgba(255,255,255,.3);
+    animation-duration:calc(1.5s*var(--anim-scale))}
+  body[data-agent-state="approval"] .wv-core-ring{border-color:rgba(255,183,3,.45)}
+  body[data-agent-state="done"] .wv-orb{
+    background:radial-gradient(circle at 38% 30%,rgba(255,255,255,.65),rgba(255,255,255,0) 36%),
+      radial-gradient(circle at 50% 55%,#A7F3D0,var(--green) 46%,#065F46 78%,#022C22);
+    box-shadow:0 0 calc(56px*var(--glow-scale)) rgba(0,230,160,.6),inset 0 0 30px rgba(255,255,255,.32)}
+  body[data-agent-state="offline"] .wv-orb{filter:grayscale(.85) brightness(.55);animation:none;
+    box-shadow:0 0 14px rgba(145,164,204,.18)}
+  body[data-agent-state="offline"] .wv-core-ring,
+  body[data-agent-state="offline"] .wv-orbit-path{animation-play-state:paused;opacity:.35}
+  /* six orbital module cards: icon, label, status, asal count */
+  .wv-module{gap:9px;padding:8px 13px 8px 9px;border-radius:var(--r-lg);
+    background:linear-gradient(160deg,rgba(14,29,66,.92),rgba(9,20,45,.86));
+    transition:border-color var(--dur-fast) var(--ease),box-shadow var(--dur-fast) var(--ease),
+      scale var(--dur-fast) var(--ease),opacity var(--dur-fast) var(--ease);
+    animation:wvFloat calc(7s*var(--anim-scale)) ease-in-out infinite}
+  .wv-mod-sabak{animation-delay:-1.2s}.wv-mod-khwahish{animation-delay:-2.4s}
+  .wv-mod-goal{animation-delay:-3.6s}.wv-mod-skill{animation-delay:-4.8s}
+  .wv-mod-diary{animation-delay:-6s}
+  @keyframes wvFloat{0%,100%{transform:translate(-50%,-50%) translateY(-3px)}
+    50%{transform:translate(-50%,-50%) translateY(3px)}}
+  .wv-module:hover,.wv-module:focus-visible{scale:1.07;animation-play-state:paused;z-index:6}
+  .wv-module.on{scale:1.06;animation-play-state:paused;z-index:6;
+    box-shadow:var(--shadow-card),0 0 calc(20px*var(--glow-scale)) var(--mc),
+      inset 0 0 0 1px var(--mc)}
+  .wv-module.is-empty{opacity:.62}
+  .wv-module.is-empty:hover,.wv-module.is-empty.on{opacity:1}
+  .wv-mod-icon{width:32px;height:32px;flex:none;display:grid;place-items:center;
+    border-radius:50%;color:var(--mc);border:1px solid var(--mc);
+    background:rgba(5,11,28,.72);box-shadow:0 0 calc(10px*var(--glow-scale)) var(--mc)}
+  .wv-mod-icon svg{width:17px;height:17px;stroke:currentColor;fill:none;
+    stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .wv-mod-text{display:flex;flex-direction:column;align-items:flex-start;line-height:1.15}
+  .wv-mod-label{font-size:13.5px;font-weight:700;letter-spacing:.03em}
+  .wv-mod-status{font-size:10px;font-weight:600;letter-spacing:.12em;
+    text-transform:uppercase;color:var(--mc)}
+  .wv-module.is-empty .wv-mod-status{color:var(--faint)}
+  .wv-mod-count{color:var(--mc);font-family:var(--font-mono);font-size:15px;
+    min-width:20px;text-align:center}
+  .wv-mod-skill{--mc:#4DA3FF}
+  /* sitaaray: halki twinkle, budget wohi 42 */
+  .wv-node i{animation:wvTwinkle calc(4.5s*var(--anim-scale)) ease-in-out infinite}
+  @keyframes wvTwinkle{0%,100%{opacity:.72}50%{opacity:1}}
+  .wv-node:hover i,.wv-node.on i{animation:none;opacity:1}
+  /* detail transition */
+  .wv-detail{background:var(--grad-panel);border-color:var(--border)}
+  .wv-detail-in{animation:wvDetailIn var(--dur-slow) var(--ease)}
+  @keyframes wvDetailIn{from{opacity:0;transform:translateY(8px)}
+    to{opacity:1;transform:translateY(0)}}
+  /* pause: hidden window / low perf / reduced motion */
+  body.wv-hidden .wv-orb,body.wv-hidden .wv-module,body.wv-hidden .wv-node i,
+  body.wv-hidden .wv-core-ring,body.wv-hidden .wv-orbit-path{
+    animation-play-state:paused !important}
+  body[data-perf="low"] .wv-module,body[data-perf="low"] .wv-node i,
+  body[data-perf="low"] .wv-core-ring,body[data-perf="low"] .wv-orbit-path{
+    animation:none}
+  body[data-perf="low"] .wv-stage{background:var(--bg-2);box-shadow:none}
+  @media (prefers-reduced-motion:reduce){
+    .wv-module,.wv-node i,.wv-core-ring,.wv-orbit-path,.wv-orb{animation:none !important}}
+  @media (max-width:1180px){
+    /* Chhoti window: card compact (icon+count), naam title/aria mein,
+       warna side cards core se takrate hain. */
+    .wv-mod-text{display:none}
+    .wv-module{gap:6px;padding:6px 9px 6px 6px}
+    .wv-mod-icon{width:27px;height:27px}
+    .wv-mod-count{font-size:13px;min-width:16px}
+    .worldmain .wv-orb{width:104px;height:104px}}
+  @media (max-width:900px){
+    .wv-module span{display:flex}
+    .wv-mod-label{display:none}
+    .worldmain .wv-orb{width:104px;height:104px}}
+
+  /* ============================================================
+     STAGE 5 — PREMIUM CHAT EXPERIENCE: pehchan, bubbles, typing,
+     waveform, composer, call polish. Sirf transform/opacity
+     animation, Stage 2 tokens, koi fake attachment nahi.
+     Waveform asal audio level nahi, state animation hai.
+     ============================================================ */
+  .chatmain{background:linear-gradient(180deg,rgba(14,29,66,.55),rgba(5,11,28,.35) 34%,rgba(9,20,45,.6)),var(--grad-panel)}
+  .chathead{gap:11px;padding:13px 16px 12px;letter-spacing:normal}
+  .chathead .agentava{width:38px;height:38px;flex:none;border-radius:50%;display:grid;place-items:center;
+    font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--on-accent);
+    background:radial-gradient(circle at 35% 30%,#B8F4FF,var(--cyan) 48%,var(--blue) 100%);
+    box-shadow:var(--glow-cyan);animation:breathe calc(3.6s*var(--anim-scale)) ease-in-out infinite}
+  body[data-agent-state="listening"] .chathead .agentava{background:radial-gradient(circle at 35% 30%,#D1FAE5,var(--green) 52%,#047857);box-shadow:var(--glow-green)}
+  body[data-agent-state="thinking"] .chathead .agentava{background:radial-gradient(circle at 35% 30%,#EDE9FE,var(--violet) 52%,var(--purple));box-shadow:var(--glow-purple)}
+  body[data-agent-state="working"] .chathead .agentava{animation-duration:calc(1.6s*var(--anim-scale))}
+  body[data-agent-state="approval"] .chathead .agentava{background:radial-gradient(circle at 35% 30%,#FEF3C7,var(--warning) 55%,#B45309);box-shadow:0 0 calc(14px*var(--glow-scale)) rgba(255,183,3,.5)}
+  body[data-agent-state="offline"] .chathead .agentava{filter:grayscale(.85) brightness(.6);animation:none;box-shadow:none}
+  .chathead .chatident{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+  .chathead .chatident b{font-size:16.5px;letter-spacing:.04em;color:var(--text)}
+  .chathead .chatident small{font-size:12px;color:var(--text-2);letter-spacing:.08em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chathead .agentstate{margin-left:auto;padding:5px 11px;border-radius:var(--r-pill);
+    border:1px solid var(--border);background:rgba(11,23,51,.6);color:var(--cyan);
+    font-size:11px;font-weight:700;letter-spacing:.14em;white-space:nowrap}
+  body[data-agent-state="listening"] .chathead .agentstate{color:var(--green);border-color:rgba(0,230,160,.45)}
+  body[data-agent-state="thinking"] .chathead .agentstate{color:var(--violet);border-color:rgba(135,60,255,.5)}
+  body[data-agent-state="approval"] .chathead .agentstate{color:var(--warning);border-color:rgba(255,183,3,.55)}
+  body[data-agent-state="offline"] .chathead .agentstate{color:var(--danger);border-color:rgba(255,59,92,.5)}
+  .chat-actions{background:rgba(9,20,45,.45)}
+  .chatlog{scroll-behavior:smooth}
+  /* din ki grouping */
+  .daygroup{display:flex;align-items:center;gap:12px;margin:16px 2px 12px;
+    color:var(--faint);font-size:11.5px;font-weight:700;letter-spacing:.18em;text-transform:uppercase}
+  .daygroup::before,.daygroup::after{content:"";flex:1;height:1px;
+    background:linear-gradient(90deg,transparent,var(--border),transparent)}
+  .daygroup:first-child{margin-top:2px}
+  /* messages */
+  .syncmsg{margin-bottom:14px;animation:msgIn var(--dur-med) var(--ease)}
+  @keyframes msgIn{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+  .syncmsg .avatar{width:32px;height:32px;font-size:10px}
+  .syncmsg.user .avatar{color:#fff;background:linear-gradient(140deg,var(--purple),var(--blue));
+    box-shadow:var(--glow-purple);letter-spacing:.02em}
+  .syncmsg .msgmeta{display:flex;align-items:center;gap:7px;margin-bottom:4px}
+  .syncmsg.user .msgmeta{justify-content:flex-end}
+  .syncmsg .srclabel{display:inline-flex;align-items:center;gap:5px;margin:0;padding:2px 9px;
+    border-radius:var(--r-pill);border:1px solid var(--border-soft);
+    font-size:10.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--text-2);
+    background:rgba(11,23,51,.55)}
+  .syncmsg.src-pc .srclabel{color:var(--cyan);border-color:var(--border)}
+  .syncmsg.src-phone .srclabel{color:var(--violet);border-color:rgba(135,60,255,.45)}
+  .syncmsg .msgtime{display:inline;margin:0;font-size:11px;color:var(--faint)}
+  .syncmsg .bubble{display:block;padding:10px 14px;font-size:15.5px;line-height:1.5;
+    border-radius:16px;transition:border-color var(--dur-fast) var(--ease)}
+  .syncmsg.agent .bubble{background:linear-gradient(160deg,rgba(14,29,66,.9),rgba(9,20,45,.75));
+    border:1px solid var(--border-soft);border-bottom-left-radius:5px}
+  .syncmsg.agent:hover .bubble{border-color:var(--border)}
+  .syncmsg.user .bubble{background:linear-gradient(140deg,rgba(22,119,255,.34),rgba(135,60,255,.30));
+    border:1px solid rgba(0,217,255,.32);border-bottom-right-radius:5px;color:var(--text);
+    box-shadow:0 6px 18px rgba(1,4,14,.35)}
+  .syncmsg.src-phone.user .bubble{background:linear-gradient(140deg,rgba(135,60,255,.36),rgba(22,119,255,.26));
+    border-color:rgba(135,60,255,.42)}
+  .msg.user{animation:msgIn var(--dur-med) var(--ease)}
+  .msg.user .bubble{background:linear-gradient(140deg,rgba(22,119,255,.36),rgba(135,60,255,.32));
+    border:1px solid rgba(0,217,255,.35);border-radius:16px 16px 5px 16px;
+    padding:10px 14px;font-size:15.5px;line-height:1.5;box-shadow:0 6px 18px rgba(1,4,14,.35)}
+  .msg.user .usermeta{display:flex;align-items:center;gap:7px;margin-top:5px}
+  .msg.user .usermeta .srclabel{display:inline-flex;padding:2px 9px;border-radius:var(--r-pill);
+    border:1px solid var(--border);color:var(--cyan);background:rgba(11,23,51,.55);
+    font-size:10.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+  .msg.user .usermeta .avatar{width:24px;height:24px;font-size:8.5px;color:#fff;
+    background:linear-gradient(140deg,var(--purple),var(--blue));box-shadow:var(--glow-purple)}
+  .msg.user .msgtime{margin:0}
+  /* typing / working indicator — asal state se */
+  .typingrow{display:flex;gap:9px;align-items:flex-end;margin:4px 0 8px;animation:msgIn var(--dur-med) var(--ease)}
+  .typingrow[hidden]{display:none}
+  .typingrow .avatar{width:32px;height:32px;font-size:10px}
+  .typingbubble{display:flex;align-items:center;gap:10px;padding:11px 15px;border-radius:16px;
+    border-bottom-left-radius:5px;border:1px solid var(--border-soft);
+    background:linear-gradient(160deg,rgba(14,29,66,.9),rgba(9,20,45,.75))}
+  .typingdots{display:flex;gap:5px}
+  .typingdots i{width:7px;height:7px;border-radius:50%;background:var(--cyan);
+    animation:typingBounce calc(1.2s*var(--anim-scale)) ease-in-out infinite}
+  .typingdots i:nth-child(2){animation-delay:.16s;background:var(--violet)}
+  .typingdots i:nth-child(3){animation-delay:.32s;background:var(--green)}
+  @keyframes typingBounce{0%,60%,100%{transform:translateY(0);opacity:.45}
+    30%{transform:translateY(-5px);opacity:1}}
+  .typinglabel{font-size:13.5px;color:var(--text-2);letter-spacing:.03em}
+  body[data-agent-state="approval"] .typingdots i{background:var(--warning);animation:none;opacity:.8}
+  /* activity steps + final jawab */
+  .act-head{padding:2px 0}
+  .act-step{animation:msgIn var(--dur-fast) var(--ease)}
+  .activity.finished .act-report{border-left:none;margin:4px 0 0 41px;padding:11px 15px;
+    border-radius:16px;border-bottom-left-radius:5px;font-size:15.5px;line-height:1.55;
+    background:linear-gradient(160deg,rgba(14,29,66,.92),rgba(9,20,45,.78));
+    border:1px solid var(--border);box-shadow:var(--shadow-card),var(--glow-cyan);
+    position:relative;animation:msgIn var(--dur-med) var(--ease)}
+  .activity.finished .act-report::before{content:"PC";position:absolute;left:-41px;bottom:0;
+    width:32px;height:32px;border-radius:50%;display:grid;place-items:center;
+    font-size:10px;font-weight:700;color:var(--on-accent);
+    background:var(--grad-primary);box-shadow:var(--glow-cyan)}
+  /* approval: wazeh, mehfooz */
+  .approval{border-radius:var(--r-lg);padding:18px;
+    background:linear-gradient(160deg,rgba(255,183,3,.13),rgba(11,23,51,.85));
+    border:1px solid rgba(255,183,3,.65)}
+  .approval .a-note{margin:0 0 14px;font-size:13px;color:var(--text-2);line-height:1.45}
+  .approval .a-btns{gap:12px}
+  .btn-approve,.btn-reject{flex:1;justify-content:center;min-height:48px}
+  .btn-approve:hover{filter:brightness(1.08)}
+  /* composer + waveform */
+  .cmdbox{padding:8px 10px 6px;border-radius:26px}
+  .cmdbox.listening{border-color:rgba(0,230,160,.6);box-shadow:var(--shadow-card),var(--glow-green)}
+  .cmdhint{padding:5px 8px 2px;font-size:11.5px;color:var(--faint);letter-spacing:.04em;text-align:center}
+  .voicewave{display:none;align-items:center;justify-content:center;gap:4px;height:26px;padding:2px 0}
+  .voicewave.on{display:flex}
+  .voicewave i{width:4px;height:8px;border-radius:3px;background:var(--green);
+    animation:waveBar calc(.9s*var(--anim-scale)) ease-in-out infinite}
+  .voicewave i:nth-child(2n){background:var(--cyan);animation-delay:.12s}
+  .voicewave i:nth-child(3n){background:var(--violet);animation-delay:.24s}
+  .voicewave i:nth-child(4n){animation-delay:.36s}
+  .voicewave i:nth-child(5n){animation-delay:.48s}
+  @keyframes waveBar{0%,100%{transform:scaleY(.55);opacity:.55}50%{transform:scaleY(2.4);opacity:1}}
+  .voicewave .wavelabel{margin-left:10px;font-size:12.5px;color:var(--green);
+    font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+  .micbtn.live{box-shadow:0 0 0 6px rgba(255,59,92,.16),var(--glow-danger)}
+  .micbtn:focus-visible,.sendbtn:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+  .sendbtn.stopping{background:linear-gradient(140deg,#fff,#DCE9FF);color:#0B1733;
+    box-shadow:0 0 calc(12px*var(--glow-scale)) rgba(244,247,255,.45)}
+  /* call overlay polish + waveform */
+  .calloverlay{background:radial-gradient(circle at 50% 30%,rgba(0,217,255,.13),transparent 55%),
+    radial-gradient(circle at 50% 85%,rgba(135,60,255,.12),transparent 55%),rgba(5,11,28,.95)}
+  .callident{font-size:13px;font-weight:700;letter-spacing:.22em;color:var(--text-2);
+    text-transform:uppercase;margin-top:22px}
+  .callorb{transition:transform var(--dur-med) var(--ease),box-shadow var(--dur-med) var(--ease)}
+  .callorb.listening{animation:breathe calc(2.4s*var(--anim-scale)) ease-in-out infinite}
+  .callorb.speaking{animation:breathe calc(1.1s*var(--anim-scale)) ease-in-out infinite}
+  .callwave{display:flex;align-items:center;justify-content:center;gap:5px;height:34px;margin:4px 0 2px;opacity:.28}
+  .callwave.on{opacity:1}
+  .callwave i{width:5px;height:10px;border-radius:3px;background:var(--cyan)}
+  .callwave.on i{animation:waveBar calc(.9s*var(--anim-scale)) ease-in-out infinite}
+  .callwave i:nth-child(2n){background:var(--green);animation-delay:.12s}
+  .callwave i:nth-child(3n){background:var(--violet);animation-delay:.24s}
+  .callwave i:nth-child(4n){animation-delay:.36s}
+  .callwave i:nth-child(5n){animation-delay:.48s}
+  .calllog div{animation:msgIn var(--dur-med) var(--ease)}
+  .calllog .me{color:var(--cyan)}
+  /* perf / motion / hidden */
+  body.wv-hidden .typingdots i,body.wv-hidden .voicewave i,body.wv-hidden .callwave i,
+  body.wv-hidden .chathead .agentava,body.wv-hidden .callorb{animation-play-state:paused !important}
+  body[data-perf="low"] .typingdots i,body[data-perf="low"] .voicewave i,
+  body[data-perf="low"] .callwave i,body[data-perf="low"] .chathead .agentava,
+  body[data-perf="low"] .callorb.listening,body[data-perf="low"] .callorb.speaking{animation:none}
+  body[data-perf="low"] .chatmain{background:var(--panel)}
+  body[data-perf="low"] .syncmsg,body[data-perf="low"] .typingrow,
+  body[data-perf="low"] .activity.finished .act-report{animation:none;box-shadow:none}
+  @media (prefers-reduced-motion:reduce){
+    .typingdots i,.voicewave i,.callwave i,.chathead .agentava,
+    .callorb.listening,.callorb.speaking,.syncmsg,.typingrow,.msg.user{animation:none !important}
+    .chatlog{scroll-behavior:auto}}
+  @media (max-width:1180px){
+    .chathead .chatident small{display:none}
+    .cmdhint{display:none}
+    .syncmsg .msgbody{max-width:90%}}
+
+  /* ---------- Stage 6: adaptive performance ---------- */
+  /* High: sab se ameer manzar. Balanced: default, darmiyana bojh.
+     Low: blur/glow/shadow/animation kam se kam, jawab tez.
+     Profile chunna perf.js ka kaam hai; yahan sirf asar hai. */
+  body[data-perf="high"] .particles i{box-shadow:0 0 12px var(--cyan)}
+  body[data-perf="low"] .railbtn.on svg,body[data-perf="low"] .subbtn.on svg{
+    filter:none}
+  body[data-perf="low"] .calloverlay{backdrop-filter:none}
+  body[data-perf="low"] .wv-stage,body[data-perf="low"] .chatmain,
+  body[data-perf="low"] .sidepanel{box-shadow:none}
+  /* Window chhupi/minimized: saari sajawati animation ruki hui.
+     Kaam wale indicator (spinner/approval) bhi rukte hain kyunke
+     window nazar hi nahi aa rahi; wapas aate hi khud chal parte hain. */
+  body.perf-hidden .particles,body.perf-hidden .ring,
+  body.perf-hidden .orb,body.perf-hidden .orb::before,
+  body.perf-hidden .orb::after,body.perf-hidden .raildot,
+  body.perf-hidden .livedot,body.perf-hidden .status-dot,
+  body.perf-hidden .wv-orb,body.perf-hidden .wv-module,
+  body.perf-hidden .wv-node i,body.perf-hidden .wv-core-ring,
+  body.perf-hidden .wv-orbit-path,body.perf-hidden .typingdots i,
+  body.perf-hidden .voicewave i,body.perf-hidden .callwave i,
+  body.perf-hidden .callorb,body.perf-hidden .chathead .agentava,
+  body.perf-hidden .act-spin,body.perf-hidden .act-dot,
+  body.perf-hidden .micbtn.live{
+    animation-play-state:paused !important}
+  /* Appearance toggles (Settings): sab asal wired hain. */
+  body.ui-no-particles .particles{display:none}
+  body.ui-no-glow{--glow-scale:0;--shadow-card:0 4px 14px rgba(1,4,14,.4);
+    --shadow-pop:0 8px 22px rgba(1,4,14,.5)}
+  body.ui-no-glow .railbtn.on svg,body.ui-no-glow .subbtn.on svg{
+    filter:none}
+  body.ui-no-anim .particles,body.ui-no-anim .ring,body.ui-no-anim .orb,
+  body.ui-no-anim .orb::before,body.ui-no-anim .orb::after,
+  body.ui-no-anim .raildot,body.ui-no-anim .wv-orb,
+  body.ui-no-anim .wv-module,body.ui-no-anim .wv-node i,
+  body.ui-no-anim .wv-core-ring,body.ui-no-anim .wv-orbit-path,
+  body.ui-no-anim .callorb.listening,body.ui-no-anim .callorb.speaking,
+  body.ui-no-anim .chathead .agentava{
+    animation:none !important}
+  body.ui-reduced-motion .particles,body.ui-reduced-motion .ring,
+  body.ui-reduced-motion .orb,body.ui-reduced-motion .orb::before,
+  body.ui-reduced-motion .orb::after,body.ui-reduced-motion .raildot,
+  body.ui-reduced-motion .wv-orb,body.ui-reduced-motion .wv-module,
+  body.ui-reduced-motion .wv-node i,body.ui-reduced-motion .wv-core-ring,
+  body.ui-reduced-motion .wv-orbit-path,body.ui-reduced-motion .typingdots i,
+  body.ui-reduced-motion .voicewave i,body.ui-reduced-motion .callwave i,
+  body.ui-reduced-motion .callorb,body.ui-reduced-motion .syncmsg,
+  body.ui-reduced-motion .typingrow,body.ui-reduced-motion .msg.user{
+    animation:none !important}
+  body.ui-reduced-motion .chatlog{scroll-behavior:auto}
+  /* Performance selector */
+  .perfmodes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;
+    margin:0 0 10px}
+  .perfmode{border:1px solid var(--line);border-radius:13px;
+    background:var(--panel);color:var(--dim);padding:12px 8px;
+    font-size:15.5px;font-weight:700;letter-spacing:.02em;
+    transition:color var(--dur-fast),border-color var(--dur-fast),
+      background var(--dur-fast)}
+  .perfmode small{display:block;font-size:12px;font-weight:600;
+    color:var(--faint);margin-top:3px;line-height:1.35}
+  .perfmode:hover{color:var(--text);border-color:var(--border-strong)}
+  .perfmode.on{color:var(--cyan);border-color:var(--cyan);
+    background:rgba(0,217,255,.08);box-shadow:var(--glow-cyan)}
+  .perfmode:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+  @media (max-width:640px){.perfmodes{grid-template-columns:repeat(2,1fr)}}
+
+  /* ============================================================
+     STAGE 7 — RESPONSIVE OPTIMIZATION: har desktop size aur DPI
+     scaling par tawazun. 1100x700 minimum par bhi duniya dabi
+     nahi, module core se takrate nahi, composer hamesha nazar.
+     Sirf layout/render kharcha kam; pehchan aur feature wohi.
+     ============================================================ */
+  /* lambi history/cards: screen se bahar wala hissa render na ho */
+  .syncmsg,.inscard{content-visibility:auto;contain-intrinsic-size:auto 72px}
+  .wv-stage{contain:layout style}
+  :root{--mod-clamp:74px}
+  .wv-module{gap:7px;padding:7px 11px 7px 8px}
+  .wv-mod-count{min-width:16px}
+  /* bari screen: chat bekaar phailay nahi, duniya ko jagah mile */
+  @media (min-width:1600px){
+    .content{grid-template-columns:288px minmax(0,1fr) minmax(380px,560px)}
+    .worldmain .wv-stage{height:min(640px,calc(100dvh - 300px))}
+  }
+  @media (max-width:1320px){
+    :root{--rail:176px}
+    .content{grid-template-columns:240px minmax(0,1fr) minmax(330px,34%)}
+    .sidepanel{padding:16px 12px 18px}
+    .sidepanel .orbwrap{width:200px;height:200px}
+    .sidepanel .orb{width:132px;height:132px}
+    .wv-mod-status{display:none}
+    .quota .qbar{display:none}
+  }
+  @media (max-width:1180px){
+    :root{--rail:164px;--mod-clamp:66px}
+    .rail{padding:16px 10px}
+    .railbtn{padding:0 10px;gap:9px;font-size:15px}
+    .content{grid-template-columns:216px minmax(0,1fr) 320px}
+    .sidepanel .orbwrap{width:176px;height:176px}
+    .sidepanel .orb{width:116px;height:116px}
+    .sidepanel .lens .dial{width:44px;height:44px}
+    .worldmain{padding:14px 14px 18px}
+    /* module ka naam wapas: sirf status chhupa hai, card compact */
+    .wv-mod-text{display:flex}
+    .wv-module{gap:5px;padding:5px 8px 5px 6px}
+    .wv-mod-icon{width:25px;height:25px}
+    .wv-mod-label{font-size:12px}
+    .wv-mod-count{min-width:14px;font-size:13px}
+    .worldmain .wv-orb{width:104px;height:104px}
+    .callbtn{padding:0 12px}
+    .topbar{gap:8px;padding:0 12px}
+  }
+  /* DPI 150% jaisi scaling par effective width chhoti ho jati hai */
+  @media (max-width:1024px){
+    :root{--rail:148px;--mod-clamp:48px}
+    .brand b{font-size:16px}.brand small{display:none}
+    .railbtn{font-size:14px;gap:8px}
+    .content{grid-template-columns:196px minmax(0,1fr) 300px}
+    .sidepanel{padding:12px 10px 16px}
+    .sidepanel .orbwrap{width:156px;height:156px}
+    .sidepanel .orb{width:104px;height:104px}
+    .sidepanel .lenses{grid-template-columns:repeat(2,1fr)}
+    .wv-mod-text{display:none}
+    .worldmain .wv-orb{width:92px;height:92px}
+    .topbar .status .lbl{display:none}
+    .chatmain .chatlog{padding:14px}
+    .chatmain .cmdbox{margin:auto 12px 12px}
+  }
+  /* chhoti height (700px minimum): stage aur orb sikud jayen,
+     composer aur chat hamesha screen ke andar rahen */
+  @media (max-height:760px){
+    .topbar{height:48px}
+    .sidepanel{padding-top:10px}
+    .sidepanel .orbwrap{width:168px;height:168px}
+    .sidepanel .orb{width:112px;height:112px}
+    .sidepanel .syslabel{margin-top:12px}
+    .moodchip{margin-top:14px}
+    .orbnote{display:none}
+    .worldmain{padding-top:12px}
+    .worldmain .wv-stage{height:min(460px,calc(100dvh - 252px));min-height:330px}
+  }
 </style>
 </head>
-<body>
+<body data-perf="balanced" data-agent-state="idle">
+<script>
+/* Stage 6: pehli jhalak se pehle saved mode/profile laga do taake
+   manzar uchhle nahi. Asal Auto jaanch perf.js karta hai; yahan
+   sirf saved choice hai, na mile to mehfooz Balanced. */
+(function(){try{
+  var m=localStorage.getItem("pcagent_ui_perf_mode");
+  if(m!=="auto"&&m!=="high"&&m!=="balanced"&&m!=="low"){
+    var legacy=localStorage.getItem("pcagent_ui_perf");
+    m=(legacy==="high"||legacy==="balanced"||legacy==="low")?legacy:"auto";
+  }
+  var p=m;
+  if(m==="auto"){
+    p=localStorage.getItem("pcagent_ui_perf_auto");
+    if(p!=="high"&&p!=="balanced"&&p!=="low") p="balanced";
+    if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+      p="low";
+  }
+  document.body.dataset.perf=p;
+  document.body.dataset.perfMode=m;
+}catch(e){document.body.dataset.perf="balanced"}})();
+</script>
 <div class="app">
 
-  <!-- ======= LEFT RAIL — icons only ======= -->
+  <!-- ======= LEFT SIDEBAR — labeled navigation (Stage 3) ======= -->
   <nav class="rail" aria-label="Main">
-    <div class="raildot" aria-hidden="true"></div>
-    <button class="railbtn on" data-view="home" aria-label="Home" title="Home">
+    <div class="brand">
+      <div class="raildot" aria-hidden="true"></div>
+      <div class="brandtxt"><b>PC Agent</b><small>Dost AI</small></div>
+    </div>
+    <button class="railbtn on" data-view="home" aria-label="Home" title="Home" aria-current="page">
       <svg class="ic" viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M9.5 19.5v-5h5v5"/></svg>
+      <span class="navlbl">Home</span>
     </button>
-    <button class="railbtn" data-view="settings" data-sec="memory" aria-label="Memory" title="Memory">
-      <svg class="ic" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v6c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-6"/><path d="M4.5 11.5v6c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-6"/></svg>
+    <button class="railbtn" data-view="chat" aria-label="Chat" title="Chat">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8.3 11.2h.01M12 11.2h.01M15.7 11.2h.01"/></svg>
+      <span class="navlbl">Chat</span>
     </button>
-    <div class="spacer"></div>
+    <button class="railbtn" data-view="insights" aria-label="Insights" title="Insights">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>
+      <span class="navlbl">Insights</span>
+    </button>
     <button class="railbtn" data-view="settings" data-sec="general" aria-label="Settings" title="Settings">
       <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span class="navlbl">Settings</span>
+    </button>
+    <button class="railbtn" data-view="about" aria-label="About" title="About">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.3"/></svg>
+      <span class="navlbl">About</span>
+    </button>
+    <div class="spacer"></div>
+    <div class="railfoot"><b>Memory</b> Settings aur Insights mein hai.<br>Approval hamesha tumhari.</div>
+    <button class="railbtn" data-view="settings" data-sec="memory" aria-label="Memory" title="Memory" style="display:none">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span class="navlbl">Memory</span>
     </button>
   </nav>
 
@@ -520,7 +1464,7 @@
     <!-- ======= HOME VIEW ======= -->
     <div class="view on" id="view-home">
       <div class="content">
-        <section class="centre">
+        <aside class="sidepanel" aria-label="Agent ki duniya aur system">
           <div class="orbwrap" id="orbwrap" data-state="idle">
             <div class="particles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
             <div class="ring r3"></div><div class="ring r1"></div><div class="ring r2"></div>
@@ -555,14 +1499,25 @@
               </div><span class="cap">UPTIME</span>
             </div>
           </div>
+          <div class="moodchip" id="moodChip">Normal Dost · dost lehja</div>
+          <p class="orbnote">Main yahin hoon yaar. Bolo, kya karna hai?</p>
+        </aside>
 
+        <!-- ======= BEECH: US KI DUNIYA (planet/map visual) ======= -->
+        <section class="worldmain" aria-label="Agent ki duniya">
+          <div class="sideworld">
+            <h3 class="worldtitle">MERI DUNIYA</h3>
+            <p class="worldsub">Jo main jaanta, seekhta aur chahta hoon — sab yahan zinda hai</p>
+            <div id="worldside"><div class="memitem"><span class="grow">Loading…</span></div></div>
+          </div>
         </section>
 
-        <!-- ======= RIGHT: SIDE CHAT BAR ======= -->
-        <aside class="side" id="sidechat">
+        <!-- ======= NORMAL JAGAH: CHAT ======= -->
+        <main class="side chatmain" id="sidechat">
           <div class="chathead">
-            <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8.3 11.2h.01M12 11.2h.01M15.7 11.2h.01"/></svg>
-            CHAT
+            <span class="agentava" aria-hidden="true">PC</span>
+            <span class="chatident"><b>PC Agent</b><small>Dost AI · PC aur Phone ek guftagu</small></span>
+            <span class="agentstate" id="chatAgentState">READY</span>
             <span class="livedot" aria-hidden="true"></span>
           </div>
 
@@ -579,7 +1534,11 @@
 
             <div id="syncHistory" aria-label="Phone aur PC ki mushtaraka guftagu"></div>
             <div class="activity" id="activity" hidden>
-              <div class="msg user" id="usermsg" hidden><div class="bubble" id="userbubble"></div></div>
+              <div class="msg user" id="usermsg" hidden><div class="bubble" id="userbubble"></div><span class="usermeta"><span class="srclabel">Tum · PC</span><span class="msgtime" id="usertime"></span><span class="avatar" aria-hidden="true">TUM</span></span></div>
+              <div class="typingrow" id="typingRow" hidden aria-live="polite">
+                <span class="avatar" aria-hidden="true">PC</span>
+                <span class="typingbubble"><span class="typingdots" aria-hidden="true"><i></i><i></i><i></i></span><span class="typinglabel" id="typingLabel">Thinking…</span></span>
+              </div>
               <div class="act-head" id="actHead">
                 <span class="act-ic" id="actIcon"><span class="act-spin"></span></span>
                 <span id="actLabel">Thinking…</span>
@@ -593,6 +1552,7 @@
                   APPROVAL
                 </div>
                 <p id="approvalText">This step needs your OK before it runs.</p>
+                <p class="a-note">Ye kaam sirf yahan Approve dabane se chalega. Bol kar "haan" kehna approval nahi gina jata.</p>
                 <div class="a-btns">
                   <button type="button" class="btn-reject" id="btnReject">
                     <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
@@ -613,18 +1573,20 @@
           </div>
 
           <form class="cmdbox" id="cmdform">
+            <div class="voicewave" id="voiceWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><span class="wavelabel">Sun raha hoon</span></div>
             <div class="cmdrow">
               <button type="button" class="micbtn" id="micbtn" aria-label="Voice command, hold to talk" title="Hold to talk">
                 <svg class="ic" viewBox="0 0 24 24"><rect x="9" y="2.8" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.8 21h6.4"/></svg>
               </button>
-              <textarea id="cmdinput" rows="1" placeholder="Command likho… (Enter = Send)" aria-label="Command"></textarea>
+              <textarea id="cmdinput" rows="1" placeholder="Command likho…" aria-label="Command"></textarea>
               <button type="submit" class="sendbtn" id="btnSend" aria-label="Send command" title="Send">
                 <svg class="ic send-ic" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
                 <svg class="ic stop-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>
               </button>
             </div>
+            <div class="cmdhint">Enter = bhejo · Shift+Enter = nayi line · Esc = kaam roko</div>
           </form>
-        </aside>
+        </main>
       </div>
     </div>
 
@@ -635,6 +1597,10 @@
           <button class="subbtn on" data-sec="general">
             <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             General
+          </button>
+          <button class="subbtn" data-sec="appearance">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M13 3 4.5 13.5H11L9.8 21 18.5 10H12L13 3Z"/></svg>
+            Appearance
           </button>
           <button class="subbtn" data-sec="voice">
             <svg class="ic" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.8a7.6 7.6 0 0 1 0 10.4"/></svg>
@@ -697,6 +1663,11 @@
               <button class="btn-ghost" id="btnClearHistory" type="button">History clear karo</button>
             </div>
             <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>
+              <div class="grow"><b>Notification</b><small id="notifyStatus">Kaam ho jaye, fail ho ya approval chahiye ho to Windows notification ayega</small></div>
+              <button class="switch" id="notifySwitch" role="switch" aria-checked="true" aria-label="Notification"></button>
+            </div>
+            <div class="srow">
               <svg class="ic" viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h10M4 17.5h13"/></svg>
               <div class="grow"><b>Text size</b><small>Interface font size</small></div>
               <select class="sel" aria-label="Text size"><option>Medium</option><option>Large</option><option>Small</option></select>
@@ -705,6 +1676,37 @@
               <svg class="ic" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5"/><path d="M4 19.5h16"/></svg>
               <div class="grow"><b>App update</b><small id="updStatus">Auto-update on hai · check ho raha hai…</small></div>
               <button class="btn-ghost" id="btnCheckUpdate" type="button">Update check karo</button>
+            </div>
+          </section>
+
+          <section class="setsec" id="sec-appearance">
+            <h2>Appearance &amp; Performance</h2>
+            <p class="sub">Manzar wohi premium rahega, bas bojh PC ki taqat ke hisaab se hoga. Auto khud jaanch kar profile chunta hai, tum chaho to khud bhi chun sakte ho.</p>
+            <div class="perfmodes" role="group" aria-label="Performance mode">
+              <button class="perfmode" type="button" data-perf-mode-btn="auto" aria-pressed="false">Auto<small>PC dekh kar khud chune</small></button>
+              <button class="perfmode" type="button" data-perf-mode-btn="high" aria-pressed="false">High<small>Poora glow aur harkat</small></button>
+              <button class="perfmode" type="button" data-perf-mode-btn="balanced" aria-pressed="false">Balanced<small>Premium, darmiyana bojh</small></button>
+              <button class="perfmode" type="button" data-perf-mode-btn="low" aria-pressed="false">Low<small>Halka, sab se tez jawab</small></button>
+            </div>
+            <div class="srow">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M13 3 4.5 13.5H11L9.8 21 18.5 10H12L13 3Z"/></svg>
+              <div class="grow"><b id="perfStatus">Active profile: Balanced</b><small id="perfReason">Jaanch ho rahi hai</small></div>
+            </div>
+            <div class="srow">
+              <div class="grow"><b>Animation</b><small>Orb, halqay aur duniya ki sajawati harkat</small></div>
+              <button class="switch" id="perfAnimSwitch" role="switch" aria-checked="true" aria-label="Animation"></button>
+            </div>
+            <div class="srow">
+              <div class="grow"><b>Particles</b><small>Orb ke gird chamaktay chhotay sitaaray</small></div>
+              <button class="switch" id="perfParticlesSwitch" role="switch" aria-checked="true" aria-label="Particles"></button>
+            </div>
+            <div class="srow">
+              <div class="grow"><b>Glow</b><small>Chamak aur gehri parchaaiyan</small></div>
+              <button class="switch" id="perfGlowSwitch" role="switch" aria-checked="true" aria-label="Glow"></button>
+            </div>
+            <div class="srow">
+              <div class="grow"><b>Kam harkat (Reduced motion)</b><small>Sajawati harkat band; Windows ki ye setting on ho to woh bhi lagegi</small></div>
+              <button class="switch" id="perfMotionSwitch" role="switch" aria-checked="false" aria-label="Kam harkat"></button>
             </div>
           </section>
 
@@ -779,6 +1781,17 @@
             <div class="srow"><div class="grow"><b>Add / edit memory</b><small>Same key dobara save karne se purani memory update ho jayegi.</small></div></div>
             <div style="display:grid;gap:10px;margin:12px 0"><input id="memKey" placeholder="Memory key, e.g. favourite-folder" aria-label="Memory key"><textarea id="memValue" placeholder="Memory likho…" aria-label="Memory value" style="min-height:70px"></textarea><button class="btn-ghost" id="btnSaveMemory" type="button">Save memory</button></div>
             <div id="memlist"><div class="memitem"><span class="grow">Loading…</span></div></div>
+            <div class="srow" style="margin-top:18px"><div class="grow"><b>Meri Duniya</b><small>Agent ki apni diary, sabak, goals aur shakhsiyat. Diary asal record se banti hai, secret ya hassas baat kabhi nahi. Goals tumhari ijazat se hi aagay barhte hain.</small></div>
+            <button class="btn-ghost" id="btnDiaryToggle" type="button">Diary band karo</button>
+            <button class="btn-ghost" id="btnDiaryRefresh" type="button">Aaj ki diary taza karo</button></div>
+            <div class="srow"><div class="grow"><b>Background research</b><small id="researchStatus">PC on rahe to agent khud research karke seekhta rahega. Tumhara kaam chal raha ho to ruk jayegi.</small></div>
+            <select class="sel" id="researchInterval" aria-label="Research waqt ki hadd"><option value="3">Har 3 ghantay</option><option value="6">Har 6 ghantay</option><option value="12">Har 12 ghantay</option><option value="24">Roz ek dafa</option></select>
+            <button class="btn-ghost" id="btnResearchToggle" type="button">Research band karo</button>
+            <button class="btn-ghost" id="btnResearchNow" type="button">Abhi research karo</button></div>
+            <div id="worldbox"><div class="memitem"><span class="grow">Loading…</span></div></div>
+            <div class="srow" style="margin-top:18px"><div class="grow"><b>Meri khwahishen</b><small>Agent apni kami khud pehchan kar dost ki tarah batata hai. Access sirf tumhari approval se badhta hai, mana karo to dobara zor nahi.</small></div>
+            <button class="btn-ghost" id="btnWishReview" type="button">Khud jaiza lo</button></div>
+            <div id="wishlist"><div class="memitem"><span class="grow">Loading…</span></div></div>
           </section>
 
           <section class="setsec" id="sec-skills">
@@ -813,6 +1826,58 @@
       </div>
     </div>
 
+
+    <!-- ======= INSIGHTS VIEW (Stage 3: maujooda data hi) ======= -->
+    <div class="view" id="view-insights">
+      <div class="pageview">
+        <h2>Insights</h2>
+        <p class="sub">Meri duniya ka khulasa — ye sab asal record se hai, andaza nahi.</p>
+        <div class="insgrid">
+          <section class="ds-card inscard"><h3>Duniya</h3>
+            <div class="insstats" id="insStats"><span class="chip">Loading…</span></div>
+            <p id="insNow">Haalat loading…</p></section>
+          <section class="ds-card inscard"><h3>Meri khwahishen</h3>
+            <div id="insWishes"><p>Loading…</p></div></section>
+          <section class="ds-card inscard"><h3>Seekhay sabak</h3>
+            <div id="insLessons"><p>Loading…</p></div></section>
+          <section class="ds-card inscard"><h3>Diary</h3>
+            <div id="insDiary"><p>Loading…</p></div></section>
+          <section class="ds-card inscard"><h3>Brain quota</h3>
+            <div class="big" id="insQuota">—</div>
+            <p>Aaj ke brain requests. Upar wali patti se bhi yehi dikhta hai.</p></section>
+          <section class="ds-card inscard"><h3>Memory</h3>
+            <p>Jo maine tumhare baray mein yaad rakha hai, woh Settings ke Memory hisay mein hai — wahan se edit ya delete bhi ho sakta hai.</p>
+            <button class="btn btn-ghost" id="btnInsMemory" type="button">Memory kholo</button></section>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======= ABOUT VIEW (Stage 3) ======= -->
+    <div class="view" id="view-about">
+      <div class="pageview">
+        <div class="aboutlogo" aria-hidden="true"></div>
+        <h2>PC Agent</h2>
+        <p class="sub">Tumhara dost AI — baat bhi karta hai, PC par kaam bhi, approval hamesha tumhari.</p>
+        <div class="insgrid">
+          <section class="ds-card inscard"><h3>Version</h3>
+            <div class="big">0.2.2</div>
+            <p id="aboutUpd">Update ki haalat Settings mein dikhti hai.</p>
+            <button class="btn btn-ghost" id="btnAboutUpdate" type="button">Update settings</button></section>
+          <section class="ds-card inscard"><h3>Technology</h3>
+            <ul><li>Tauri v2 + Rust desktop shell, WebView2</li>
+            <li>Plain HTML, CSS, JavaScript frontend</li>
+            <li>Python backend, PyInstaller sidecar</li>
+            <li>Cloudflare Worker, NSIS installer</li>
+            <li>Windows 10 aur 11 ke liye design</li></ul></section>
+          <section class="ds-card inscard"><h3>Usool</h3>
+            <ul><li>Hassas kaam par pehle tumhari approval</li>
+            <li>Jo verify na ho, woh "ho gaya" nahi</li>
+            <li>Password, OTP aur token kabhi yaad nahi rakhta</li>
+            <li>Access sirf tumhari ijazat se badhta hai</li></ul></section>
+        </div>
+      </div>
+    </div>
+
   </div>
 </div>
 
@@ -823,7 +1888,9 @@
 </div>
 
 <div class="calloverlay" id="callOverlay" role="dialog" aria-label="Live call">
+  <div class="callident">PC Agent · Dost AI</div>
   <div class="callorb" id="callOrb"></div>
+  <div class="callwave" id="callWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <div class="callstatus" id="callStatus">Call start dabao, dost se baat karo</div>
   <div class="calldiag" id="callDiag" role="status" aria-live="polite"></div>
   <div class="callrow">
@@ -864,7 +1931,11 @@
     $("#view-" + name).classList.add("on");
   }
   function railActive(btn){
-    $$(".railbtn").forEach(function(b){ b.classList.toggle("on", b === btn); });
+    $$(".railbtn").forEach(function(b){
+      b.classList.toggle("on", b === btn);
+      if (b === btn) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
   }
   function showSection(sec){
     $$(".subbtn").forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-sec") === sec); });
@@ -873,11 +1944,30 @@
   $$(".railbtn").forEach(function(b){
     b.addEventListener("click", function(){
       railActive(b);
-      showView(b.getAttribute("data-view"));
+      var view = b.getAttribute("data-view");
+      if (view === "chat") {
+        /* Chat alag screen nahi: Home par chat panel + composer focus,
+           taake sync/activity/approval ka nizam na toote. */
+        showView("home");
+        var input = $("#cmdinput");
+        if (input) input.focus();
+        var panel = $("#sidechat");
+        if (panel) panel.scrollIntoView({ block: "nearest" });
+      } else {
+        showView(view);
+      }
       var sec = b.getAttribute("data-sec");
       if (sec) showSection(sec);
     });
   });
+  function gotoSettings(sec){
+    showView("settings"); showSection(sec);
+    railActive(document.querySelector('.railbtn[data-sec="general"]'));
+  }
+  var insMem = $("#btnInsMemory");
+  if (insMem) insMem.addEventListener("click", function(){ gotoSettings("memory"); });
+  var aboutUpd = $("#btnAboutUpdate");
+  if (aboutUpd) aboutUpd.addEventListener("click", function(){ gotoSettings("general"); });
   $$(".subbtn").forEach(function(b){
     b.addEventListener("click", function(){ showSection(b.getAttribute("data-sec")); });
   });
@@ -909,6 +1999,10 @@
 
   /* ---------- auto-update ---------- */
   (function(){
+    var $ = function(s){ return document.querySelector(s); };
+    var toast = function(msg){ var t=$("#toast"); if(!t)return;
+      t.textContent=String(msg); t.classList.add("show");
+      setTimeout(function(){ t.classList.remove("show"); },2600); };
     var invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
     var banner = $("#updBanner"), txt = $("#updText"), btn = $("#updInstall"),
         status = $("#updStatus"), checkBtn = $("#btnCheckUpdate");
@@ -967,6 +2061,7 @@
     setInterval(function(){ check(false); }, 30 * 60 * 1000);
   })();
 </script>
+<script src="perf.js"></script>
 <script src="bridge.js"></script>
 <script src="live-call.js"></script>
 </body>

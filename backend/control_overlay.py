@@ -30,7 +30,7 @@ OVERLAY_TITLE = "PC Agent Control Overlay"
 GUI_ACTIONS = frozenset({
     "click", "move_mouse", "type", "scroll", "right_click",
     "double_click", "hotkey", "clipboard_paste", "click_text",
-    "screenshot", "screen_understand", "read_ui_list",
+    "screenshot", "screen_understand", "screen_vision", "read_ui_list",
     "open_app", "focus_app", "open_vscode_folder", "use_existing_app",
 })
 
@@ -172,6 +172,28 @@ def after_gui_step():
     if overlay:
         _set_pass_through(user32, overlay, False)
         _focus_window(user32, overlay)
+
+
+@contextlib.contextmanager
+def hidden_for_capture():
+    """Screenshot/vision ke lamhay overlay chhupa do taake patti
+    tasveer mein na aye; baad mein waisa hi wapas. Indicator job ke
+    baqi waqt nazar aata rehta hai, sirf capture ka lamha chhupta hai."""
+    user32 = _user32()
+    hwnd = _overlay_hwnd(user32) if user32 else None
+    if user32 and hwnd:
+        try:
+            user32.ShowWindow(hwnd, 0)  # SW_HIDE
+        except Exception:
+            hwnd = None
+    try:
+        yield
+    finally:
+        if user32 and hwnd:
+            try:
+                user32.ShowWindow(hwnd, 5)  # SW_SHOW
+            except Exception:
+                pass
 
 
 @contextlib.contextmanager

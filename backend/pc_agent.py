@@ -42,6 +42,7 @@ from hands import (
 )
 from voice import log_voice_use, record_wav, speak
 import features
+import vision
 
 SENSITIVE = {"send", "delete", "pay", "post"}
 # Strict allowlist: an AI-planned step can ONLY run one of these actions.
@@ -55,7 +56,7 @@ ALLOWED_ACTIONS = frozenset({
     "browse_open", "browse_read", "write_file", "scroll", "right_click",
     "double_click", "hotkey", "read_file", "clipboard_paste", "create_file",
     "edit_file", "delete_file", "write_code", "screen_understand",
-    "click_text", "find_file", "read_document", "browser_task",
+    "click_text", "screen_vision", "find_file", "read_document", "browser_task",
     "code_project", "run_tests", "save_shortcut", "list_shortcuts",
     "pc_health", "resume_task", "search_web", "run_code",
 })
@@ -577,6 +578,19 @@ def do_step(step, approval_callback=None, stop_event=None,
         result = _run_file_step(action, detail, step)
     elif action == "screen_understand":
         result = features.screen_understand(query=detail)
+    elif action == "screen_vision":
+        # EK screenshot Gemini vision se (Worker ke zariye). Sirf dekhna
+        # hai, approval nahi; hassas click is ke baad bhi gated hai.
+        try:
+            spec = json.loads(detail) if detail.strip().startswith("{") else {}
+        except Exception:
+            spec = {}
+        if not isinstance(spec, dict):
+            spec = {}
+        result = vision.ask_vision(
+            spec.get("mode") or ("locate" if spec.get("target") else "describe"),
+            question=spec.get("question") or (detail if not spec else ""),
+            target=spec.get("target") or "")
     elif action == "click_text":
         result = features.click_text(detail)
     elif action == "find_file":
@@ -608,7 +622,7 @@ def do_step(step, approval_callback=None, stop_event=None,
         return {"ok": False, "action": action, "error": f"unknown action: {action}"}
     # Screen loop (Report Part 7, Step 5): after every action, return the
     # new UI list — unless the step itself was the UI list.
-    if action not in ("read_ui_list","screen_understand","find_file","read_document","pc_health","list_shortcuts","resume_task","open_vscode_folder","list_running_apps","focus_app","use_existing_app"):
+    if action not in ("read_ui_list","screen_understand","screen_vision","find_file","read_document","pc_health","list_shortcuts","resume_task","open_vscode_folder","list_running_apps","focus_app","use_existing_app"):
         try:
             result["screen"] = read_ui_list()
         except Exception as e:  # noqa: BLE001 — screen read is best-effort

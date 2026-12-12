@@ -98,6 +98,59 @@ class NoDemoUiTest(unittest.TestCase):
         src = (ROOT / "backend" / "bridge.py").read_text(encoding="utf-8")
         self.assertIn('qr_svg.find("<svg")', src)
 
+    def test_stage5_premium_chat_markers(self):
+        # Stage 5: pehchan, typing, waveform, day grouping, Esc stop.
+        # Koi fake attachment nahi (desktop upload maujood nahi).
+        for marker in ('id="typingRow"', 'id="typingLabel"',
+                       'id="voiceWave"', 'id="callWave"',
+                       "agentava", "daygroup", "src-phone", "src-pc",
+                       "Shift+Enter", "showTyping", "stopJob"):
+            self.assertIn(marker, self.html + self.js, marker)
+        self.assertIn('e.key !== "Escape"', self.js)
+        self.assertNotIn('id="btnAttach"', self.html)
+        self.assertNotIn('type="file"', self.html)
+
+    def test_stage6_adaptive_performance_markers(self):
+        # Stage 6: chaar mode, Auto jaanch, asal toggles, hidden pause.
+        # Koi fake switch nahi, preference localStorage mein.
+        perf = (ROOT / "src" / "perf.js").read_text(encoding="utf-8")
+        for marker in ('id="sec-appearance"', 'id="perfStatus"',
+                       'data-perf-mode-btn="auto"',
+                       'data-perf-mode-btn="high"',
+                       'data-perf-mode-btn="balanced"',
+                       'data-perf-mode-btn="low"',
+                       'id="perfAnimSwitch"', 'id="perfParticlesSwitch"',
+                       'id="perfGlowSwitch"', 'id="perfMotionSwitch"',
+                       '<script src="perf.js"></script>',
+                       "body.perf-hidden", "body.ui-no-anim",
+                       "body.ui-no-particles", "body.ui-no-glow",
+                       "body.ui-reduced-motion"):
+            self.assertIn(marker, self.html, marker)
+        for marker in ("chooseProfile", "hardwareConcurrency",
+                       "deviceMemory", "prefers-reduced-motion",
+                       "pcagent_ui_perf_mode", "visibilitychange",
+                       "badSamples", "mehfooz Balanced"):
+            self.assertIn(marker, perf, marker)
+        # Auto kabhi GPU/CPU model invent nahi karta.
+        self.assertNotIn("gpu", perf.lower().replace(
+            "cpu/ram load sirf halka ishara hai, salahiyat ka saboot nahi",
+            ""))
+
+    def test_stage7_responsive_markers(self):
+        # Stage 7: har size/DPI par tawazun, hidden polling gate,
+        # Settings wali duniya lazy render. Phone task discovery
+        # hidden mein bhi chalti rehti hai (approval miss na ho).
+        for marker in ("STAGE 7", "@media (min-width:1600px)",
+                       "@media (max-width:1320px)",
+                       "@media (max-width:1024px)",
+                       "@media (max-height:760px)",
+                       "--mod-clamp", "content-visibility:auto"):
+            self.assertIn(marker, self.html, marker)
+        for marker in ("everyVisible", "worldBoxDirty",
+                       "var(--mod-clamp,64px)"):
+            self.assertIn(marker, self.js, marker)
+        self.assertIn("setInterval(discoverRemoteJobs, 2000)", self.js)
+
     def test_system_poll_real_and_honest(self):
         self.assertIn('api("/api/system")', self.js)
         self.assertIn("visibilityState", self.js)

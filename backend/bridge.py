@@ -47,6 +47,7 @@ import pc_agent
 import settings_store
 import features
 import control_overlay
+import vision
 import base64
 
 HOST = "127.0.0.1"
@@ -325,7 +326,7 @@ _STEP_LABELS = {
     "click": "click karna", "click_text": "screen par click karna",
     "type": "likhna", "screenshot": "screenshot lena",
     "run_code": "command chalana", "run_tests": "tests chalana",
-    "search_web": "web par dhoondna", "pc_health": "PC ki halat dekhna",
+    "search_web": "web par dhoondna", "screen_vision": "screen tasveer se dekhna", "pc_health": "PC ki halat dekhna",
 }
 
 
@@ -470,6 +471,199 @@ def _record_job_answer(job):
                         ref="job:%s:agent" % job.get("uid", job["id"]))
 
 
+# SCREEN VISION + VERIFY LOOP (hybrid) ------------------------------
+# Pehle UI elements; element na mile ya GUI kaam ke baad shak ho to
+# EK screenshot vision. Ek job mein vision hadd, replan hadd 3.
+_VISION_MAX_PER_JOB = 4
+_REPLAN_MAX = 3
+_GUI_ACTIONS = {"click", "click_text", "type", "hotkey",
+                "use_existing_app", "right_click", "double_click"}
+
+
+def _vision_ask(job, mode, question="", target=""):
+    """Vision hadd ke andar; hadd poori ho to None (wajah event mein)."""
+    used = int(job.get("_vision_calls") or 0)
+    if used >= _VISION_MAX_PER_JOB:
+        _event(job, "step", "Vision ki hadd is kaam mein poori ho gayi")
+        return None
+    job["_vision_calls"] = used + 1
+    _event(job, "step", "Screen tasveer se dekh raha hoon (vision)")
+    try:
+        return vision.ask_vision(mode, question=question, target=target)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _needs_vision_verify(done):
+    return any(isinstance(s, dict)
+               and str(s.get("action", "")).lower() in _GUI_ACTIONS
+               for s in done or [])
+
+
+def _vision_verify(job):
+    """None = vision dastiyab nahi (natija waisa hi rakho, dawa nahi)."""
+    out = _vision_ask(
+        job, "verify",
+        question="Owner ka hukum tha: %s. Kya ye kaam screen par "
+                 "visibly poora ho gaya hai?" % job["command"])
+    if not out or not out.get("ok"):
+        if out and out.get("error"):
+            _event(job, "step", str(out["error"]))
+        return None
+    if out.get("done") is None:
+        _event(job, "step",
+               "Vision se pakki tasdeeq nahi hui, andaza nahi laga raha")
+        return None
+    return out
+
+
+def _replan_steps(job, verdict, done):
+    try:
+        reply = pc_agent._req("POST", "/replan", {
+            "command": job["command"],
+            "observation": verdict.get("description") or "",
+            "done_steps": done[-10:],
+            "state": _awareness_state()}, timeout=90)
+    except Exception:
+        return []
+    steps = ((reply or {}).get("plan") or {}).get("steps") or []
+    return steps if isinstance(steps, list) and 0 < len(steps) <= 50 else []
+
+
+def _click_target_text(step):
+    action = str(step.get("action", "")).lower()
+    detail = step.get("detail", "")
+    if action == "click_text":
+        return str(detail or "").strip()
+    if action == "use_existing_app":
+        try:
+            spec = json.loads(detail) if isinstance(detail, str) else detail
+        except Exception:
+            spec = {}
+        if isinstance(spec, dict) and spec.get("op") == "click_text":
+            return str(spec.get("text") or "").strip()
+    return ""
+
+
+def _vision_locate_click(job, step, ask):
+    """Element UI mein na mile to vision coordinates se click.
+    Hassas label par approval lazmi, vision se bypass nahi."""
+    target = _click_target_text(step)
+    if not target:
+        return None
+    out = _vision_ask(job, "locate", target=target)
+    if not out or not out.get("ok"):
+        return {"ok": False,
+                "error": (out or {}).get("error")
+                or "vision dastiyab nahi"}
+    if not out.get("found"):
+        return {"ok": False,
+                "error": "Screen par '%s' tasveer mein bhi nahi mila."
+                         % target}
+    label = out.get("label") or target
+    if out.get("sensitive") or pc_agent._sensitive_gui_label(label) \
+            or pc_agent._sensitive_gui_label(target):
+        if not ask("screen par '%s' dabana hai, ye hassas kaam hai"
+                   % label):
+            return {"ok": False, "stopped_by_owner": True,
+                    "error": "stopped by Owner at approval"}
+        if job["_stop_event"].is_set():
+            return {"ok": False, "stopped": True,
+                    "error": "stopped by Owner"}
+    return pc_agent.do_step(
+        {"action": "click",
+         "detail": "%d,%d" % (out["x"], out["y"])},
+        approval_callback=ask, stop_event=job["_stop_event"])
+
+
+def _execute_steps(job, steps, ask, done, attachments, task_id):
+    """Steps chalao, pehle fail par ruk kar failures wapas do.
+    GUI fail par: pehle UI dobara parh kar retry, phir vision locate."""
+    failures = []
+    for step_index, step in enumerate(steps):
+        if (job["queue_id"] is not None
+                and _queue_stopped(job["queue_id"])):
+            job["_stop_event"].set()
+        if job["_stop_event"].is_set():
+            failures.append({"step": step, "reason": "stopped by Owner"})
+            break
+        action = str(step.get("action", "")).strip() \
+            if isinstance(step, dict) else ""
+        _event(job, "step", "Running: %s" % (action or "step"))
+        try:
+            result = pc_agent.do_step(step, approval_callback=ask,
+                                      stop_event=job["_stop_event"])
+        except Exception as exc:  # noqa: BLE001
+            result = {"ok": False, "error": str(exc)}
+        if result.get("stopped") or job["_stop_event"].is_set():
+            failures.append({"step": step, "reason": "stopped by Owner"})
+            break
+        if result.get("stopped_by_owner"):
+            failures.append({"step": step,
+                             "reason": "stopped by Owner at approval"})
+            break
+        if result.get("ok"):
+            if action == "screenshot" and result.get("path"):
+                att = _upload_screenshot_to_phone(result["path"])
+                if att:
+                    attachments.append(att)
+            done.append(step)
+            features.save_checkpoint(job["command"], steps,
+                                     step_index + 1, task_id)
+            _event(job, "step", "Done: %s" % action)
+            continue
+        # GUI step fail: pehle screen dobara parh kar retry (sirf jab
+        # asal harkat hui hi nahi), phir vision locate, phir sach.
+        tried = []
+        if _gui_retryable(step, result):
+            _event(job, "step",
+                   "GUI step nahi hua, screen dobara parh kar doosra "
+                   "tareeqa try kar raha hoon")
+            retry, _t = _gui_recovery(step, ask, job["_stop_event"])
+            tried.append("UI dobara parh kar")
+            if retry.get("stopped") or job["_stop_event"].is_set():
+                failures.append({"step": step,
+                                 "reason": "stopped by Owner"})
+                break
+            if retry.get("ok"):
+                done.append(step)
+                _event(job, "step", "Done (doosray tareeqay se): %s"
+                       % action)
+                continue
+            result = retry
+        if _click_target_text(step) and (
+                "nahi mila" in str(result.get("error", "")).lower()
+                or "not found" in str(result.get("error", "")).lower()):
+            _event(job, "step",
+                   "Element nahi mila, tasveer dekh kar dhoond raha hoon")
+            vres = _vision_locate_click(job, step, ask)
+            if vres is not None:
+                tried.append("tasveer dekh kar")
+                if vres.get("stopped") or job["_stop_event"].is_set():
+                    failures.append({"step": step,
+                                     "reason": "stopped by Owner"})
+                    break
+                if vres.get("stopped_by_owner"):
+                    failures.append(
+                        {"step": step,
+                         "reason": "stopped by Owner at approval"})
+                    break
+                if vres.get("ok"):
+                    done.append(step)
+                    _event(job, "step",
+                           "Done (tasveer dekh kar): %s" % action)
+                    continue
+                result = vres
+        reason = _friendly_reason(result.get("error", "failed"))
+        if tried:
+            reason += " Tareeqay try kiye: %s, phir bhi nahi hua." \
+                % ", ".join(tried)
+        failures.append({"step": step, "reason": reason,
+                         "error_detail": result.get("error_detail", "")})
+        break
+    return failures
+
+
 def _run_job(job):
     # User ki baat pehle history mein, taake kaam fail/ruk bhi jaye to
     # guftagu disk par mehfooz rahe, app band honay par gayab na ho.
@@ -529,81 +723,47 @@ def _run_job(job):
             done, failures = [], []
             ask = _make_approval_callback(job)
             features.save_checkpoint(job["command"], steps, 0, task_id)
-            for step_index, step in enumerate(steps):
-                if (job["queue_id"] is not None
-                        and _queue_stopped(job["queue_id"])):
-                    job["_stop_event"].set()
-                if job["_stop_event"].is_set():
-                    failures.append({"step": step,
-                                     "reason": "stopped by Owner"})
+            failures = _execute_steps(job, steps, ask, done,
+                                      attachments, task_id)
+            # VERIFY LOOP: GUI kaam ke baad shak ho to EK screenshot
+            # vision se tasdeeq. Na hua ho to brain asal haalat dekh
+            # kar naya plan banaye, zyada se zyada 3 chakkar. Vision
+            # na chale to jhoota dawa nahi, purana natija barqarar.
+            replans = 0
+            while (not failures and _needs_vision_verify(done)
+                   and replans <= _REPLAN_MAX):
+                verdict = _vision_verify(job)
+                if verdict is None:
+                    break  # vision dastiyab nahi, wajah event mein hai
+                if verdict.get("done"):
+                    _event(job, "step",
+                           "Vision se tasdeeq ho gayi: kaam ho gaya")
                     break
-                action = str(step.get("action", "")).strip() if isinstance(step, dict) else ""
-                _event(job, "step", "Running: %s" % (action or "step"))
-                # Pass-through poora step NAHI: sirf asal input
-                # injection ke lamhay hands.py ke primitives
-                # control_overlay.agent_input() se kholte hain.
-                # read_ui/app launch/intezar ke dauran overlay band
-                # rehta hai, user click neeche nahi jata.
-                try:
-                    result = pc_agent.do_step(step, approval_callback=ask, stop_event=job['_stop_event'])
-                except Exception as exc:  # noqa: BLE001
-                    result = {"ok": False, "error": str(exc)}
-                if result.get("stopped") or job["_stop_event"].is_set():
-                    failures.append({"step": step,
-                                     "reason": "stopped by Owner"})
+                if replans >= _REPLAN_MAX:
+                    failures.append({
+                        "step": {"action": "screen_vision"},
+                        "reason": "yaar screen dekh kar tasdeeq hui ke "
+                                  "kaam abhi poora nahi hua, aur "
+                                  "koshishon ki hadd poori ho gayi. "
+                                  + str(verdict.get("description")
+                                        or "")})
                     break
-                if result.get("stopped_by_owner"):
-                    failures.append({"step": step,
-                                     "reason": "stopped by Owner at approval"})
+                replans += 1
+                _event(job, "step",
+                       "Vision ne kaha kaam adhoora hai, naya plan "
+                       "bana raha hoon (%d/%d)" % (replans, _REPLAN_MAX))
+                new_steps = _replan_steps(job, verdict, done)
+                if not new_steps:
+                    failures.append({
+                        "step": {"action": "screen_vision"},
+                        "reason": "yaar screen dekh kar tasdeeq hui ke "
+                                  "kaam adhoora hai, lekin naya plan "
+                                  "nahi ban saka. "
+                                  + str(verdict.get("description")
+                                        or "")})
                     break
-                if result.get("ok"):
-                    if action == "screenshot" and result.get("path"):
-                        att = _upload_screenshot_to_phone(result["path"])
-                        if att:
-                            attachments.append(att)
-                    done.append(step)
-                    features.save_checkpoint(job["command"], steps, step_index + 1, task_id)
-                    _event(job, "step", "Done: %s" % action)
-                else:
-                    # GUI step fail: foran haar nahi. Screen dobara
-                    # parh kar ek dafa phir try karo, phir bhi na ho
-                    # to sach batao ke do tareeqay try kiye.
-                    if _gui_retryable(step, result):
-                        _event(job, "step",
-                               "GUI step nahi hua, screen dobara parh "
-                               "kar doosra tareeqa try kar raha hoon")
-                        retry, _tried = _gui_recovery(
-                            step, ask, job["_stop_event"])
-                        if retry.get("stopped") or \
-                                job["_stop_event"].is_set():
-                            failures.append(
-                                {"step": step,
-                                 "reason": "stopped by Owner"})
-                            break
-                        if retry.get("ok"):
-                            done.append(step)
-                            features.save_checkpoint(
-                                job["command"], steps, step_index + 1,
-                                task_id)
-                            _event(job, "step",
-                                   "Done (doosray tareeqay se): %s"
-                                   % action)
-                            continue
-                        result = retry
-                        failures.append(
-                            {"step": step,
-                             "reason": _friendly_reason(
-                                 result.get("error", "failed"))
-                             + " Do tareeqay try kiye, dono nahi hue.",
-                             "error_detail": result.get(
-                                 "error_detail", "")})
-                        break
-                    failures.append({"step": step,
-                                     "reason": _friendly_reason(
-                                         result.get("error", "failed")),
-                                     "error_detail": result.get(
-                                         "error_detail", "")})
-                    break
+                failures = _execute_steps(job, new_steps, ask, done,
+                                          attachments, task_id)
             if failures and failures[0]["reason"].startswith("stopped by Owner"):
                 outcome = "stopped"  # noqa: F841 (set again below for clarity)
                 outcome = "stopped"
@@ -722,6 +882,51 @@ def _queue_poller():
         try:
             _flush_history_outbox()
             _check_queue_once()
+        except Exception:
+            continue
+
+
+# ------------------------------------------------- background research
+# PC har waqt on rahega (owner hidayat 2026-12-13): agent background
+# mein khud research karke seekhta rahe. Desktop sirf tick bhejta
+# hai; waqt ki hadd, mauzu, quota aur knowledge sab Worker par hai.
+# Owner ka kaam chal raha ho, CPU zyada busy ho, ya battery kam aur
+# plug na laga ho to tick nahi jata, PC sust nahi hota.
+def _owner_busy():
+    with _jobs_lock:
+        return any(j.get("status") in ("running", "awaiting_approval",
+                                       "queued")
+                   for j in _jobs.values())
+
+
+def _research_tick_once():
+    if _owner_busy():
+        return "owner_busy"
+    try:
+        cpu = _cpu_percent()
+    except Exception:
+        cpu = None
+    if cpu is not None and cpu > 70:
+        return "cpu_busy"
+    try:
+        import psutil
+        battery = psutil.sensors_battery()
+        if battery is not None and not battery.power_plugged \
+                and battery.percent is not None and battery.percent < 30:
+            return "battery_low"
+    except Exception:
+        pass
+    reply = pc_agent._req("POST", "/world", {"action": "research_tick"})
+    if isinstance(reply, dict) and reply.get("ok"):
+        return "ticked"
+    return "worker_error"
+
+
+def _background_research_loop():
+    while True:
+        time.sleep(60)
+        try:
+            _research_tick_once()
         except Exception:
             continue
 
@@ -1256,6 +1461,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(pc_agent._req("GET", "/persona"))
             if path == "/api/mood":
                 return self._send(pc_agent._req("GET", "/mood"))
+            if path == "/api/wishes":
+                return self._send(pc_agent._req("GET", "/wishes"))
+            if path == "/api/world":
+                return self._send(pc_agent._req("GET", "/world"))
             if path == "/api/history":
                 # Asal history database mein hai; ye local cache hai jo
                 # offline bhi dikhta hai. Outbox peeche se flush hota hai.
@@ -1442,6 +1651,19 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/mood":
                 return self._send(pc_agent._req(
                     "POST", "/mood", {"mood": body.get("mood")}))
+            if path == "/api/wishes":
+                return self._send(pc_agent._req(
+                    "POST", "/wishes",
+                    {"action": body.get("action"), "key": body.get("key"),
+                     "status": body.get("status"),
+                     "force": body.get("force") is True}))
+            if path == "/api/world":
+                return self._send(pc_agent._req(
+                    "POST", "/world",
+                    {"action": body.get("action"), "key": body.get("key"),
+                     "status": body.get("status"),
+                     "hours": body.get("hours"),
+                     "enabled": body.get("enabled") is True}))
             if path == "/api/conversation":
                 # Desktop call transcript pehle local history mein (server
                 # band ho tab bhi mehfooz), phir server par taake mobile
@@ -1528,6 +1750,7 @@ def main():
     _server = make_server()
     actual_port = _server.server_address[1]
     threading.Thread(target=_queue_poller, daemon=True).start()
+    threading.Thread(target=_background_research_loop, daemon=True).start()
     threading.Thread(target=_live_ws_loop, daemon=True).start()
     # Machine-readable handshake for the Tauri shell (stdout pipe).
     print("PC_AGENT_BRIDGE_READY " + json.dumps(

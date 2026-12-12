@@ -23,7 +23,7 @@ binaries += collect_dynamic_libs("win32")
 hiddenimports += collect_submodules("win32com")
 hiddenimports += [
     "pc_agent", "hands", "features", "voice", "settings_store",
-    "control_overlay",
+    "control_overlay", "vision",
     "psutil", "numpy", "pyautogui", "pyscreeze", "pymsgbox", "pytweening",
     "mouseinfo", "win32api", "win32con", "win32gui", "win32crypt",
     "win32cred", "win32com.client", "pythoncom", "pywintypes",

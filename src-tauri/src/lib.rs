@@ -352,6 +352,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![get_bridge_info, check_for_update, install_update, show_indicator, hide_indicator, indicator_heartbeat])
         .setup(move |app| {
             if let Some(indicator) = app.get_webview_window("indicator") {

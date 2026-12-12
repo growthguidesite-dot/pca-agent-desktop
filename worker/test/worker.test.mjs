@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import worker, { RemoteHub } from "../src/index.js";
 
 function fakeDb() {
-  const tables = { sessions: [], queue: [], tasks: [], files: [], facts: [], episodes: [], conversation: [], rate: new Map(), quota: new Map(), settings: new Map() };
+  const tables = { sessions: [], queue: [], tasks: [], files: [], facts: [], episodes: [], conversation: [], pushSubs: [], pushSent: new Set(), diary: [], goals: [], knowledge: [], rate: new Map(), quota: new Map(), settings: new Map() };
   let nextId = 1;
   function prepare(sql) {
     let args = [];
@@ -16,6 +16,9 @@ function fakeDb() {
         if (sql.includes("FROM queue WHERE id")) return tables.queue.find(r => r.id === args[0]) || null;
         if (sql.includes("FROM quota_daily")) return tables.quota.get(args[0]) || null;
         if (sql.includes("FROM settings")) { const k = sql.includes("key=?") ? args[0] : sql.includes("agent_mood") ? "agent_mood" : "voice_persona"; return tables.settings.has(k) ? { value: tables.settings.get(k) } : null; }
+        if (sql.includes("FROM agent_diary")) return tables.diary.find(r => r.day === args[0]) || null;
+        if (sql.includes("FROM agent_goals")) return tables.goals.find(r => r.key === args[0]) || null;
+        if (sql.includes("FROM agent_knowledge")) return tables.knowledge.find(r => r.key === args[0]) || null;
         if (sql.includes("FROM conversation")) return tables.conversation.find(r => r.ref === args[0]) || null;
         if (sql.includes("FROM tasks")) { const fin = tables.tasks.filter(r => ["done","failed","stopped"].includes(r.status)); return fin[fin.length - 1] || null; }
         if (sql.includes("FROM facts")) {
@@ -29,7 +32,9 @@ function fakeDb() {
       async all() {
         if (sql.includes("FROM facts")) {
           let rows = [...tables.facts];
-          if (sql.includes("kind = 'skill'") || sql.includes("kind='skill'")) rows = rows.filter(r => r.kind === "skill");
+          if (sql.includes("kind = 'wishlist'")) rows = rows.filter(r => r.kind === "wishlist");
+          else if (sql.includes("kind = 'lesson'")) rows = rows.filter(r => r.kind === "lesson");
+          else if (sql.includes("kind = 'skill'") || sql.includes("kind='skill'")) rows = rows.filter(r => r.kind === "skill");
           else if (sql.includes("kind IN")) rows = rows.filter(r => ["preference", "personality", "habit", "mood", "wishlist", "lesson"].includes(r.kind));
           else if (sql.includes("LIKE")) {
             rows = rows.filter(r => r.kind !== "skill");
@@ -38,6 +43,11 @@ function fakeDb() {
           }
           return { results: rows.slice().reverse() };
         }
+        if (sql.includes("FROM agent_diary")) return { results: [...tables.diary].sort((a,b)=>b.day.localeCompare(a.day)).slice(0, args[0] || 7) };
+        if (sql.includes("FROM agent_goals")) return { results: [...tables.goals].reverse() };
+        if (sql.includes("FROM agent_knowledge")) return { results: [...tables.knowledge].reverse() };
+        if (sql.includes("FROM queue")) return { results: [...tables.queue].reverse() };
+        if (sql.includes("FROM push_subscriptions")) return { results: tables.pushSubs.filter(r => r.enabled === 1) };
         if (sql.includes("FROM episodes")) return { results: tables.episodes.slice().reverse() };
         if (sql.includes("FROM conversation")) {
           let rows = [...tables.conversation].sort((a, b) => a.id - b.id);
@@ -100,6 +110,28 @@ function fakeDb() {
           const k = sql.includes("agent_mood") ? "agent_mood" : "voice_persona";
           tables.settings.set(k, args[0]); return { meta: { changes: 1 } };
         }
+        if (sql.includes("INSERT INTO agent_diary")) {
+          const row = { id: nextId++, day: args[0], text: args[1], mood_id: args[2], mood_name: args[3], created_at: args[4], updated_at: args[5] };
+          tables.diary.push(row); return { meta: { changes: 1, last_row_id: row.id } };
+        }
+        if (sql.includes("UPDATE agent_diary")) {
+          const r = tables.diary.find(x => x.day === args[4]);
+          if (r) { r.text = args[0]; r.mood_id = args[1]; r.mood_name = args[2]; r.updated_at = args[3]; }
+          return { meta: { changes: r ? 1 : 0 } };
+        }
+        if (sql.includes("INSERT INTO agent_goals")) {
+          const row = { id: nextId++, key: args[0], title: args[1], why: args[2], status: "proposed", source: args[3], created_at: args[4], updated_at: args[5] };
+          tables.goals.push(row); return { meta: { changes: 1, last_row_id: row.id } };
+        }
+        if (sql.includes("UPDATE agent_goals")) {
+          const r = tables.goals.find(x => x.key === args[2]);
+          if (r) { r.status = args[0]; r.updated_at = args[1]; }
+          return { meta: { changes: r ? 1 : 0 } };
+        }
+        if (sql.includes("INSERT INTO agent_knowledge")) {
+          const row = { id: nextId++, key: args[0], topic: args[1], title: args[2], note: args[3], sources: args[4], created_at: args[5] };
+          tables.knowledge.push(row); return { meta: { changes: 1, last_row_id: row.id } };
+        }
         if (sql.includes("DELETE FROM conversation")) {
           const before = tables.conversation.length;
           tables.conversation = [];
@@ -144,6 +176,21 @@ function fakeDb() {
         if (sql.includes("INSERT INTO episodes")) {
           tables.episodes.push({ id: nextId++, command: args[0], summary: args[1], outcome: args[2], created_at: args[3] });
           return { meta: { changes: 1 } };
+        }
+        if (sql.includes("INSERT INTO push_sent")) {
+          if (tables.pushSent.has(args[0])) return { meta: { changes: 0 } };
+          tables.pushSent.add(args[0]); return { meta: { changes: 1 } };
+        }
+        if (sql.includes("INSERT INTO push_subscriptions")) {
+          const ex = tables.pushSubs.find(r => r.endpoint === args[0]);
+          if (ex) { ex.p256dh = args[1]; ex.auth = args[2]; ex.enabled = 1; }
+          else tables.pushSubs.push({ endpoint: args[0], p256dh: args[1], auth: args[2], enabled: 1 });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("DELETE FROM push_subscriptions")) {
+          const before = tables.pushSubs.length;
+          tables.pushSubs = tables.pushSubs.filter(r => r.endpoint !== args[0]);
+          return { meta: { changes: before - tables.pushSubs.length } };
         }
         return { meta: { changes: 1 } };
       },
@@ -1263,4 +1310,431 @@ test("history database clear + offline batch dedupe, dono clients", async () => 
   const html = await (await worker.fetch(req("/remote"), e)).text();
   assert.match(html, /database se clear kar dun/);
   assert.match(html, /conversation_clear/);
+});
+
+test("khwahishen: fehrist dono clients, mana/poori, dobara zor nahi", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const phone = { "X-Remote-Code": pair.code, "Content-Type": "application/json" };
+  // Brain wali purani plain wishlist bhi fehrist mein dikhti hai
+  await worker.fetch(req("/memory", { method: "POST", headers: owner, body: JSON.stringify({ kind: "wishlist", key: "khwahish_live_screen", value: "Mujhe smooth live screen chahiye" }) }), e);
+  let list = await (await worker.fetch(req("/wishes", { headers: owner }), e)).json();
+  assert.equal(list.wishes.length, 1);
+  assert.equal(list.wishes[0].status, "open");
+  assert.match(list.wishes[0].text, /live screen/);
+  list = await (await worker.fetch(req("/remote/wishes", { headers: phone }), e)).json();
+  assert.equal(list.wishes.length, 1, "phone par bhi wohi fehrist");
+  assert.equal((await worker.fetch(req("/wishes"), e)).status, 401);
+  assert.equal((await worker.fetch(req("/remote/wishes"), e)).status, 401);
+  // Phone se mana: band ho jati hai
+  list = await (await worker.fetch(req("/remote/wishes", { method: "POST", headers: phone, body: JSON.stringify({ code: pair.code, action: "status", key: "khwahish_live_screen", status: "declined" }) }), e)).json();
+  assert.equal(list.wishes[0].status, "declined");
+  // Mobile page mein fehrist + mana wala button hai
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  assert.match(html, /Meri khwahishen/);
+  assert.match(html, /Abhi nahi/);
+  assert.match(html, /remote\/wishes/);
+});
+
+test("khud jaiza: fail history + web muqabla, nayi khwahish ek dafa batayi, throttle", async () => {
+  const e = env();
+  await worker.fetch(req("/conversation", { method: "POST", headers: owner, body: JSON.stringify({ role: "agent", kind: "chat", text: "Yaar icon wala button nahi mila, kaam ruk gaya, fail ho gaya", ref: "w1" }) }), e);
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes("duckduckgo")) {
+      return new Response('<a class="result__a" href="https://example.com/a">Vision agent</a><a class="result__snippet">Screen dekh kar verify karta hai</a>', { status: 200 });
+    }
+    calls.push(JSON.parse(opts.body));
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ wishes: [
+      { key: "khwahish_screen_vision", text: "mujhe screen dekhne ki ability chahiye", blocked: "icon wala button miss ho jata hai", compare: "Us ke paas screen vision hai, mere paas nahi." },
+      { key: "khwahish_screen_vision", text: "mujhe screen dekhne ki ability chahiye", blocked: "dobara", compare: "" },
+    ] }) } }] });
+  };
+  try {
+    const r = await (await worker.fetch(req("/wishes", { method: "POST", headers: owner, body: JSON.stringify({ action: "review", force: true }) }), e)).json();
+    assert.equal(r.new_wishes.length, 1, "duplicate khwahish ek hi bani");
+    assert.equal(r.searched, true);
+    assert.match(calls[0].messages.at(-1).content, /icon wala button nahi mila/, "fail history jaizay mein gayi");
+    assert.match(calls[0].messages.at(-1).content, /Screen dekh kar verify/, "web muqabla jaizay mein gaya");
+    // Ek dafa dost lehje mein guftagu mein batayi gayi
+    const conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+    const told = conv.messages.filter(m => m.ref === "wish:khwahish_screen_vision");
+    assert.equal(told.length, 1);
+    assert.match(told[0].text, /Meri khwahish ye hai/);
+    assert.match(told[0].text, /Us ke paas screen vision hai, mere paas nahi/);
+    assert.match(told[0].text, /dobara zor nahi dun ga/);
+    // Rozana hadd: baghair force dobara jaiza nahi chalta
+    const again = await (await worker.fetch(req("/wishes", { method: "POST", headers: owner, body: JSON.stringify({ action: "review" }) }), e)).json();
+    assert.equal(again.skipped, "too_soon");
+    assert.equal(calls.length, 1, "throttle par LLM nahi chala");
+    // Mana karne ke baad force jaiza bhi wohi khwahish zinda nahi karta
+    await worker.fetch(req("/wishes", { method: "POST", headers: owner, body: JSON.stringify({ action: "status", key: "khwahish_screen_vision", status: "declined" }) }), e);
+    const afterDecline = await (await worker.fetch(req("/wishes", { method: "POST", headers: owner, body: JSON.stringify({ action: "review", force: true }) }), e)).json();
+    assert.equal(afterDecline.new_wishes.length, 0, "mana wali khwahish dobara nahi");
+    const conv2 = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+    assert.equal(conv2.messages.filter(m => m.ref === "wish:khwahish_screen_vision").length, 1, "batana bhi ek hi dafa");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("screen vision: owner auth, structured jawab, screenshot save nahi, quota saaf", async () => {
+  const e = env(); e.GEMINI_API_KEY = "gemini-secret";
+  const img = Buffer.from("fake-jpeg").toString("base64");
+  assert.equal((await worker.fetch(req("/vision", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "locate", target: "play", image: img }) }), e)).status, 401);
+  const seen = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    seen.push({ url: String(url), key: opts.headers["x-goog-api-key"], body: JSON.parse(opts.body) });
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ found: true, x: 500, y: 250, label: "", sensitive: false, done: null, description: "play button beech mein hai", confidence: 0.9 }) }] } }] });
+  };
+  try {
+    const r = await worker.fetch(req("/vision", { method: "POST", headers: owner, body: JSON.stringify({ mode: "locate", target: "play button", image: img }) }), e);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.found, true);
+    assert.equal(body.x, 500); assert.equal(body.y, 250);
+    assert.match(seen[0].url, /generativelanguage\.googleapis\.com/);
+    assert.equal(seen[0].key, "gemini-secret");
+    assert.equal(seen[0].body.contents[0].parts[1].inlineData.data, img);
+    // Screenshot kahin save nahi hua: conversation/history khaali hai
+    const conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+    assert.equal(conv.messages.length, 0);
+    // Ghalat image reject
+    const bad = await worker.fetch(req("/vision", { method: "POST", headers: owner, body: JSON.stringify({ mode: "locate", image: "!!!" }) }), e);
+    assert.equal(bad.status, 400);
+  } finally { globalThis.fetch = realFetch; }
+  // Key na ho to saaf wajah, jhoota dawa nahi
+  const e2 = env();
+  const noKey = await worker.fetch(req("/vision", { method: "POST", headers: owner, body: JSON.stringify({ mode: "verify", question: "ho gaya?", image: img }) }), e2);
+  assert.equal(noKey.status, 503);
+  assert.match((await noKey.json()).error, /tasdeeq nahi hui/);
+  // Gemini 429 = quota ki saaf wajah
+  const e3 = env(); e3.GEMINI_API_KEY = "gemini-secret";
+  globalThis.fetch = async () => new Response("{}", { status: 429 });
+  try {
+    const q = await worker.fetch(req("/vision", { method: "POST", headers: owner, body: JSON.stringify({ mode: "verify", question: "ho gaya?", image: img }) }), e3);
+    assert.equal(q.status, 429);
+    assert.match((await q.json()).error, /quota/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("replan: vision observation se naya plan, ho chuka kaam dobara nahi", async () => {
+  const e = env();
+  const seen = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    seen.push(JSON.parse(opts.body));
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ steps: [{ action: "click_text", detail: "Play" }], reply: "Dobara play daba raha hoon" }) } }] });
+  };
+  try {
+    const r = await (await worker.fetch(req("/replan", { method: "POST", headers: owner, body: JSON.stringify({ command: "video chalao", observation: "video ruki hui hai", done_steps: [{ action: "open_app", detail: "Chrome" }] }) }), e)).json();
+    assert.equal(r.ok, true);
+    assert.equal(r.plan.steps[0].action, "click_text");
+    const prompt = seen[0].messages.at(-1).content;
+    assert.match(prompt, /video ruki hui hai/);
+    assert.match(prompt, /Ho chuka kaam dobara na karo/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("gehri research: pages khol kar asal text, fail par doosra source, jawab source links ke saath", async () => {
+  const e = env();
+  const brainPrompts = [];
+  let brainCalls = 0;
+  const page = (title, body) => "<html><head><title>" + title + "</title><style>x{}</style></head><body><nav>menu</nav><main><h1>" + title + "</h1><p>" + body.repeat(8) + "</p></main><footer>foot</footer></body></html>";
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes("duckduckgo")) {
+      return new Response(
+        '<a class="result__a" href="https://blocked.example.com/a">Blocked</a><a class="result__snippet">s1</a>' +
+        '<a class="result__a" href="https://one.example.com/a">Pehla source</a><a class="result__snippet">s2</a>' +
+        '<a class="result__a" href="http://127.0.0.1/admin">Local</a><a class="result__snippet">s3</a>' +
+        '<a class="result__a" href="https://two.example.com/b">Doosra source</a><a class="result__snippet">s4</a>',
+        { status: 200 });
+    }
+    if (u.includes("blocked.example.com")) return new Response("no", { status: 403 });
+    if (u.includes("one.example.com")) return new Response(page("Pehla", "Alpha feature screen dekh sakta hai. "), { status: 200, headers: { "content-type": "text/html" } });
+    if (u.includes("two.example.com")) return new Response(page("Doosra", "Beta feature sirf elements parhta hai. "), { status: 200, headers: { "content-type": "text/html" } });
+    if (u.includes("127.0.0.1")) throw new Error("local page khulna hi nahi chahiye tha");
+    // Brain (Groq)
+    brainCalls++;
+    const body = JSON.parse(opts.body);
+    brainPrompts.push(body.messages.at(-1).content);
+    const plan = brainCalls === 1
+      ? { steps: [{ action: "research_web", detail: "alpha vs beta features" }], reply: "Research kar raha hoon" }
+      : { steps: [], reply: "Alpha screen dekh sakta hai [Source 1] https://one.example.com/a, Beta sirf elements parhta hai [Source 2] https://two.example.com/b. Ek page block tha, us par dawa nahi." };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(plan) } }] });
+  };
+  try {
+    const r = await (await worker.fetch(req("/brain", { method: "POST", headers: owner, body: JSON.stringify({ prompt: "Alpha aur Beta ka muqabla research karke batao" }) }), e)).json();
+    assert.equal(r.ok, true);
+    assert.match(r.plan.reply, /one\.example\.com/);
+    assert.match(r.plan.reply, /two\.example\.com/);
+    const second = brainPrompts[1];
+    assert.match(second, /Alpha feature screen dekh sakta hai/, "asal page text brain tak gaya");
+    assert.match(second, /Beta feature sirf elements parhta hai/);
+    assert.match(second, /blocked\.example\.com\/a: page ne mana kiya \(HTTP 403\)/, "fail page saaf bataya gaya");
+    assert.match(second, /127\.0\.0\.1\/admin: yeh address mehfooz nahi/, "local address block");
+    assert.match(second, /source link lazmi/, "source link ki hidayat");
+    assert.match(second, /invent kabhi na karo/);
+    assert.ok(!second.includes("menu"), "nav text saaf hua");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("gehri research: koi page na khulay to saaf wajah, andaza nahi", async () => {
+  const e = env();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("duckduckgo")) {
+      return new Response('<a class="result__a" href="https://down.example.com/a">Down</a><a class="result__snippet">s</a>', { status: 200 });
+    }
+    return new Response("err", { status: 500 });
+  };
+  try {
+    const r = await worker.fetch(req("/search?q=test&deep=1", { headers: owner }), e);
+    assert.equal(r.status, 502);
+    const body = await r.json();
+    assert.equal(body.failures.length, 1);
+    assert.match(body.failures[0].error, /HTTP 500/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("web push: subscribe, done/approval trigger, dedupe, band karna", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const codeH = { "X-Remote-Code": pair.code, "Content-Type": "application/json" };
+  // Keys na hon to configured:false, saaf haal
+  let d = await (await worker.fetch(req("/remote/push", { headers: codeH }), e)).json();
+  assert.equal(d.configured, false);
+  assert.equal(d.public_key, null);
+  // Service worker + manifest miltay hain
+  const sw = await worker.fetch(req("/sw.js"), e);
+  assert.equal(sw.status, 200);
+  assert.match(await sw.text(), /showNotification/);
+  const mf = await (await worker.fetch(req("/manifest.webmanifest"), e)).json();
+  assert.equal(mf.start_url, "/remote");
+  // Asal VAPID + phone (UA) keys bana kar lagao
+  const b64 = (buf) => Buffer.from(buf).toString("base64url");
+  const vapid = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const vapidPub = b64(await crypto.subtle.exportKey("raw", vapid.publicKey));
+  const vapidJwk = await crypto.subtle.exportKey("jwk", vapid.privateKey);
+  e.VAPID_PUBLIC_KEY = vapidPub;
+  e.VAPID_PRIVATE_KEY = vapidJwk.d;
+  const ua = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const subscription = {
+    endpoint: "https://push.example.com/sub/abc",
+    keys: { p256dh: b64(await crypto.subtle.exportKey("raw", ua.publicKey)),
+            auth: b64(crypto.getRandomValues(new Uint8Array(16))) },
+  };
+  d = await (await worker.fetch(req("/remote/push", { method: "POST", headers: codeH,
+    body: JSON.stringify({ code: pair.code, subscription }) }), e)).json();
+  assert.equal(d.subscribed, true);
+  // Push endpoint par jaanay wali request pakro
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).startsWith("https://push.example.com")) {
+      sent.push({ url: String(url), opts });
+      return new Response(null, { status: 201 });
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const report = (taskId, outcome) => worker.fetch(req("/report", {
+      method: "POST", headers: owner,
+      body: JSON.stringify({ task_id: taskId, command: "secret command xyz",
+        outcome, reply: "jawab mein hassas baat 12345" }),
+    }), e);
+    await report("task-1", "done");
+    assert.equal(sent.length, 1, "kaam honay par ek push gaya");
+    const first = sent[0];
+    assert.match(first.opts.headers.Authorization, /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=/);
+    assert.equal(first.opts.headers["Content-Encoding"], "aes128gcm");
+    const bodyBytes = new Uint8Array(first.opts.body);
+    assert.equal(bodyBytes[20], 65, "aes128gcm header mein server public key");
+    assert.ok(!Buffer.from(bodyBytes).toString("latin1").includes("hassas"),
+      "payload encrypted hai, hassas text saaf nahi gaya");
+    // Wohi report dobara: duplicate notification nahi
+    await report("task-1", "done");
+    assert.equal(sent.length, 1, "duplicate push nahi gaya");
+    // Approval trigger
+    const cmd = await (await worker.fetch(req("/remote/command", {
+      method: "POST", headers: codeH,
+      body: JSON.stringify({ code: pair.code, command: "delete x" }),
+    }), e)).json();
+    await worker.fetch(req("/queue/update", { method: "POST", headers: owner,
+      body: JSON.stringify({ queue_id: cmd.queue_id, status: "awaiting_approval", task_id: "task-2" }) }), e);
+    assert.equal(sent.length, 2, "approval par push gaya");
+    // Band karne par nahi jata
+    await worker.fetch(req("/remote/push", { method: "POST", headers: codeH,
+      body: JSON.stringify({ code: pair.code, action: "disable" }) }), e);
+    await report("task-3", "failed");
+    assert.equal(sent.length, 2, "band honay par push nahi gaya");
+    // Dobara on + unsubscribe
+    await worker.fetch(req("/remote/push", { method: "POST", headers: codeH,
+      body: JSON.stringify({ code: pair.code, action: "enable" }) }), e);
+    await worker.fetch(req("/remote/push", { method: "POST", headers: codeH,
+      body: JSON.stringify({ code: pair.code, action: "unsubscribe", endpoint: subscription.endpoint }) }), e);
+    await report("task-4", "done");
+    assert.equal(sent.length, 2, "unsubscribe ke baad push nahi gaya");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("web push: baghair code ke subscription nahi, remote page par button hai", async () => {
+  const e = env();
+  assert.equal((await worker.fetch(req("/remote/push"), e)).status, 401);
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  assert.match(html, /Notification on karo/);
+  assert.match(html, /Add to Home Screen/);
+  assert.match(html, /manifest\.webmanifest/);
+});
+
+
+test("meri duniya: diary asal record se, secret nahi, goal ijazat se", async () => {
+  const e = env();
+  assert.equal((await worker.fetch(req("/world"), e)).status, 401);
+  assert.equal((await worker.fetch(req("/remote/world"), e)).status, 401);
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const codeH = { "X-Remote-Code": pair.code, "Content-Type": "application/json" };
+  // Asal record: ek kaam, ek rukawat, ek secret wali line, ek sabak.
+  await worker.fetch(req("/conversation", { method: "POST", headers: owner,
+    body: JSON.stringify({ role: "user", source: "pc", kind: "chat", text: "VS kholo, mera password abc123 hai" }) }), e);
+  await worker.fetch(req("/conversation", { method: "POST", headers: owner,
+    body: JSON.stringify({ role: "agent", source: "pc", kind: "chat", text: "Yaar kaam ruk gaya, folder nahi mila" }) }), e);
+  await worker.fetch(req("/memory", { method: "POST", headers: owner,
+    body: JSON.stringify({ key: "sabak_khuli_app", value: "Khuli app dobara nahi kholni", kind: "lesson" }) }), e);
+  let d = await (await worker.fetch(req("/remote/world", { headers: codeH }), e)).json();
+  assert.equal(d.ok, true);
+  assert.equal(d.world.diary_enabled, true);
+  assert.equal(d.world.diary.length, 1, "roz ek diary entry");
+  assert.match(d.world.diary[0].text, /mood .* raha/);
+  assert.match(d.world.diary[0].text, /ruk/);
+  assert.ok(!/password|abc123/i.test(d.world.diary[0].text), "diary mein secret nahi");
+  assert.match(d.world.personality.summary, /sirf hukam/);
+  assert.ok(d.world.lessons.some(l => /Khuli app/.test(l.text)));
+  const goal = d.world.goals.find(g => g.status === "proposed");
+  assert.ok(goal, "agent ne apna goal tajweez kiya");
+  // Dobara load par diary dohari nahi banti.
+  d = await (await worker.fetch(req("/world", { headers: owner }), e)).json();
+  assert.equal(d.world.diary.length, 1);
+  // Goal owner ijazat se approved, phir done.
+  d = await (await worker.fetch(req("/remote/world", { method: "POST", headers: codeH,
+    body: JSON.stringify({ code: pair.code, action: "goal_status", key: goal.key, status: "approved" }) }), e)).json();
+  assert.equal(d.goal.status, "approved");
+  d = await (await worker.fetch(req("/world", { method: "POST", headers: owner,
+    body: JSON.stringify({ action: "goal_status", key: goal.key, status: "done" }) }), e)).json();
+  assert.equal(d.goal.status, "done");
+  // Diary band: na dikhe, refresh par bhi nayi na bane.
+  d = await (await worker.fetch(req("/world", { method: "POST", headers: owner,
+    body: JSON.stringify({ action: "diary_toggle", enabled: false }) }), e)).json();
+  assert.equal(d.world.diary_enabled, false);
+  assert.equal(d.world.diary.length, 0, "band diary nahi dikhti");
+  d = await (await worker.fetch(req("/world", { method: "POST", headers: owner,
+    body: JSON.stringify({ action: "diary_refresh" }) }), e)).json();
+  assert.equal(d.world.diary.length, 0);
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  assert.match(html, /Meri Duniya/);
+  assert.match(html, /Diary band karo/);
+});
+
+
+test("background research: khud mauzu, knowledge duniya mein, skill sirf tajweez", async () => {
+  const e = env();
+  const realFetch = globalThis.fetch;
+  const page = (title, body) => "<html><body><main><h1>" + title + "</h1><p>" + body.repeat(8) + "</p></main></body></html>";
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes("duckduckgo")) {
+      return new Response(
+        '<a class="result__a" href="https://one.example.com/a">Dost AI</a><a class="result__snippet">s1</a>' +
+        '<a class="result__a" href="https://two.example.com/b">Competitor</a><a class="result__snippet">s2</a>',
+        { status: 200 });
+    }
+    if (u.includes("one.example.com")) return new Response(page("Dost", "Dost AI screen dekh kar verify karta hai. "), { status: 200, headers: { "content-type": "text/html" } });
+    if (u.includes("two.example.com")) return new Response(page("Competitor", "Competitor background mein seekhta hai. "), { status: 200, headers: { "content-type": "text/html" } });
+    const body = JSON.parse(opts.body);
+    assert.match(body.messages.at(-1).content, /screen dekh kar verify/, "asal page text research tak gaya");
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      title: "Dost AI se seekha",
+      note: "Dost AI screen dekh kar verify karta hai, ye baat source mein hai.",
+      skill_proposal: { title: "verify-loop-skill", instruction: "Har GUI kaam ke baad screen verify karo" },
+      wish: { key: "khwahish_verify_loop", text: "mujhe verify loop wali ability chahiye",
+              blocked: "kaam adhoora reh jata hai", compare: "Us ke paas ye feature hai, mere paas nahi." }
+    }) } }] });
+  };
+  try {
+    let d = await (await worker.fetch(req("/world", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "research_now" }) }), e)).json();
+    assert.equal(d.ok, true);
+    assert.equal(d.research.researched, true);
+    assert.equal(d.world.knowledge.length, 1, "knowledge duniya mein jama");
+    assert.match(d.world.knowledge[0].note, /verify karta hai/);
+    assert.ok(d.world.knowledge[0].sources[0].url.includes("one.example.com"), "source saath hai");
+    assert.match(d.world.diary[0].text, /Background research/, "diary mein izafa");
+    assert.ok(d.world.wishes.some(w => w.key === "khwahish_verify_loop"), "khwahish tajweez bani");
+    // Skill sirf tajweez: disabled, owner enable kare tabhi chalegi.
+    const skills = await (await worker.fetch(req("/skills", { headers: owner }), e)).json();
+    const proposed = (skills.skills || []).find(s => s.name === "verify_loop_skill" || s.name === "verify-loop-skill");
+    assert.ok(proposed, "skill tajweez maujood");
+    assert.equal(proposed.enabled, false, "skill khud enable nahi hui");
+    // Tick hadd: foran dobara tick par research nahi chalti.
+    d = await (await worker.fetch(req("/world", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "research_tick" }) }), e)).json();
+    assert.equal(d.research.skipped, "too_soon");
+    // Waqt ki hadd set + band karna.
+    d = await (await worker.fetch(req("/world", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "research_interval", hours: 3 }) }), e)).json();
+    assert.equal(d.world.research.interval_hours, 3);
+    d = await (await worker.fetch(req("/world", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "research_interval", hours: 99 }) }), e)).json();
+    assert.equal(d.ok, false, "hadd se bahar waqt mana");
+    d = await (await worker.fetch(req("/world", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "research_toggle", enabled: false }) }), e)).json();
+    assert.equal(d.world.research.enabled, false);
+    d = await (await worker.fetch(req("/world", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "research_now" }) }), e)).json();
+    assert.equal(d.research.skipped, "disabled", "band ho to research nahi");
+    const html = await (await worker.fetch(req("/remote"), e)).text();
+    assert.match(html, /Background research/);
+    assert.match(html, /Abhi research karo/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+
+test("visual duniya: sitaaray asal data se, live sargarmi, secret bahar", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const codeH = { "X-Remote-Code": pair.code, "Content-Type": "application/json" };
+  // Asal record: Chrome/VS ka kaam queue mein, call, sabak, skill.
+  e._db.tables.queue.push({ id: 900, command: "Chrome kholo aur VS Code mein file banao, password abc123",
+    source: "remote-phone", status: "running", created_at: new Date().toISOString(), task_id: null, approval: null });
+  await worker.fetch(req("/conversation", { method: "POST", headers: owner,
+    body: JSON.stringify({ role: "agent", source: "phone", kind: "call", text: "Yaar call par baat ho gayi" }) }), e);
+  await worker.fetch(req("/memory", { method: "POST", headers: owner,
+    body: JSON.stringify({ key: "sabak_verify", value: "Kaam ke baad verify lazmi hai", kind: "lesson" }) }), e);
+  await worker.fetch(req("/skills", { method: "POST", headers: owner,
+    body: JSON.stringify({ name: "verify-skill", instruction: "Har kaam verify karo", enabled: true }) }), e);
+  e._db.tables.knowledge.push({ id: 901, key: "knowledge_claude", topic: "Competitor aur dost AI",
+    title: "Muse se seekha", note: "Muse screen dekh kar kaam verify karta hai.",
+    sources: JSON.stringify([{ title: "Source", url: "https://example.com/claude" }]),
+    created_at: new Date().toISOString() });
+  const d = await (await worker.fetch(req("/remote/world", { headers: codeH }), e)).json();
+  assert.equal(d.ok, true);
+  const kinds = new Set(d.world.visual.nodes.map(n => n.kind));
+  for (const k of ["knowledge", "sabak", "skill", "dost"]) assert.ok(kinds.has(k), k + " node hai");
+  const kn = d.world.visual.nodes.find(n => n.kind === "knowledge");
+  assert.ok(kn.sources[0].url.includes("example.com"), "knowledge node source ke saath");
+  assert.equal(d.world.activity.now.state, "kaam", "live haalat: kaam chal raha hai");
+  assert.ok(d.world.activity.today.some(t => t.kind === "call"), "aaj call sargarmi mein hai");
+  assert.ok(d.world.activity.today.some(t => t.kind === "research"), "aaj research sargarmi mein hai");
+  const places = d.world.activity.places.map(p => p.label);
+  assert.ok(places.includes("Chrome") && places.includes("VS Code"), "kahan gaya: " + places.join(","));
+  assert.ok(places.includes("example.com"), "research website bhi jagah hai");
+  assert.ok(d.world.stats.knowledge >= 1 && d.world.stats.nodes >= 4, "stats asal ginti");
+  assert.ok(!/password|abc123/i.test(JSON.stringify(d.world.visual) + JSON.stringify(d.world.activity)),
+    "visual/activity mein secret nahi");
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  assert.match(html, /renderWorldVisual/);
+  assert.match(html, /wv-stage/);
+  assert.match(html, /Aaj ki sargarmi/);
 });

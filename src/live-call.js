@@ -23,8 +23,13 @@
   };
   var ws = null, micStream = null, audioCtx = null, processor = null,
       playCtx = null, playQueue = [], playing = false, currentSource = null,
-      startedAt = 0, firstAudioAt = 0, live = false, myLine = null, agentLine = null;
+      startedAt = 0, firstAudioAt = 0, live = false, myLine = null, agentLineEl = null;
   function setStatus(s) { statusEl.textContent = s; }
+  /* Stage 3: dashboard core ko asal call state do (sirf hook). */
+  function setCore(state) {
+    var b = window.PCAgentBridge;
+    if (b && b.setAgentState) b.setAgentState(state);
+  }
   function setDiag(s) { diagEl.textContent = s; }
   function addLog(text, me) {
     var d = document.createElement("div");
@@ -45,10 +50,10 @@
   }
   function playNext() {
     if (playing || !playQueue.length) {
-      if (!playQueue.length && live) orb.className = "callorb listening";
+      if (!playQueue.length && live) { orb.className = "callorb listening"; setCore("listening"); }
       return;
     }
-    playing = true; orb.className = "callorb speaking";
+    playing = true; orb.className = "callorb speaking"; setCore("speaking");
     var pcm = new Int16Array(playQueue.shift());
     var buf = playCtx.createBuffer(1, pcm.length, 24000);
     var ch = buf.getChannelData(0);
@@ -88,8 +93,8 @@
       micStream = null;
     }
     if (playCtx) { try { playCtx.close(); } catch (e) {} playCtx = null; }
-    ws = null; live = false; myLine = null; agentLine = null;
-    orb.className = "callorb";
+    ws = null; live = false; myLine = null; agentLineEl = null;
+    orb.className = "callorb"; setCore("idle");
     toggleBtn.disabled = false; toggleBtn.textContent = "Call start";
     toggleBtn.className = "callstart"; voiceEl.disabled = false;
     if (callBtn) callBtn.classList.remove("live");
@@ -152,7 +157,7 @@
         var msg; try { msg = JSON.parse(text); } catch (e) { return; }
         if (msg.setupComplete) {
           live = true;
-          setStatus("Call live hai, bolo"); orb.className = "callorb listening";
+          setStatus("Call live hai, bolo"); orb.className = "callorb listening"; setCore("listening");
           setDiag("Token " + tokenMs + " ms, setup " +
             Math.round(performance.now() - startedAt) + " ms, awaaz " + voiceEl.value);
           startMic();
@@ -164,7 +169,7 @@
         var sc = msg.serverContent;
         if (!sc) return;
         if (sc.interrupted) {
-          clearPlayback(); orb.className = "callorb listening";
+          clearPlayback(); orb.className = "callorb listening"; setCore("listening");
           setDiag("Tokna suna gaya, awaaz rok di");
         }
         if (sc.inputTranscription && sc.inputTranscription.text) {
@@ -173,8 +178,8 @@
           userLine += sc.inputTranscription.text;
         }
         if (sc.outputTranscription && sc.outputTranscription.text) {
-          if (!agentLine) agentLine = addLog("", false);
-          agentLine.textContent += sc.outputTranscription.text;
+          if (!agentLineEl) agentLineEl = addLog("", false);
+          agentLineEl.textContent += sc.outputTranscription.text;
           agentLine += sc.outputTranscription.text;
         }
         var parts = (sc.modelTurn && sc.modelTurn.parts) || [];
@@ -188,7 +193,7 @@
             playQueue.push(unb64(parts[i].inlineData.data)); playNext();
           }
         }
-        if (sc.turnComplete) { myLine = null; agentLine = null; flushTranscript(); }
+        if (sc.turnComplete) { flushTranscript(); myLine = null; agentLineEl = null; }
       };
       ws.onerror = function () {
         setStatus("Call mein masla aaya");
