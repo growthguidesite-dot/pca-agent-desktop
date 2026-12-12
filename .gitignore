@@ -18,3 +18,4 @@ voice/
 src/fonts/*.ttf
 src-tauri/icons/icon.png
 src-tauri/icons/icon.ico
+screenshots/pc-agent-web-desktop-shot.html
