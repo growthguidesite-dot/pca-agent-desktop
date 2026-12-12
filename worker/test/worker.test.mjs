@@ -809,9 +809,9 @@ test("mobile call: Gemini Live primary, pc_command tool, purani pipeline fallbac
   assert.ok(script.includes("aaj ki free server awaaz ki limit khatam hai"), "quota wajah saaf Roman Urdu mein");
   assert.ok(script.includes("provider 400 terms"), "provider 400 (model terms) quota se alag, saaf wajah");
   assert.ok(script.includes("serverDown"), "quota par baaki jumlay server se nahi mangta");
-  assert.ok(script.includes("VOICE_BOOST=1.6"), "Live awaaz halki/thaki thi, playback boost");
+  assert.ok(script.includes("VOICE_BOOST=2.8"), "Live awaaz halki/thaki thi, playback boost");
   assert.ok(script.includes("createDynamicsCompressor"), "boost ke saath limiter, awaaz phate nahi");
-  assert.ok(script.includes("full energy ke saath saaf aur buland"), "lehja taza jawan, sust/thaka nahi");
+  assert.ok(script.includes("awaaz saaf aur buland rakho"), "buland awaaz ki hidayat, lehja wohi naram dost");
   assert.ok(script.includes("volume<0.6"), "call shuru par kam saved volume full par wapas");
   assert.ok(!html.includes("GEMINI_API_KEY"), "real key page mein nahi");
 });
