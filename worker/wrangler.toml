@@ -1,0 +1,28 @@
+# PC Agent Office Worker — template. NO secret values in this file.
+# Set secrets with:  wrangler secret put OWNER_TOKEN
+#                    wrangler secret put GROQ_API_KEY
+# Fill in the D1 database ids from your Cloudflare account before deploy.
+name = "pc-agent-office"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+GROQ_MODEL = "llama-3.3-70b-versatile"
+
+[[d1_databases]]
+binding = "SYSTEM_DB"
+database_name = "pc-agent-system"
+database_id = "REPLACE_WITH_SYSTEM_DB_ID"
+
+[[d1_databases]]
+binding = "MEMORY_DB"
+database_name = "pc-agent-memory"
+database_id = "REPLACE_WITH_MEMORY_DB_ID"
+
+[[durable_objects.bindings]]
+name = "REMOTE_HUB"
+class_name = "RemoteHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RemoteHub"]
