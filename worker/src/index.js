@@ -1537,9 +1537,9 @@ button.stop{background:#dc2626}
 <option value="gemini-3.1-flash-live-preview">Gemini 3.1 Flash Live</option>
 </select>
 <select id="voice" aria-label="Awaaz chuno">
-<option value="Puck" selected>Jawan dost, khush aur pur-josh (Puck)</option>
+<option value="Puck">Jawan dost, khush aur pur-josh (Puck)</option>
 <option value="Achird">Dostana, naram aur apna sa (Achird)</option>
-<option value="Fenrir">Tez, full energy wala (Fenrir)</option>
+<option value="Fenrir" selected>Tez, full energy wala (Fenrir)</option>
 <option value="Sadachbia">Zinda dil, hans mukh jawan (Sadachbia)</option>
 <option value="Zubenelgenubi">Casual, be-takalluf dost jaisa (Zubenelgenubi)</option>
 <option value="Umbriel">Pur-sukoon, easy-going jawan (Umbriel)</option>
@@ -1556,8 +1556,8 @@ logEl=document.getElementById("log"),codeEl=document.getElementById("code"),
 voiceEl=document.getElementById("voice"),modelEl=document.getElementById("model");
 codeEl.value=localStorage.getItem("pcagent_code")||"";
 var LIVE_VOICES=["Puck","Achird","Fenrir","Sadachbia","Zubenelgenubi","Umbriel"];
-var savedVoice=localStorage.getItem("pcagent_voice")||"Puck";
-voiceEl.value=LIVE_VOICES.indexOf(savedVoice)>=0?savedVoice:"Puck";
+var savedVoice=localStorage.getItem("pcagent_voice")||"Fenrir";
+voiceEl.value=LIVE_VOICES.indexOf(savedVoice)>=0?savedVoice:"Fenrir";
 voiceEl.onchange=function(){localStorage.setItem("pcagent_voice",voiceEl.value);setDiag("Awaaz chun li: "+voiceEl.options[voiceEl.selectedIndex].text+" — agli call par yehi chalegi");};
 function setStatus(s){statusEl.textContent=s;}
 function setDiag(s){diagEl.textContent=s;}
@@ -1599,7 +1599,7 @@ async function start(){
       ws.send(JSON.stringify({setup:{
         model:"models/"+data.model,
         generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voiceEl.value}}}},
-        systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke dost jaisay. Hamesha Roman Urdu mein baat karo, normal insaan ki tarah, mukhtasar aur natural. Pehle salaam karke poochho kaisa hai. Jhooti baat kabhi mat banao."}]},
+        systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke best friend jaisay, taake usay dost ki kami mehsoos na ho. Hamesha Roman Urdu mein baat karo, normal jawan insaan ki tarah, full energy aur natural lehjay mein. User ko yaar, tum, tujhe keh kar bulao, aap ya janab kabhi na kaho. Halki shararat aur mazaak saath rakho lekin hadd se zyada nahi, kaam bhi karo aur hansao bhi. Jab user ka mood kharab ho ya woh gussay mein baat kare to real dost ki tarah pehle usay suno, phir shararat aur mazaak se usay hansane aur mood theek karne ki koshish karo, lecture na do. Hassas kaam ya approval par foran serious ho jao. Mukhtasar bolo, jhooti baat kabhi mat banao, jo verify nahi hua woh ho gaya na kaho. Pehle salaam karke poochho kaisa hai."}]},
         inputAudioTranscription:{},outputAudioTranscription:{}
       }}));
       setStatus("Jud raha hai...");

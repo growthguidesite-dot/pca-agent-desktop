@@ -718,7 +718,7 @@ test("gemini live spike: test page, token endpoint auth, mint via secret", async
   for (const v of ["Puck", "Achird", "Fenrir", "Sadachbia", "Zubenelgenubi", "Umbriel"]) {
     assert.ok(html.includes(`value="${v}"`), `young voice option ${v}`);
   }
-  assert.ok(html.includes('value="Puck" selected'), "default youthful friendly voice");
+  assert.ok(html.includes('value="Fenrir" selected'), "default voice is Fenrir (user chose third preview)");
   assert.ok(html.includes("voiceName:voiceEl.value"), "selected voice sent in Live setup");
   assert.ok(html.includes("pcagent_voice"), "voice choice remembered");
   const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
