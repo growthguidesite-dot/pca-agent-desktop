@@ -1,0 +1,93 @@
+{
+  "files": [
+    {
+      "path": "src/fonts/rajdhani-500.ttf",
+      "sha256": "7377b0a3421b01dae185fc1262ea34a45f6ba226155f531e9e72f5262b56d802",
+      "bytes": 357212,
+      "encoded_parts": [
+        "assets-base64/src/fonts/rajdhani-500.ttf.b64.part01",
+        "assets-base64/src/fonts/rajdhani-500.ttf.b64.part02",
+        "assets-base64/src/fonts/rajdhani-500.ttf.b64.part03",
+        "assets-base64/src/fonts/rajdhani-500.ttf.b64.part04",
+        "assets-base64/src/fonts/rajdhani-500.ttf.b64.part05",
+        "assets-base64/src/fonts/rajdhani-500.ttf.b64.part06",
+        "assets-base64/src/fonts/rajdhani-500.ttf.b64.part07"
+      ]
+    },
+    {
+      "path": "src/fonts/rajdhani-600.ttf",
+      "sha256": "bcffd70c330f38f97f49fbb41cad34a1628a7852c0e6d1d1418ebc162add3144",
+      "bytes": 362824,
+      "encoded_parts": [
+        "assets-base64/src/fonts/rajdhani-600.ttf.b64.part01",
+        "assets-base64/src/fonts/rajdhani-600.ttf.b64.part02",
+        "assets-base64/src/fonts/rajdhani-600.ttf.b64.part03",
+        "assets-base64/src/fonts/rajdhani-600.ttf.b64.part04",
+        "assets-base64/src/fonts/rajdhani-600.ttf.b64.part05",
+        "assets-base64/src/fonts/rajdhani-600.ttf.b64.part06",
+        "assets-base64/src/fonts/rajdhani-600.ttf.b64.part07"
+      ]
+    },
+    {
+      "path": "src/fonts/rajdhani-700.ttf",
+      "sha256": "8b2fbb04ed3af38ea941d7351fc5bcf917d239d0bfb64c9bb8916510d8774495",
+      "bytes": 372568,
+      "encoded_parts": [
+        "assets-base64/src/fonts/rajdhani-700.ttf.b64.part01",
+        "assets-base64/src/fonts/rajdhani-700.ttf.b64.part02",
+        "assets-base64/src/fonts/rajdhani-700.ttf.b64.part03",
+        "assets-base64/src/fonts/rajdhani-700.ttf.b64.part04",
+        "assets-base64/src/fonts/rajdhani-700.ttf.b64.part05",
+        "assets-base64/src/fonts/rajdhani-700.ttf.b64.part06",
+        "assets-base64/src/fonts/rajdhani-700.ttf.b64.part07"
+      ]
+    },
+    {
+      "path": "src/fonts/share-tech-mono-400.ttf",
+      "encoded": "assets-base64/src/fonts/share-tech-mono-400.ttf.b64",
+      "sha256": "5f6b57538a1a35469a038dc3073003cebc4c101ad7b3c219e9555a3b3c0a81d2",
+      "bytes": 41912
+    },
+    {
+      "path": "src-tauri/icons/icon.png",
+      "encoded": "assets-base64/src-tauri/icons/icon.png.b64",
+      "sha256": "c43b2e9cb29de6ce67f02c5b30829fbfe7207f52c3e48dcb806f89be26042c90",
+      "bytes": 5134
+    },
+    {
+      "path": "src-tauri/icons/icon.ico",
+      "encoded": "assets-base64/src-tauri/icons/icon.ico.b64",
+      "sha256": "58b8e1908181102506a55b8fc27230a572936cb3f6971ea2c2852d037df03e1c",
+      "bytes": 21758
+    }
+  ],
+  "text_files": [
+    {
+      "path": "screenshots/pc-agent-web-desktop-shot.html",
+      "parts": [
+        "screenshots/pc-agent-web-desktop-shot.html.part01",
+        "screenshots/pc-agent-web-desktop-shot.html.part02",
+        "screenshots/pc-agent-web-desktop-shot.html.part03",
+        "screenshots/pc-agent-web-desktop-shot.html.part04",
+        "screenshots/pc-agent-web-desktop-shot.html.part05",
+        "screenshots/pc-agent-web-desktop-shot.html.part06",
+        "screenshots/pc-agent-web-desktop-shot.html.part07",
+        "screenshots/pc-agent-web-desktop-shot.html.part08",
+        "screenshots/pc-agent-web-desktop-shot.html.part09",
+        "screenshots/pc-agent-web-desktop-shot.html.part10",
+        "screenshots/pc-agent-web-desktop-shot.html.part11",
+        "screenshots/pc-agent-web-desktop-shot.html.part12",
+        "screenshots/pc-agent-web-desktop-shot.html.part13",
+        "screenshots/pc-agent-web-desktop-shot.html.part14",
+        "screenshots/pc-agent-web-desktop-shot.html.part15",
+        "screenshots/pc-agent-web-desktop-shot.html.part16",
+        "screenshots/pc-agent-web-desktop-shot.html.part17",
+        "screenshots/pc-agent-web-desktop-shot.html.part18",
+        "screenshots/pc-agent-web-desktop-shot.html.part19",
+        "screenshots/pc-agent-web-desktop-shot.html.part20"
+      ],
+      "sha256": "0bc0b5fe819f2ed126d7a94c9a9fd6d973c6fddb4d9e8209e0e2656970a84c73",
+      "bytes": 1584564
+    }
+  ]
+}
