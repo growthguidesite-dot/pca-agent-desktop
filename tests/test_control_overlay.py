@@ -67,6 +67,10 @@ class OverlayWiringTest(unittest.TestCase):
         # (hands.py agent_input); bridge Esc watcher shuru karta hai.
         self.assertNotIn("control_overlay.before_gui_step()", self.bridge)
         self.assertIn("start_escape_watch", self.bridge)
+        # Esc watch sirf GUI steps par; chat/research par control wala
+        # stop nahi (2026-12-13 gold rate par ghalat ruk gaya tha).
+        self.assertIn('job["_gui"]', self.bridge)
+        self.assertIn("chat/research", self.bridge)
         self.assertIn("control_overlay.end_job()", self.bridge)
         self.assertIn("Tum ne control le liya, main ruk gaya",
                       self.bridge)
