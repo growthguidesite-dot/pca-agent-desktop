@@ -1536,6 +1536,14 @@ button.stop{background:#dc2626}
 <option value="gemini-3.8-live">Gemini 3.8 Live</option>
 <option value="gemini-3.1-flash-live-preview">Gemini 3.1 Flash Live</option>
 </select>
+<select id="voice" aria-label="Awaaz chuno">
+<option value="Puck" selected>Jawan dost, khush aur pur-josh (Puck)</option>
+<option value="Achird">Dostana, naram aur apna sa (Achird)</option>
+<option value="Fenrir">Tez, full energy wala (Fenrir)</option>
+<option value="Sadachbia">Zinda dil, hans mukh jawan (Sadachbia)</option>
+<option value="Zubenelgenubi">Casual, be-takalluf dost jaisa (Zubenelgenubi)</option>
+<option value="Umbriel">Pur-sukoon, easy-going jawan (Umbriel)</option>
+</select>
 <button id="btn">Call start</button>
 </div>
 <div id="log"></div>
@@ -1544,8 +1552,13 @@ var ws=null,micStream=null,audioCtx=null,processor=null,playCtx=null;
 var playQueue=[],playing=false,currentSource=null,startedAt=0,firstAudioAt=0;
 var btn=document.getElementById("btn"),statusEl=document.getElementById("status"),
 diagEl=document.getElementById("diag"),orb=document.getElementById("orb"),
-logEl=document.getElementById("log"),codeEl=document.getElementById("code");
+logEl=document.getElementById("log"),codeEl=document.getElementById("code"),
+voiceEl=document.getElementById("voice"),modelEl=document.getElementById("model");
 codeEl.value=localStorage.getItem("pcagent_code")||"";
+var LIVE_VOICES=["Puck","Achird","Fenrir","Sadachbia","Zubenelgenubi","Umbriel"];
+var savedVoice=localStorage.getItem("pcagent_voice")||"Puck";
+voiceEl.value=LIVE_VOICES.indexOf(savedVoice)>=0?savedVoice:"Puck";
+voiceEl.onchange=function(){localStorage.setItem("pcagent_voice",voiceEl.value);setDiag("Awaaz chun li: "+voiceEl.options[voiceEl.selectedIndex].text+" — agli call par yehi chalegi");};
 function setStatus(s){statusEl.textContent=s;}
 function setDiag(s){diagEl.textContent=s;}
 function addLog(text,me){var d=document.createElement("div");if(me)d.className="me";d.textContent=text;logEl.appendChild(d);window.scrollTo(0,document.body.scrollHeight);return d;}
@@ -1569,7 +1582,7 @@ async function start(){
   var code=codeEl.value.trim();
   if(!code){setDiag("Pairing code zaroor daalo");return;}
   localStorage.setItem("pcagent_code",code);
-  btn.disabled=true;setStatus("Token le raha hoon...");setDiag("");
+  btn.disabled=true;voiceEl.disabled=true;modelEl.disabled=true;setStatus("Token le raha hoon...");setDiag("");
   var t0=performance.now();
   try{
     var r=await fetch("/remote/live-token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:code,model:document.getElementById("model").value})});
@@ -1585,7 +1598,7 @@ async function start(){
     ws.onopen=function(){
       ws.send(JSON.stringify({setup:{
         model:"models/"+data.model,
-        generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:"Charon"}}}},
+        generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voiceEl.value}}}},
         systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke dost jaisay. Hamesha Roman Urdu mein baat karo, normal insaan ki tarah, mukhtasar aur natural. Pehle salaam karke poochho kaisa hai. Jhooti baat kabhi mat banao."}]},
         inputAudioTranscription:{},outputAudioTranscription:{}
       }}));
@@ -1596,7 +1609,7 @@ async function start(){
       var msg;try{msg=JSON.parse(text);}catch(e){return;}
       if(msg.setupComplete){
         setStatus("Call live hai, bolo");orb.className="listening";
-        setDiag("Token "+tokenMs+" ms, setup "+Math.round(performance.now()-startedAt)+" ms, model "+data.model);
+        setDiag("Token "+tokenMs+" ms, setup "+Math.round(performance.now()-startedAt)+" ms, model "+data.model+", awaaz "+voiceEl.value);
         startMic();
         btn.disabled=false;btn.textContent="Call band karo";btn.className="stop";
       }
@@ -1650,7 +1663,7 @@ function cleanup(){
   if(audioCtx){try{audioCtx.close();}catch(e){}audioCtx=null;}
   if(micStream){micStream.getTracks().forEach(function(t){t.stop();});micStream=null;}
   if(ws){try{ws.onclose=null;ws.close();}catch(e){}ws=null;}
-  orb.className="";btn.disabled=false;btn.textContent="Call start";btn.className="";
+  orb.className="";btn.disabled=false;voiceEl.disabled=false;modelEl.disabled=false;btn.textContent="Call start";btn.className="";
 }
 btn.onclick=function(){if(ws)cleanup(),setStatus("Call band kar di");else start();};
 </script></body></html>

@@ -715,6 +715,12 @@ test("gemini live spike: test page, token endpoint auth, mint via secret", async
   assert.ok(html.includes("BidiGenerateContentConstrained"), "ephemeral token websocket endpoint");
   assert.ok(html.includes("audio/pcm;rate=16000"), "mic PCM 16kHz");
   assert.ok(!html.includes("GEMINI_API_KEY"), "real key never in page");
+  for (const v of ["Puck", "Achird", "Fenrir", "Sadachbia", "Zubenelgenubi", "Umbriel"]) {
+    assert.ok(html.includes(`value="${v}"`), `young voice option ${v}`);
+  }
+  assert.ok(html.includes('value="Puck" selected'), "default youthful friendly voice");
+  assert.ok(html.includes("voiceName:voiceEl.value"), "selected voice sent in Live setup");
+  assert.ok(html.includes("pcagent_voice"), "voice choice remembered");
   const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
   assert.doesNotThrow(() => new Function(script));
   const unauth = await worker.fetch(req("/remote/live-token", {
