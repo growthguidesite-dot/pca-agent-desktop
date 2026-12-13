@@ -1,43 +1,89 @@
 ; PC Agent NSIS installer hooks (Tauri v2 installerHooks).
 ;
-; Masla (2026-12-13, v0.2.3 manual install): purani PC Agent app aur
-; us ka backend sidecar (pc-agent-backend.exe) chal rahe thay, is liye
+; Masla (2026-12-13, v0.2.3 aur phir v0.2.4 manual install): purani
+; PC Agent app / backend sidecar (pc-agent-backend.exe) chal raha tha,
 ; Windows ne file lock kar di aur installer ne kaha:
 ;   "Error opening file for writing: ...\PC Agent\pc-agent-backend.exe"
-; Abort / Retry / Ignore. Tauri ka default NSIS template chalti hui
-; app/sidecar ko khud band nahi karta.
+; Abort / Retry / Ignore.
 ;
-; Fix: files copy honay se PEHLE (NSIS_HOOK_PREINSTALL) aur uninstall
-; se pehle (NSIS_HOOK_PREUNINSTALL) sirf PC Agent ki apni do
-; processes band karo:
-;   1. "PC Agent.exe" ko pehle narmi se band honay ko kaho
-;      (CloseMainWindow) taake app apna backend khud saaf band kare.
-;   2. Thora intezar, phir jo reh jaye usay force band karo.
-;   3. Dobara koshish + intezar, taake Windows file lock chhor de.
-; Sirf yehi do image names chhoye jatay hain, koi aur process nahi.
-; User data/settings/history (%APPDATA%\PC Agent) ko haath nahi lagta.
+; Pehla fix sirf taskkill + intezar tha, woh asal install mein kaafi
+; nahi nikla: PyInstaller onefile ka bootloader/child, orphan backend
+; ya antivirus scan file ko kill ke baad bhi kuch dair lock rakh
+; sakta hai, aur NSIS File phir bhi fail ho jata hai.
+;
+; Mazboot fix (is file mein):
+;   1. Pehle narmi se main window band karo.
+;   2. Force kill: image name se bhi, aur install folder ke andar
+;      se chalne wali har process path se bhi (orphan/child sameet).
+;   3. Phir asal hathiyaar: purani exe ko Rename karke .old kar do.
+;      Windows chalti hui exe ko bhi rename karne deta hai (usi
+;      volume par), is liye lock reh bhi jaye to naya file asal
+;      naam par likha ja sakta hai. Rename fail ho to kill + intezar
+;      + dobara koshish, zyada se zyada 15 chakkar.
+;   4. POSTINSTALL mein .old files saaf karo (na hon to reboot par).
+; Sirf PC Agent ki apni processes/files chhoyi jati hain. User data,
+; settings aur history ko haath nahi lagta.
 
-!macro PC_AGENT_STOP_RUNNING
+Var PcAgentTry
+
+!macro PC_AGENT_KILL_RUNNING
+  ; Image name se (main app + sidecar, tree sameet).
+  nsExec::ExecToLog 'taskkill /F /T /IM "pc-agent-backend.exe"'
+  nsExec::ExecToLog 'taskkill /F /T /IM "PC Agent.exe"'
+  ; Path se: install folder ke andar se chalne wali koi bhi process
+  ; (orphan backend, PyInstaller child, purana naam, sab).
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith('$INSTDIR\', 'OrdinalIgnoreCase') } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+!macroend
+
+; Ek exe ko raaste se hatao: pehle purani .old saaf, phir rename.
+; Rename na ho to kill + intezar + retry. LABEL sirf NSIS label ke
+; liye hai (file naam mein space/dot label mein nahi chal sakta).
+!macro PC_AGENT_MOVE_ASIDE FILE LABEL
+  IfFileExists "$INSTDIR\${FILE}" 0 pcagent_aside_done_${LABEL}
+    Delete /REBOOTOK "$INSTDIR\${FILE}.old"
+    StrCpy $PcAgentTry 0
+    pcagent_aside_loop_${LABEL}:
+      ClearErrors
+      Rename "$INSTDIR\${FILE}" "$INSTDIR\${FILE}.old"
+      IfErrors 0 pcagent_aside_done_${LABEL}
+      ; Rename bhi na ho to process ab bhi zinda hai: maro, ruko,
+      ; dobara koshish karo.
+      !insertmacro PC_AGENT_KILL_RUNNING
+      Sleep 1000
+      IntOp $PcAgentTry $PcAgentTry + 1
+      IntCmp $PcAgentTry 15 pcagent_aside_done_${LABEL} pcagent_aside_loop_${LABEL} pcagent_aside_done_${LABEL}
+  pcagent_aside_done_${LABEL}:
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
   DetailPrint "Closing running PC Agent..."
   ; 1) Graceful: main window band karo, app Exit par backend bhi
   ;    band kar deti hai (src-tauri/src/lib.rs stop_backend).
   nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Process -Name 'PC Agent' -ErrorAction SilentlyContinue | ForEach-Object { [void]$$_.CloseMainWindow() }"`
   Sleep 2000
-  ; 2) Force: jo reh gaya ho (app ya orphan backend), tree sameet.
-  nsExec::ExecToLog 'taskkill /F /T /IM "PC Agent.exe"'
-  nsExec::ExecToLog 'taskkill /F /T /IM "pc-agent-backend.exe"'
+  ; 2) Force kill (name + path), phir lock ka intezar.
+  !insertmacro PC_AGENT_KILL_RUNNING
   Sleep 1500
-  ; 3) Retry: PyInstaller onefile ka bootloader child kabhi dair se
-  ;    band hota hai; doosri koshish file unlock pakka karti hai.
-  nsExec::ExecToLog 'taskkill /F /T /IM "pc-agent-backend.exe"'
-  nsExec::ExecToLog 'taskkill /F /T /IM "PC Agent.exe"'
-  Sleep 1000
+  ; 3) Purani exes raaste se hatao taake File extract kabhi lock
+  ;    par na rukay, process zinda reh bhi jaye to bhi.
+  !insertmacro PC_AGENT_MOVE_ASIDE "pc-agent-backend.exe" backend
+  !insertmacro PC_AGENT_MOVE_ASIDE "PC Agent.exe" mainapp
+  Sleep 500
 !macroend
 
-!macro NSIS_HOOK_PREINSTALL
-  !insertmacro PC_AGENT_STOP_RUNNING
+!macro NSIS_HOOK_POSTINSTALL
+  ; Rename ki hui purani exes saaf karo; ab bhi lock hon to Windows
+  ; reboot par hata dega. Nayi files ko haath nahi lagta.
+  Delete /REBOOTOK "$INSTDIR\pc-agent-backend.exe.old"
+  Delete /REBOOTOK "$INSTDIR\PC Agent.exe.old"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro PC_AGENT_STOP_RUNNING
+  DetailPrint "Closing running PC Agent..."
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Process -Name 'PC Agent' -ErrorAction SilentlyContinue | ForEach-Object { [void]$$_.CloseMainWindow() }"`
+  Sleep 2000
+  !insertmacro PC_AGENT_KILL_RUNNING
+  Sleep 1500
+  !insertmacro PC_AGENT_KILL_RUNNING
+  Sleep 1000
 !macroend

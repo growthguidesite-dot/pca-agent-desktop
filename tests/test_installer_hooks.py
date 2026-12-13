@@ -50,8 +50,9 @@ class InstallerHooksTest(unittest.TestCase):
 
     def test_preinstall_and_preuninstall_hooks_exist(self):
         self.assertIn("!macro NSIS_HOOK_PREINSTALL", self.hooks)
+        self.assertIn("!macro NSIS_HOOK_POSTINSTALL", self.hooks)
         self.assertIn("!macro NSIS_HOOK_PREUNINSTALL", self.hooks)
-        self.assertIn("!insertmacro PC_AGENT_STOP_RUNNING", self.hooks)
+        self.assertIn("!insertmacro PC_AGENT_KILL_RUNNING", self.hooks)
 
     def test_only_pc_agent_processes_are_killed(self):
         killed = re.findall(r'taskkill /F /T /IM "([^"]+)"', self.hooks)
@@ -59,19 +60,38 @@ class InstallerHooksTest(unittest.TestCase):
         self.assertEqual(set(killed), {"PC Agent.exe", "pc-agent-backend.exe"})
 
     def test_graceful_close_before_force_and_retry_with_wait(self):
-        graceful = self.hooks.index("CloseMainWindow")
-        force = self.hooks.index('taskkill /F /T /IM "PC Agent.exe"')
+        pre = self.hooks[self.hooks.index("!macro NSIS_HOOK_PREINSTALL"):]
+        graceful = pre.index("CloseMainWindow")
+        force = pre.index("!insertmacro PC_AGENT_KILL_RUNNING")
         self.assertLess(graceful, force)
-        # Retry: backend force-kill kam az kam do dafa, intezar ke saath.
-        self.assertGreaterEqual(
-            self.hooks.count('taskkill /F /T /IM "pc-agent-backend.exe"'), 2
-        )
         self.assertIn("Sleep", self.hooks)
 
+    def test_kill_by_path_and_rename_fallback(self):
+        # v0.2.4 mein sirf taskkill kaafi nahi nikla: ab path se kill
+        # aur chalti exe ko rename karke raaste se hatana lazmi hai.
+        self.assertIn("ExecutablePath.StartsWith('$INSTDIR\\'", self.hooks)
+        self.assertIn(
+            '!insertmacro PC_AGENT_MOVE_ASIDE "pc-agent-backend.exe" backend',
+            self.hooks,
+        )
+        self.assertIn(
+            '!insertmacro PC_AGENT_MOVE_ASIDE "PC Agent.exe" mainapp',
+            self.hooks,
+        )
+        self.assertIn('Rename "$INSTDIR\\${FILE}" "$INSTDIR\\${FILE}.old"', self.hooks)
+        # Rename fail ho to kill + intezar + retry loop.
+        self.assertIn("IntCmp $PcAgentTry 15", self.hooks)
+        # POSTINSTALL .old saaf karta hai, reboot fallback sameet.
+        self.assertIn('Delete /REBOOTOK "$INSTDIR\\pc-agent-backend.exe.old"', self.hooks)
+        self.assertIn('Delete /REBOOTOK "$INSTDIR\\PC Agent.exe.old"', self.hooks)
+
     def test_user_data_is_never_deleted(self):
-        self.assertNotIn("APPDATA", self.hooks.replace("%APPDATA%\\PC Agent", ""))
+        self.assertNotIn("APPDATA", self.hooks)
         self.assertNotIn("RMDir", self.hooks)
-        self.assertNotIn("Delete ", self.hooks)
+        # Delete sirf .old rename-shuda exes par, kabhi asal data par nahi.
+        for line in self.hooks.splitlines():
+            if "Delete " in line:
+                self.assertIn(".old", line)
 
     def test_update_downloads_then_stops_backend_then_installs(self):
         start = self.lib.index("async fn install_update")

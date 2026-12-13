@@ -973,6 +973,33 @@ mod remote_ui {
 pub fn run() {
     let token = random_token();
     tauri::Builder::default()
+        // Call "permission denied" defect: WebView2 bina
+        // PermissionRequested handler ke getUserMedia ko khamoshi se
+        // deny kar deta hai, Windows mic privacy on ho tab bhi.
+        // Sirf apni main window, sirf apne origins (bundled
+        // tauri.localhost / signed remote pcui.localhost), sirf
+        // microphone allow hai. Camera/location waghera Default,
+        // yani WebView2 ka apna rawaiya. Windows privacy setting
+        // phir bhi asal darwaza hai: woh band ho to mic nahi milega
+        // aur UI Roman Urdu rehnumai dikhayegi.
+        .on_permission_request(|webview, kind| {
+            use tauri::webview::{PermissionKind, PermissionResponse};
+            let own_origin = webview.url().map(|url| {
+                matches!(url.scheme(), "tauri" | "pcui")
+                    || matches!(
+                        url.host_str(),
+                        Some("tauri.localhost") | Some("pcui.localhost")
+                    )
+            }).unwrap_or(false);
+            if webview.label() == "main"
+                && own_origin
+                && matches!(kind, PermissionKind::Microphone)
+            {
+                PermissionResponse::Allow
+            } else {
+                PermissionResponse::Default
+            }
+        })
         .manage(BridgeState {
             child: Mutex::new(None),
             info: Mutex::new(BridgeInfo {

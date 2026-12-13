@@ -34,6 +34,32 @@
     if (b && b.setAgentState) b.setAgentState(state);
   }
   function setDiag(s) { diagEl.textContent = s; }
+  /* Permission denied defect: pehle catch raw English err.message
+     ("Permission denied") dikhata tha, wajah samajh nahi ati thi.
+     Asal wajah WebView2 mic permission thi (Rust handler ab lag
+     gaya hai); phir bhi Windows privacy band ho to ye saaf Roman
+     Urdu rehnumai milegi. Token/auth masla is se alag rakha hai. */
+  function callErrorMessage(err, stage) {
+    var name = String((err && err.name) || "");
+    var raw = String((err && err.message) || err || "");
+    if (stage === "mic" && (name === "NotAllowedError" ||
+        name === "SecurityError" || /permission denied/i.test(raw)))
+      return "Mic ki permission band hai yaar, is liye call start nahi hui. " +
+        "Windows Settings kholo, Privacy & security, phir Microphone: " +
+        "Microphone access ON karo aur Let desktop apps access your microphone bhi ON karo. " +
+        "Phir yahan Dobara try karo dabao. Ye token ka masla nahi hai.";
+    if (stage === "mic" && name === "NotFoundError")
+      return "Mic nahi mila yaar. Headset ya mic laga kar Windows sound settings mein default input check karo, phir Dobara try karo.";
+    if (stage === "mic" && (name === "NotReadableError" || name === "AbortError"))
+      return "Mic kisi aur app mein busy lag raha hai yaar. Doosri call ya recording band karke Dobara try karo.";
+    if (stage === "token" && /401|403|pair|owner token|Worker URL/i.test(raw))
+      return "Call ka token nahi mila yaar, ye mic ki permission nahi hai. " +
+        "Settings mein Worker URL aur owner token check karo, phir Dobara try karo. Asal wajah: " + raw;
+    if (stage === "token")
+      return "Call ka token nahi mila yaar, ye mic ki permission nahi hai. " +
+        "Internet aur Worker check karke Dobara try karo. Asal wajah: " + raw;
+    return raw || "Call start nahi hui, Dobara try karo.";
+  }
   function addLog(text, me) {
     var d = document.createElement("div");
     if (me) d.className = "me";
@@ -250,6 +276,7 @@
     toggleBtn.disabled = true; voiceEl.disabled = true;
     setStatus("Token le raha hoon..."); setDiag("");
     var t0 = performance.now();
+    var stage = "token";
     try {
       var data = await bridge.api("/api/live/token", {
         method: "POST", body: JSON.stringify({}) });
@@ -258,8 +285,14 @@
       var tokenMs = Math.round(performance.now() - t0);
       if (data.mood && data.mood.instruction)
         moodInstruction = data.mood.instruction;
+      stage = "mic";
+      setStatus("Mic ki permission le raha hoon...");
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+        throw Object.assign(new Error("Permission denied"),
+          { name: "NotAllowedError" });
       micStream = await navigator.mediaDevices.getUserMedia({ audio: {
         echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      stage = "connect";
       playCtx = new (window.AudioContext || window.webkitAudioContext)();
       await playCtx.resume();
       var url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=" +
@@ -346,8 +379,9 @@
       };
     } catch (err) {
       setStatus("Call start nahi hui");
-      setDiag(String((err && err.message) || err));
+      setDiag(callErrorMessage(err, stage));
       cleanup();
+      toggleBtn.textContent = "Dobara try karo";
     }
   }
   function stop() {
