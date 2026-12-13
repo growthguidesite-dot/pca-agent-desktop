@@ -78,10 +78,13 @@ class OverlayWiringTest(unittest.TestCase):
 
     def test_gui_actions_cover_screen_use(self):
         for action in ("click", "type", "hotkey", "scroll", "click_text",
-                       "screenshot", "open_app", "focus_app"):
+                       "use_existing_app"):
             self.assertIn(action, control_overlay.GUI_ACTIONS)
-        # Approval walay kaam pass-through mein nahi: overlay band rahe.
-        for action in ("delete_file", "run_code", "write_file"):
+        # Sirf asal mouse/keyboard par patti: screenshot/screen parhna/
+        # app kholna casual hai, un par overlay kabhi nahi (Phase 1).
+        for action in ("delete_file", "run_code", "write_file",
+                       "screenshot", "screen_vision", "read_ui_list",
+                       "open_app", "focus_app", "open_vscode_folder"):
             self.assertNotIn(action, control_overlay.GUI_ACTIONS)
 
     def test_non_windows_is_noop(self):

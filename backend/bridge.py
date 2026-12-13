@@ -55,7 +55,11 @@ HOST = "127.0.0.1"
 # 0 = pick a free port (production sidecar). A fixed port is only for dev;
 # if it is busy we fall back to a free port and announce the real one.
 PORT = int(os.environ.get("PC_AGENT_BRIDGE_PORT", "0"))
-BRIDGE_TOKEN = os.environ.get("PC_AGENT_BRIDGE_TOKEN", "").strip()
+# Token env se nikaal kar rakho: os.environ mein reh jaye to har
+# child process (shell command, browser, khuli app) usay inherit
+# karke bridge drive kar sakta hai (audit Phase 0). Child env
+# scrub hands.child_env() mein bhi hai, ye doosri teh hai.
+BRIDGE_TOKEN = os.environ.pop("PC_AGENT_BRIDGE_TOKEN", "").strip()
 MAX_BODY_BYTES = 262_144
 MAX_COMMAND_CHARS = 4_000
 ALLOWED_ORIGINS = {"tauri://localhost", "http://tauri.localhost",
@@ -94,7 +98,15 @@ def _rate_ok(bucket):
 
 # ---------------------------------------------------------------- jobs
 _jobs = {}
-_jobs_lock = threading.Lock()
+_jobs_lock = threading.RLock()
+# Canonical idempotency (Phase 0/1 glue): desktop har nayi baat ke
+# saath idempotency_key bhejta hai (pc-chat:<uuid> chat se,
+# call-tool:<fc.id> call tool se). Wohi key dobara submit ho to
+# wohi purana job wapas milta hai, kaam dobara nahi chalta; naya
+# key ke saath wohi baat legit repeat hai aur chalegi. Registry
+# hadd ke andar hai: purane mukammal job pehle nikalte hain.
+_jobs_by_idempotency = {}
+_IDEMPOTENCY_LIMIT = 200
 _job_seq = [0]
 _run_lock = threading.Lock()          # commands run one by one, never parallel
 _remote_code = {"code": None, "expires_at": None}
@@ -103,7 +115,54 @@ _live = {"connected": False, "last_event_at": None, "last_error": None}
 _queue_wake = threading.Event()
 
 
-def _new_job(command, source="laptop", queue_id=None):
+def _clean_idempotency_key(value):
+    """Desktop idempotency_key saaf karo; na-qabil-e-istemal ho to None.
+
+    Key history ref ka hissa banti hai ("<key>:user"/"<key>:agent"),
+    is liye whitespace/control aur hadd se lambi key qabool nahi.
+    Ghalat key par command rukta nahi, bas canonical pehchan nahi
+    banti aur purana job-uid ref istemal hota hai.
+    """
+    if not isinstance(value, str):
+        return None
+    key = value.strip()
+    if not key or len(key) > 110:
+        return None
+    if any(c.isspace() or ord(c) < 32 for c in key):
+        return None
+    return key
+
+
+def _canonical_ref(key, role):
+    if not key:
+        return None
+    return "%s:%s" % (key, "agent" if role == "agent" else "user")
+
+
+def _job_history_ref(job, role):
+    """Job ki user/agent history pehchan, har source par ek hi.
+
+    Idempotency key ho to ref usi se banta hai taake desktop local
+    history, Worker conversation row aur desktop UI ki activity
+    pehchan teeno mil jayein (cross-source duplicate yahin band
+    hota hai). Phone queue par user ref queue wala hai (Worker ne
+    wohi save kiya tha); warna job uid wala purana ref.
+    """
+    key = _clean_idempotency_key(job.get("idempotency_key"))
+    if key:
+        return _canonical_ref(key, role)
+    if role != "agent" and job.get("queue_id") is not None:
+        return "queue:%s:user" % job["queue_id"]
+    return "job:%s:%s" % (job.get("uid", job.get("id")),
+                          "agent" if role == "agent" else "user")
+
+
+def _job_kind(job):
+    return "call" if job.get("kind") == "call" else "chat"
+
+
+def _new_job(command, source="laptop", queue_id=None,
+             idempotency_key=None, kind=None):
     with _jobs_lock:
         _job_seq[0] += 1
         job_id = "job-%d" % _job_seq[0]
@@ -114,6 +173,10 @@ def _new_job(command, source="laptop", queue_id=None):
             "uid": "%d-%d" % (int(time.time() * 1000), _job_seq[0]),
             "command": command, "source": source,
             "queue_id": queue_id, "status": "queued", "events": [],
+            "idempotency_key": _clean_idempotency_key(idempotency_key),
+            "kind": ("call" if kind == "call" or source == "call" or
+                     str(idempotency_key or "").startswith("call-tool:")
+                     else "chat"),
             "answer": None, "error": None, "quota": None,
             "approval": None, "timings": {},            # {"question": str} while waiting
             "_approval_event": threading.Event(),
@@ -127,6 +190,35 @@ def _new_job(command, source="laptop", queue_id=None):
         for old in finished[:-50]:
             _jobs.pop(old["id"], None)
         return job
+
+
+def _submit_job(command, source="laptop", idempotency_key=None,
+                kind=None):
+    """Command submit, canonical idempotency ke saath.
+
+    Returns (job, created). Wohi key dobara aaye (double submit,
+    retry, wohi tool call) to purana job hi wapas milta hai aur
+    created False hota hai — caller naya thread nahi chalata, is
+    liye kaam dobara nahi hota. Naya key = legit repeat, chalega.
+    Check aur register ek hi lock mein hai taake do barabar submit
+    ek saath aayein to bhi ek hi job bane.
+    """
+    key = _clean_idempotency_key(idempotency_key)
+    with _jobs_lock:
+        if key and key in _jobs_by_idempotency:
+            return _jobs_by_idempotency[key], False
+        job = _new_job(command, source=source,
+                       idempotency_key=key, kind=kind)
+        if key:
+            _jobs_by_idempotency[key] = job
+            while len(_jobs_by_idempotency) > _IDEMPOTENCY_LIMIT:
+                old = next((k for k, j in _jobs_by_idempotency.items()
+                            if j["status"] in ("done", "failed",
+                                               "stopped")), None)
+                if old is None:
+                    break  # sab chal rahe hain, koi pehchan na girao
+                del _jobs_by_idempotency[old]
+        return job, True
 
 
 def _event(job, kind, text):
@@ -151,7 +243,9 @@ def _push_history_entry(entry):
         reply = pc_agent._req("POST", "/conversation", {
             "role": entry.get("role"), "source": entry.get("source"),
             "kind": entry.get("kind"), "text": entry.get("text"),
-            "ref": entry.get("ref")}, timeout=5)
+            "ref": entry.get("ref"),
+            "canonical_id": entry.get("canonical_id") or entry.get("ref")},
+            timeout=5)
         if isinstance(reply, dict) and reply.get("ok") and reply.get("saved"):
             features.mark_history_synced(entry.get("ref"), reply.get("id"))
             return reply
@@ -185,7 +279,8 @@ def _flush_history_outbox(limit=50):
     return sent
 
 
-def _record_history(role, text, source="pc", kind="chat", ref=None):
+def _record_history(role, text, source="pc", kind="chat", ref=None,
+                    idempotency_key=None):
     """Guftagu pehle local cache/outbox mein, phir foran DATABASE mein.
 
     History likhna kabhi asal kaam na rokay, is liye har ghalti yahin
@@ -194,15 +289,18 @@ def _record_history(role, text, source="pc", kind="chat", ref=None):
     kyunke cache mein hi save nahi hota).
     """
     try:
-        ref = ref or "pc:%d:%s" % (int(time.time() * 1000),
-                                   "agent" if role == "agent" else "user")
+        ref = ref or _canonical_ref(
+            _clean_idempotency_key(idempotency_key), role) or \
+            "pc:%d:%s" % (int(time.time() * 1000),
+                          "agent" if role == "agent" else "user")
         entry = features.append_history(role, text, source=source,
-                                        kind=kind, ref=ref)
+                                        kind=kind, ref=ref,
+                                        canonical_id=ref)
         item = entry or {"role": "agent" if role == "agent" else "user",
                          "source": "phone" if source == "phone" else "pc",
                          "kind": "call" if kind == "call" else "chat",
                          "text": str(text or "").strip()[:4000],
-                         "ref": ref}
+                         "ref": ref, "canonical_id": ref}
         if item["text"] and not features.looks_secret(item["text"]):
             _push_history_entry(item)
         return entry
@@ -253,10 +351,60 @@ def _awareness_state():
     return state
 
 
-def _queue_update(queue_id, status, task_id=None):
+_APPROVAL_SECRET_SUBS = (
+    # URL ke andar wala password: https://user:pass@host
+    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s]+@"),
+     r"\1[REDACTED]@"),
+    # password=... / token: ... / api_key=... wali shakal
+    (re.compile(r"(?i)\b(password|passwd|pwd|passcode|token|secret|"
+                r"api[_-]?key|access[_-]?key|otp|cvv)"
+                r"(\s*[:=]\s*)[\"']?[^\s\"']+"),
+     r"\1\2[REDACTED]"),
+    # --password value / -token value wali shakal
+    (re.compile(r"(?i)(--?(?:password|passwd|pwd|token|secret|"
+                r"api[-_]?key|otp|cvv)\s+)[\"']?[^\s\"']+"),
+     r"\1[REDACTED]"),
+    (re.compile(r"(?i)\b(Basic\s+)[A-Za-z0-9+/=]{8,}"),
+     r"\1[REDACTED]"),
+    # Mashhoor key shakalain, chahe label saath na bhi ho
+    (re.compile(r"\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{12,}|"
+                r"gh[pousr]_[A-Za-z0-9]{12,}|"
+                r"github_pat_[A-Za-z0-9_]{12,}|"
+                r"xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|"
+                r"AIza[0-9A-Za-z_-]{10,}|gsk_[A-Za-z0-9_-]{8,})\b"),
+     "[REDACTED]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\."
+                r"[A-Za-z0-9_-]{4,}\b"), "[REDACTED]"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "[REDACTED]"),
+)
+
+
+def _redact_approval_question(question, fallback=""):
+    """Phone approval ke liye asal sensitive step, secret chhupa kar.
+
+    Worker approval_question ke baghair phone Approve fail-closed
+    409 kar deta hai, is liye har awaiting_approval update mein ye
+    lazmi jata hai. Asal command/step text rehta hai (owner andha
+    approve na kare), sirf secret valuein [REDACTED] hoti hain.
+    Worker 600 harf par kaat-ta hai, yahan bhi wohi hadd hai.
+    """
+    text = str(question or "").strip() or str(fallback or "").strip()
+    text = settings_store.redact_secrets(text)
+    for pattern, replacement in _APPROVAL_SECRET_SUBS:
+        text = pattern.sub(replacement, text)
+    return text[:600]
+
+
+def _queue_update(queue_id, status, task_id=None,
+                  approval_question=None):
     body = {"queue_id": queue_id, "status": status}
     if task_id:
         body["task_id"] = task_id
+    if status == "awaiting_approval":
+        # Har approval round mein asal step phone tak lazmi: tafseel
+        # na ho to Worker phone Approve 409 se rok deta hai.
+        body["approval_question"] = _redact_approval_question(
+            approval_question)
     return pc_agent._req("POST", "/queue/update", body)
 
 
@@ -282,12 +430,21 @@ def _make_approval_callback(job):
         # this question is actually being asked.
         job["_approval_event"].clear()
         job["_approval_value"] = None
-        job["approval"] = {"question": str(question)}
+        question_text = str(question or "").strip() or (
+            "Sensitive step approval chahiye. Asal command: %s"
+            % job.get("command", ""))
+        job["approval"] = {"question": question_text}
         job["status"] = "awaiting_approval"
-        _event(job, "approval", question)
+        _event(job, "approval", question_text)
         if job["queue_id"] is not None:
             try:
-                _queue_update(job["queue_id"], "awaiting_approval")
+                reply = _queue_update(
+                    job["queue_id"], "awaiting_approval",
+                    approval_question=question_text)
+                if isinstance(reply, dict) and not reply.get("ok", True):
+                    _event(job, "step",
+                           "Phone approval signal failed: %s"
+                           % reply.get("error", "worker ne mana kiya"))
             except Exception as exc:  # phone YES/NO just will not show
                 _event(job, "step", "Phone approval signal failed: %s" % exc)
         deadline = time.time() + 600
@@ -510,7 +667,9 @@ def _upload_screenshot_to_phone(path):
 def _record_job_answer(job):
     if job.get("answer"):
         _record_history("agent", job["answer"], source=_job_source(job),
-                        ref="job:%s:agent" % job.get("uid", job["id"]))
+                        kind=_job_kind(job),
+                        ref=_job_history_ref(job, "agent"),
+                        idempotency_key=job.get("idempotency_key"))
 
 
 # SCREEN VISION + VERIFY LOOP (hybrid) ------------------------------
@@ -728,11 +887,12 @@ def _run_job(job):
         "user",
         "Phone se screen manga" if job["command"].strip() == SCREEN_COMMAND
         else job["command"],
-        source=_job_source(job),
-        # Phone wala message DB mein queue ref se pehle hi hai; wohi
-        # ref rakho taake duplicate na bane.
-        ref=("queue:%s:user" % job["queue_id"]) if job.get("queue_id")
-        else "job:%s:user" % job.get("uid", job["id"]))
+        source=_job_source(job), kind=_job_kind(job),
+        # Canonical ref: idempotency key ho to "<key>:user", phone
+        # queue par queue wala ref (DB mein wohi pehle se hai), warna
+        # job uid. Worker ko bhi yehi ref jata hai, duplicate band.
+        ref=_job_history_ref(job, "user"),
+        idempotency_key=job.get("idempotency_key"))
     with _run_lock:  # sequential: one command at a time
         if job["_stop_event"].is_set():
             job["status"] = "stopped"
@@ -764,6 +924,10 @@ def _run_job(job):
                     "POST", "/command",
                     {"command": effective, "source": job["source"],
                      "queue_id": job["queue_id"],
+                     "idempotency_key": job.get("idempotency_key"),
+                     "kind": _job_kind(job),
+                     "history_ref": _job_history_ref(job, "user"),
+                     "agent_history_ref": _job_history_ref(job, "agent"),
                      "state": _awareness_state()})
                 task_id = reply.get("task_id"); job["timings"].update(reply.get("timings") or {}); job["timings"]["brain_done_at"] = int(time.time()*1000)
                 job["quota"] = reply.get("quota")
@@ -865,7 +1029,9 @@ def _run_job(job):
                         # kabhi na jaye, conversation sync bhi yehi hai.
                         "reply": job.get("answer") or answer,
                         "agent_history_ref":
-                            "job:%s:agent" % job.get("uid", job["id"]),
+                            _job_history_ref(job, "agent"),
+                        "idempotency_key": job.get("idempotency_key"),
+                        "kind": _job_kind(job),
                         "timings": job["timings"],
                         "attachments": attachments})
                 except Exception:
@@ -1563,6 +1729,14 @@ class Handler(BaseHTTPRequestHandler):
                     features.merge_history(reply.get("messages"))
                 except Exception:
                     pass
+                # Purana Worker canonical_id na de to ref hi canonical
+                # hai; UI ki pehchan dono shakal mein ek rehti hai.
+                if isinstance(reply, dict) and isinstance(
+                        reply.get("messages"), list):
+                    for msg in reply["messages"]:
+                        if isinstance(msg, dict) and not msg.get(
+                                "canonical_id") and msg.get("ref"):
+                            msg["canonical_id"] = msg["ref"]
                 return self._send(reply)
             if path == "/api/quota":
                 return self._send(pc_agent._req("GET", "/quota"))
@@ -1658,10 +1832,19 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send({"ok": False, "error": "command is required"}, 400)
                 if len(command) > MAX_COMMAND_CHARS:
                     return self._send({"ok": False, "error": "command is too long"}, 400)
-                job = _new_job(command, source="laptop")
-                threading.Thread(target=_run_job, args=(job,),
-                                 daemon=True).start()
-                return self._send({"ok": True, "job": _public_job(job)})
+                source = ("call" if body.get("source") == "call"
+                          else "laptop")
+                job, created = _submit_job(
+                    command, source=source,
+                    idempotency_key=body.get("idempotency_key"),
+                    kind=body.get("kind"))
+                if created:
+                    threading.Thread(target=_run_job, args=(job,),
+                                     daemon=True).start()
+                return self._send({
+                    "ok": True, "job": _public_job(job),
+                    "duplicate": not created,
+                    "idempotency_key": job.get("idempotency_key")})
             if path.startswith("/api/jobs/") and path.endswith("/approve"):
                 job = _jobs.get(path.split("/")[3])
                 if not job:
@@ -1740,9 +1923,22 @@ class Handler(BaseHTTPRequestHandler):
                 # par bhi wohi guftagu dikhe. Ref dono jagah ek hi, is
                 # liye sync merge par duplicate nahi banta. Secret
                 # filter local bhi hai aur Worker par bhi.
-                ref = body.get("ref") or "call:%d:%s" % (
-                    int(time.time() * 1000),
-                    "agent" if body.get("role") == "agent" else "user")
+                role = "agent" if body.get("role") == "agent" else "user"
+                ref = body.get("ref") or body.get("canonical_id")
+                if not (isinstance(ref, str) and ref.strip()
+                        and len(ref.strip()) <= 120
+                        and not any(c.isspace() for c in ref.strip())):
+                    ref = _canonical_ref(_clean_idempotency_key(
+                        body.get("idempotency_key")), role)
+                    # Call transcript ki key pehle se role wali hoti
+                    # hai (call:<uuid>:user); wohi ref hai, dohra
+                    # suffix kabhi na lage.
+                    raw_key = _clean_idempotency_key(
+                        body.get("idempotency_key"))
+                    if raw_key and raw_key.endswith((":" + role,)):
+                        ref = raw_key
+                ref = ref or "call:%d:%s" % (
+                    int(time.time() * 1000), role)
                 # _record_history cache + database dono karta hai;
                 # server band ho to outbox se baad mein chala jayega.
                 entry = _record_history(
@@ -1752,7 +1948,10 @@ class Handler(BaseHTTPRequestHandler):
                             if e.get("ref") == ref), None)
                 saved = bool(row and row.get("synced"))
                 return self._send({"ok": True, "saved": saved,
-                                   "queued": not saved, "ref": ref})
+                                   "queued": not saved, "ref": ref,
+                                   "canonical_id": ref,
+                                   "idempotency_key":
+                                       body.get("idempotency_key")})
             if path == "/api/remote/pair":
                 reply = pc_agent._req("POST", "/remote/pair", {})
                 _remote_code["code"] = reply.get("code")

@@ -35,7 +35,7 @@ class OpenAppUrlTests(unittest.TestCase):
     def test_chrome_url_launch(self):
         launched = []
         out = hands.open_app("Chrome", url="https://www.youtube.com",
-                             _windows=[], _popen=launched.append)
+                             _windows=[], _popen=lambda a, **kw: launched.append(a))
         self.assertTrue(out["ok"])
         self.assertEqual(out["url"], "https://www.youtube.com")
         self.assertIn("https://www.youtube.com", launched[0])
@@ -52,7 +52,7 @@ class OpenAppUrlTests(unittest.TestCase):
     def test_bad_url_rejected(self):
         with self.assertRaises(Exception):
             hands.open_app("Chrome", url="file:///etc/passwd",
-                           _windows=[], _popen=lambda a: None)
+                           _windows=[], _popen=lambda a, **kw: None)
 
 
 class ResultSummaryTests(unittest.TestCase):
@@ -106,9 +106,32 @@ class ControlOverlayTests(unittest.TestCase):
     def test_open_not_verified_is_honest_fail(self):
         with mock.patch.object(hands, "_verify_opened", return_value=False):
             out = hands.open_app("Chrome", _windows=[],
-                                 _popen=lambda a: None)
+                                 _popen=lambda a, **kw: None)
         self.assertFalse(out["ok"])
         self.assertIn("nazar nahi aayi", out["error"])
+
+
+class MicPermissionTests(unittest.TestCase):
+    def test_webview2_mic_handler_own_origin_only(self):
+        rust = (ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("on_permission_request", rust)
+        self.assertIn("PermissionKind::Microphone", rust)
+        self.assertIn("tauri.localhost", rust)
+        self.assertIn("pcui.localhost", rust)
+        self.assertIn('webview.label() == "main"', rust)
+        self.assertNotIn("PermissionKind::Camera => PermissionResponse::Allow", rust)
+        cargo = (ROOT / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
+        self.assertIn('version = "2.12"', cargo)
+
+    def test_mic_error_roman_urdu_not_raw(self):
+        js = (ROOT / "src" / "live-call.js").read_text(encoding="utf-8")
+        self.assertIn("callErrorMessage", js)
+        self.assertIn("NotAllowedError", js)
+        self.assertIn("Privacy & security", js)
+        self.assertIn("Let desktop apps access your microphone", js)
+        self.assertIn("ye mic ki permission nahi hai", js)
+        self.assertIn("Dobara try karo", js)
+        self.assertNotIn('setDiag(String((err && err.message) || err));', js)
 
 
 if __name__ == "__main__":

@@ -43,15 +43,17 @@ def screen_understand(items=None, query=""):
             "fields": fields[:50], "errors": errors[:20], "matches": matches[:20],
             "summary": f"{len(items)} screen items, {len(buttons)} buttons, {len(fields)} fields, {len(errors)} possible errors."}
 
-def click_text(text):
-    found = screen_understand(query=text)["matches"]
-    if not found: return {"ok": False, "error": f"Screen par '{text}' naam ka item nahi mila, is liye click nahi hua."}
-    # Exact naam pehle: "Send" dhoondte hue "Send feedback" na dab jaye.
-    exact = [i for i in found
-             if str(i.get("name", "")).strip().lower()
-             == str(text).strip().lower()]
-    item = (exact or found)[0]
-    import hands; return hands.click(item["x"], item["y"]) | {"clicked": item}
+def click_text(text, _items=None, _click=None):
+    import hands
+    items = _items
+    if items is None:
+        items = hands.read_ui_list().get("items", [])
+    # Exact / word-boundary match hi chalega, substring kabhi nahi:
+    # "Sen" maangne par "Send" wala button nahi dabega (audit
+    # Phase 0 — partial label sensitive gate se bhi bach jata tha).
+    item = hands.find_label_match(items, text)
+    if not item: return {"ok": False, "error": f"Screen par '{text}' naam ka item nahi mila, is liye click nahi hua."}
+    return (_click or hands.click)(item["x"], item["y"]) | {"clicked": item}
 
 # 2 resume ---------------------------------------------------------------
 def save_checkpoint(command, steps, done_count, task_id=None):
@@ -130,33 +132,43 @@ def _write_history(entries):
                    encoding="utf-8")
     os.replace(tmp, HISTORY)  # atomic: aadhi file kabhi na likhi jaye
 
-def _history_key(entry):
-    return (str(entry.get("role") or ""), str(entry.get("source") or ""),
-            str(entry.get("kind") or ""),
-            " ".join(str(entry.get("text") or "").split()).lower())
-
 def _is_duplicate(entries, entry):
-    ref = entry.get("ref")
+    """Duplicate sirf canonical pehchan se, text/waqt se kabhi nahi.
+
+    Pehle wohi text 600s ke andar dobara aaye to duplicate maan
+    liya jata tha: cross-source copy (alag source/kind) phir bhi
+    pakdi nahi jati thi aur legit repeat (naya idempotency key,
+    wohi baat dobara) dab jata tha. Ab pehchan ref/canonical_id
+    hai — backend aur Worker dono "<key>:user"/"<key>:agent" ref
+    istemal karte hain, is liye wohi message har source se ek hi
+    rehta hai aur naya key wala repeat nayi entry banta hai.
+    Server row id (server_id) bhi ek pehchan hai.
+    """
+    identities = {entry.get("ref"), entry.get("canonical_id")} - {None, ""}
+    server_id = entry.get("server_id")
     for old in entries:
-        if ref and old.get("ref") == ref:
+        old_ids = {old.get("ref"), old.get("canonical_id")} - {None, ""}
+        if identities & old_ids:
             return True
-        # Server sync wali copy ka ref alag hota hai (task_id:user) aur
-        # local copy ka job:... is liye wohi baat qareebi waqt mein
-        # dobara aye to duplicate maano, purani dohrai hui baat nahi.
-        if _history_key(old) == _history_key(entry) and abs(
-                float(old.get("ts") or 0) - float(entry.get("ts") or 0)) < 600:
+        if server_id and old.get("server_id") == server_id:
             return True
     return False
 
-def append_history(role, text, source="pc", kind="chat", ref=None, ts=None, synced=False, server_id=None):
+def append_history(role, text, source="pc", kind="chat", ref=None, ts=None, synced=False, server_id=None, canonical_id=None):
     """Ek entry history mein. Secret/khaali/duplicate ho to None."""
     text = str(text or "").strip()[:4000]
     if not text or looks_secret(text):
         return None
+    ref = ref or canonical_id
     entry = {"role": "agent" if role == "agent" else "user",
              "source": "phone" if source == "phone" else "pc",
              "kind": "call" if kind == "call" else "chat",
              "text": text, "ref": str(ref)[:120] if ref else None,
+             # canonical_id role-specific ref hi hai ("<key>:user" /
+             # "<key>:agent"): bare key dono rows par ho to UI dedupe
+             # jawab ko user wali baat ka duplicate samajh lega.
+             "canonical_id": (str(canonical_id or ref)[:120]
+                              if (canonical_id or ref) else None),
              "synced": bool(synced),
              "server_id": int(server_id) if server_id else None,
              "ts": float(ts) if ts else time.time()}
@@ -190,20 +202,31 @@ def merge_history(server_messages):
                         timezone.utc).timestamp()
             except Exception:
                 ts = None
-        ref = msg.get("ref") or (
+        ref = msg.get("canonical_id") or msg.get("ref") or (
             "server:%s" % msg["id"] if msg.get("id") is not None else None)
         if ts and ts <= history_cleared_at():
             continue  # clear ke baad purani DB copy wapas na aye
+        # Wohi canonical pehchan local pehle se hai to ye server copy
+        # usi entry ki tasdeeq hai: synced nishan lagao, nayi entry
+        # kabhi na banao (cross-source duplicate yahin band hai).
+        if ref and any(ref in (e.get("ref"), e.get("canonical_id"))
+                       for e in load_history()):
+            mark_history_synced(ref, msg.get("id"))
+            continue
         if append_history(msg.get("role"), msg.get("text"),
                           source=msg.get("source"), kind=msg.get("kind"),
                           ref=ref, ts=ts, synced=True,
-                          server_id=msg.get("id")):
+                          server_id=msg.get("id"), canonical_id=ref):
             added += 1
     return added
 
 def load_history(limit=HISTORY_LIMIT):
     with _history_lock:
         entries = _read_history()
+    for entry in entries:
+        # Purani entries mein canonical_id nahi tha; ref hi canonical hai.
+        if not entry.get("canonical_id") and entry.get("ref"):
+            entry["canonical_id"] = entry["ref"]
     entries.sort(key=lambda e: float(e.get("ts") or 0))
     return entries[-max(1, min(int(limit or HISTORY_LIMIT), HISTORY_LIMIT)):]
 
@@ -330,36 +353,79 @@ def browser_task(spec):
         page.goto(url, timeout=30000)
         hands.validate_browse_url(page.url)  # redirect target re-checked
         result={"ok":True,"url":page.url,"title":page.title()}
-        if action=="click" and spec.get("text"): page.get_by_text(spec["text"]).first.click(timeout=10000)
+        if action=="click" and spec.get("text"): page.get_by_text(spec["text"], exact=True).first.click(timeout=10000)
         if action=="fill":
             for label,value in (spec.get("fields") or {}).items():
-                page.get_by_label(label).fill(str(value))
-            if spec.get("submit_text"): page.get_by_text(spec["submit_text"]).first.click(timeout=10000)
+                page.get_by_label(label, exact=True).fill(str(value))
+            if spec.get("submit_text"): page.get_by_text(spec["submit_text"], exact=True).first.click(timeout=10000)
         result["text"]=page.inner_text("body")[:8000]
         result["links"]=page.eval_on_selector_all("a", "els=>els.slice(0,50).map(a=>({text:a.innerText,href:a.href}))")
         ctx.close(); return result
 
 # 5 code project ---------------------------------------------------------
-def code_project(spec):
+def code_project_files(spec):
+    """Spec se file naam ki list (approval gate ke liye, likhe baghair)."""
+    if isinstance(spec, str):
+        try: spec = json.loads(spec)
+        except Exception: return []
+    if not isinstance(spec, dict): return []
+    files = spec.get("files")
+    return [str(k) for k in files] if isinstance(files, dict) else []
+
+def code_project(spec, allow_executable=False):
     if isinstance(spec,str): spec=json.loads(spec)
+    if not isinstance(spec, dict) or not spec.get("path"):
+        raise ValueError("Project ka path chahiye.")
     import hands
-    root=Path(hands._guarded_path(str(Path(spec["path"]).expanduser()) + "/.pc-agent-project"))
-    root=root.parent; root.mkdir(parents=True,exist_ok=True)
-    if len(spec.get("files") or {}) > 200: raise ValueError("Too many files in one project step.")
+    raw = str(spec["path"]).strip()
+    # Relative root ghar se resolve hoga (_guarded_path), cwd se nahi.
+    if not raw.startswith("\\\\"):
+        raw = raw.replace("\\", "/")
+    root=Path(hands._guarded_path(raw + "/.pc-agent-project")).parent
+    files = spec.get("files") or {}
+    if not isinstance(files, dict): raise ValueError("Project files samajh nahi aayein.")
+    if len(files) > 200: raise ValueError("Too many files in one project step.")
+    # Pehle SAARI files validate karo, phir likho: executable/script
+    # file approval ke baghair kabhi nahi (create_file wala hi usool;
+    # pehle code_project se .bat/.ps1 baghair approval ban jati thi),
+    # aur har file guarded path se guzregi taake project ke andar
+    # .ssh/.env jaisi mehfooz jagah bhi na likhi jaye. Ek bhi file
+    # rukay to koi file nahi likhti (aadha project nahi).
+    planned=[]
+    for rel,content in files.items():
+        rel_text = str(rel).replace("\\", "/").strip("/")
+        if not rel_text or rel_text in (".", ".."):
+            raise ValueError("Project file ka naam saaf rakho.")
+        target=(root/rel_text).resolve()
+        if root.resolve() not in target.parents:
+            raise ValueError("File outside project.")
+        target=Path(hands._guarded_path(str(target)))
+        if hands.is_executable_path(rel_text) and not allow_executable:
+            raise ValueError(
+                "yaar '%s' chalane wali (executable/script) file hai, "
+                "ye approval ke baghair nahi likhta." % rel_text)
+        planned.append((target, str(content)))
+    root.mkdir(parents=True,exist_ok=True)
     written=[]
-    for rel,content in (spec.get("files") or {}).items():
-        target=(root/rel).resolve()
-        if root.resolve() not in target.parents and target!=root.resolve(): raise ValueError("File outside project.")
-        target.parent.mkdir(parents=True,exist_ok=True); target.write_text(str(content),encoding="utf-8"); written.append(str(target))
-    result={"ok":True,"path":str(root),"written":written}
+    for target,content in planned:
+        target.parent.mkdir(parents=True,exist_ok=True)
+        target.write_text(content,encoding="utf-8")
+        # Read-back verify: jo likha wohi disk par hai tab hi written.
+        if target.read_text(encoding="utf-8") != content:
+            raise ValueError("yaar '%s' likhi lekin wapas parhne par "
+                             "content alag mila." % target.name)
+        written.append(str(target))
+    result={"ok":True,"path":str(root),"written":written,"verified":True}
     if spec.get("open_vscode"):
-        import hands; result["vscode"]=hands.open_app("Visual Studio Code")
+        result["vscode"]=hands.open_app("Visual Studio Code")
     return result
 
 def run_tests(spec, stop_event=None):
     if isinstance(spec,str): spec={"command":spec}
-    cmd=spec.get("command") or "python -m pytest -q"; cwd=spec.get("path") or str(HOME)
+    cmd=spec.get("command") or "python -m pytest -q"
     import hands as _hands
+    # Relative cwd bhi ghar se, backend ke cwd se nahi.
+    cwd=_hands._normalised(spec.get("path")) if spec.get("path") else str(HOME)
     return _hands._run_shell(cmd, stop_event=stop_event, timeout=180, cwd=cwd)
 
 # 6 shortcuts ------------------------------------------------------------

@@ -263,39 +263,75 @@ __name(moodPublic, "moodPublic");
 // (SYSTEM_DB.conversation) save hotay hain taake PC desktop aur mobile
 // remote dono wohi guftagu source label (PC/Phone) ke saath dikhayein.
 // Secret wali line kabhi save nahi hoti (looksSecret filter).
+// CANONICAL IDEMPOTENCY (Phase 0/1 glue): desktop har nayi baat ke
+// saath idempotency_key bhejta hai (pc-chat:<uuid> / call-tool:<fc.id>).
+// History ref usi se banta hai: "<key>:user" aur "<key>:agent", aur
+// conversation rows mein wohi ref canonical_id ban kar wapas jata hai.
+// Isi pehchan se cross-source duplicate band hota hai; naya key ke
+// saath wohi baat legit repeat hai, text se kabhi nahi dabti.
+// canonical_id role-specific hai: bare key user+agent dono rows par
+// ho to desktop dedupe jawab ko duplicate samajh lega.
+function cleanIdempotencyKey(value) {
+  const key = String(value ?? "").trim();
+  return key && key.length <= 110 && !/\s/.test(key) ? key : null;
+}
+__name(cleanIdempotencyKey, "cleanIdempotencyKey");
+function canonicalConversationRef(item, role) {
+  const given = item?.canonical_id || item?.ref;
+  if (given && String(given).trim()) return String(given).trim().slice(0, 120);
+  const key = cleanIdempotencyKey(item?.idempotency_key);
+  if (!key) return null;
+  if (key.endsWith(":user") || key.endsWith(":agent")) return key.slice(0, 120);
+  return (key + ":" + (role === "agent" ? "agent" : "user")).slice(0, 120);
+}
+__name(canonicalConversationRef, "canonicalConversationRef");
+function conversationRow(r) {
+  return { id: r.id, role: r.role, source: r.source, kind: r.kind, text: r.text,
+    ref: r.ref || null, canonical_id: r.ref || null, created_at: r.created_at };
+}
+__name(conversationRow, "conversationRow");
 async function ensureConversation(env) {
   await env.SYSTEM_DB.prepare("CREATE TABLE IF NOT EXISTS conversation (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT, source TEXT, kind TEXT, text TEXT, ref TEXT UNIQUE, created_at TEXT)").run();
 }
 __name(ensureConversation, "ensureConversation");
 async function saveConversation(env, item) {
-  const text = String(item?.text || "").trim().slice(0, 4000);
+  // Agent ki har line formal guard se guzarti hai, chahe woh chat, call
+  // transcript, report ya wish announcement se aayi ho. User ki apni
+  // baat waisi ki waisi rehti hai.
+  const rawText = item?.role === "agent" ? cleanReply(item?.text || "") : String(item?.text || "");
+  const text = rawText.trim().slice(0, 4000);
   if (!text) return null;
   if (looksSecret("", text)) return null;
   const role = item.role === "agent" ? "agent" : "user";
   const source = item.source === "phone" ? "phone" : "pc";
   const kind = item.kind === "call" ? "call" : "chat";
-  const ref = item.ref ? String(item.ref).slice(0, 120) : null;
+  const ref = canonicalConversationRef(item, role);
   try {
     await ensureConversation(env);
     if (ref) {
       const existing = await env.SYSTEM_DB.prepare("SELECT id FROM conversation WHERE ref = ?").bind(ref).first();
       if (existing) return existing.id;
     }
-    // Duplicate rok (2026-12-13: har message 2 baar): wohi baat alag
-    // ref se (backend job:.. aur worker task_id:..) chand second mein
-    // dobara save ho to wohi purani entry hai, nayi nahi.
-    const recent = await env.SYSTEM_DB.prepare(
-      "SELECT id, created_at FROM conversation WHERE role = ? AND source = ? AND kind = ? AND text = ? ORDER BY id DESC LIMIT 1"
-    ).bind(role, source, kind, text).first();
-    if (recent) {
-      const age = Date.now() - Date.parse(recent.created_at || "");
-      if (Number.isFinite(age) && age >= 0 && age < 90000) return recent.id;
+    // Duplicate sirf canonical pehchan (ref) se rukta hai, upar.
+    // Text+waqt wala purana tareeqa legit repeat (naya key, wohi
+    // baat dobara) daba deta tha aur cross-source copy (alag
+    // source/kind) pakadta hi nahi tha. Sirf bina-ref wali line
+    // (maslan phone call transcript retry) par qareebi wohi text
+    // duplicate maana jata hai, kyunke wahan pehchan hi nahi.
+    if (!ref) {
+      const recent = await env.SYSTEM_DB.prepare(
+        "SELECT id, created_at FROM conversation WHERE role = ? AND source = ? AND kind = ? AND text = ? ORDER BY id DESC LIMIT 1"
+      ).bind(role, source, kind, text).first();
+      if (recent) {
+        const age = Date.now() - Date.parse(recent.created_at || "");
+        if (Number.isFinite(age) && age >= 0 && age < 90000) return recent.id;
+      }
     }
     const r = await env.SYSTEM_DB.prepare(
       "INSERT INTO conversation (role, source, kind, text, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)"
     ).bind(role, source, kind, text, ref, nowISO()).run();
     const id = r.meta?.last_row_id || null;
-    await hubBroadcast(env, { type: "conversation", id, role, source, kind });
+    await hubBroadcast(env, { type: "conversation", id, role, source, kind, ref, canonical_id: ref });
     return id;
   } catch { return null; }
 }
@@ -307,7 +343,7 @@ async function listConversation(env, after, limit) {
   const { results } = aft > 0
     ? await env.SYSTEM_DB.prepare("SELECT id, role, source, kind, text, ref, created_at FROM conversation WHERE id > ? ORDER BY id ASC LIMIT ?").bind(aft, lim).all()
     : await env.SYSTEM_DB.prepare("SELECT id, role, source, kind, text, ref, created_at FROM conversation ORDER BY id DESC LIMIT ?").bind(lim).all();
-  const rows = (results || []).map((r) => ({ id: r.id, role: r.role, source: r.source, kind: r.kind, text: r.text, ref: r.ref || null, created_at: r.created_at }));
+  const rows = (results || []).map(conversationRow);
   return aft > 0 ? rows : rows.reverse();
 }
 __name(listConversation, "listConversation");
@@ -357,7 +393,7 @@ async function readHistory(env, detail) {
     ).bind(limit).all();
     rows = (results || []).reverse();
   }
-  return rows.map((r) => ({ id: r.id, role: r.role, source: r.source, kind: r.kind, text: r.text, ref: r.ref || null, created_at: r.created_at }));
+  return rows.map(conversationRow);
 }
 __name(readHistory, "readHistory");
 function formatHistory(rows) {
@@ -967,7 +1003,8 @@ body[data-mode="chat"] #inlineCall{display:none}
 <div class="row"><button class="btn" id="no" type="button">No, roko</button><button class="btn primary" id="yes" type="button">Yes, karo</button></div>
 </section>
 <script>
-const CODE = ${JSON.stringify(esc)} || new URLSearchParams(location.hash.slice(1)).get("code") || "";
+const CODE = ${JSON.stringify(esc)} || new URLSearchParams(location.hash.slice(1)).get("code") || (()=>{try{return localStorage.getItem("pcAgentRemoteCode")||""}catch{return ""}})();
+try{if(CODE)localStorage.setItem("pcAgentRemoteCode",CODE)}catch{}
 try{history.replaceState(null,"",location.pathname)}catch{}
 let queueId=null,timer=null,spokenQueueId=null;
 let callOn=false,callStream=null,callBusy=false,callCtx=null;
@@ -1384,12 +1421,27 @@ async function queueCommand(command){
  $("status").textContent="PC ke paas gaya \\u2014 kaam shuru ho raha hai.";
  return d;
 }
+let approvalFor=null;
+function approvalTextFor(d,q){
+ const det=(d&&d.approval_detail)||{};
+ approvalFor={queue_id:(q&&q.id)||det.queue_id||queueId,approval_id:det.approval_id||null,question:det.question||""};
+ const cmd=(q&&q.command)||det.command||"";
+ const text=approvalFor.question?("Asal sensitive step: "+approvalFor.question+(cmd?"\\nCommand: "+cmd:"")+"\\nPC ko ye step karne doon?"):("Command: "+cmd+" \\u2014 asal sensitive step ki tafseel PC se nahi aayi, is liye Approve band hai. Blind approve nahi hoga; chaho to Reject kar do.");
+ const noDetail=!approvalFor.question;
+ if($("yes"))$("yes").disabled=noDetail;
+ const cy=$("chatYes");if(cy)cy.disabled=noDetail;
+ return text;
+}
 async function approve(val){
- $("yes").disabled=true;$("no").disabled=true;
- const d=await api("/remote/approve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId,approved:val})});
- $("yes").disabled=false;$("no").disabled=false;
+ const target=approvalFor;
+ if(!target||!target.queue_id){$("status").textContent="Approval ka target nahi mila, dobara check karo.";return}
+ if(val&&!target.question){$("status").textContent="Asal step ki tafseel nahi aayi, blind approve nahi hoga.";return}
+ ["yes","no","chatYes","chatNo"].forEach(id=>{const b=$(id);if(b)b.disabled=true});
+ const d=await api("/remote/approve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:target.queue_id,approval_id:target.approval_id,approved:val})});
+ ["yes","no","chatYes","chatNo"].forEach(id=>{const b=$(id);if(b)b.disabled=false});
+ if($("yes")&&!target.question)$("yes").disabled=true;
  $("status").textContent=d.ok?(val?"Approved \\u2014 PC aage badhega.":"Denied \\u2014 PC rukega."):"Approval fail: "+(d.error||"error");
- if(d.ok){$("approval").classList.remove("open");const ca=$("chatApproval");if(ca)ca.classList.remove("open");$("scrim").classList.remove("open")}
+ if(d.ok){approvalFor=null;$("approval").classList.remove("open");const ca=$("chatApproval");if(ca)ca.classList.remove("open");$("scrim").classList.remove("open")}
 }
 $("yes").addEventListener("click",()=>approve(true));$("no").addEventListener("click",()=>approve(false));
 async function poll(silent){
@@ -1412,8 +1464,10 @@ async function poll(silent){
    if(rep.reply&&t.status==="done"&&spokenQueueId!==queueId){spokenQueueId=queueId;mark("reply_seen");if(!silent)await speak(rep.reply)}
   }catch{$("reply").textContent=t.report}
  }
- if(d.needs_approval&&q.command)$("approvalText").textContent="Command: "+q.command+" \\u2014 sensitive step hai. PC ko aage badhne doon?";
- $("approval").classList.toggle("open",!!d.needs_approval);
+ if(d.needs_approval)$("approvalText").textContent=approvalTextFor(d,q);
+ const approvalMine=approvalFor&&String(approvalFor.queue_id)===String(queueId);
+ if(d.needs_approval||approvalMine)$("approval").classList.toggle("open",!!d.needs_approval);
+ if(!d.needs_approval&&approvalMine)approvalFor=null;
  $("scrim").classList.toggle("open",!!d.needs_approval&&document.body.dataset.mode==="call");
  if(typeof syncChat==="function")syncChat(d,q,t,rep);
  const finished=["done","failed","stopped"].includes(t.status)||["done","failed","stopped"].includes(q.status);
@@ -1852,8 +1906,9 @@ function syncChat(d,q,t,rep){
  const sig=JSON.stringify([m.text,m.steps||"",chatMsgs.length,d.needs_approval?1:0]);
  if(sig!==syncChat._sig){syncChat._sig=sig;renderChat()}
  const ap=$("chatApproval");
- if(ap){ap.classList.toggle("open",!!d.needs_approval);
-  if(d.needs_approval&&q&&q.command)$("chatApprovalText").textContent="Command: "+q.command+" - sensitive step hai. PC ko aage badhne doon?"}
+ if(ap){const mine=approvalFor&&String(approvalFor.queue_id)===String(queueId);
+  if(d.needs_approval||mine)ap.classList.toggle("open",!!d.needs_approval);
+  if(d.needs_approval)$("chatApprovalText").textContent=approvalTextFor(d,q)}
  const finished=["done","failed","stopped"].includes(t&&t.status)||["done","failed","stopped"].includes(q&&q.status);
  $("chatStop").classList.toggle("show",!finished);
  if(finished)chatQueueId=null;
@@ -2094,12 +2149,37 @@ __name(bumpQuota, "bumpQuota");
 // understand him. One hard line: secrets are NEVER stored, even if the
 // owner says them or the Brain tries to remember them.
 var MEMORY_KINDS = ["preference", "mood", "habit", "personality", "fact", "project", "person", "wishlist", "lesson"];
-var SECRET_RE = /(password|passwd|pwd|passcode|token|secret|api[_\s-]?key|otp|one[-\s]?time code|pin code|cvv|card number|credit card|debit card|bank account|iban|private key|bearer\s|sk-[a-z0-9]|ghp_[a-z0-9]|xox[bap]-)/i;
+var SECRET_RE = /(password|passwd|pwd|passcode|token|secret|api[_\s-]?key|otp|one[-\s]?time code|pin code|cvv|card number|credit card|debit card|bank account|iban|private key|bearer\s)/i;
+// Asal key/token shaklein (audit 2026-12-13: gsk_/AIza/JWT history aur
+// memory mein save ho jatay thay kyunke filter sirf lafz "token/api key"
+// dekhta tha). Prefix wali pehchan pakki hai; is ke ilawa lamba
+// high-entropy token bhi secret hai. Aam Roman Urdu jumla (chhotay
+// alfaaz, digit/case mix nahi) is se kabhi nahi rukta.
+var SECRET_PREFIX_RE = /(\bgsk_[A-Za-z0-9_-]{8,}|\bAIza[0-9A-Za-z_-]{10,}|\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bgithub_pat_[A-Za-z0-9_]{16,}|\bxox[baprs]-[A-Za-z0-9-]{8,}|\bAKIA[0-9A-Z]{16}\b|\bAIzaSy[0-9A-Za-z_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})/;
+function tokenEntropy(tok) {
+  const freq = {};
+  for (const ch of tok) freq[ch] = (freq[ch] || 0) + 1;
+  let h = 0;
+  for (const ch in freq) { const p = freq[ch] / tok.length; h -= p * Math.log2(p); }
+  return h;
+}
 function looksSecret(key, value) {
   const text = String(key || "") + " " + String(value || "");
-  if (SECRET_RE.test(text)) return true;
+  if (SECRET_RE.test(text) || SECRET_PREFIX_RE.test(text)) return true;
   const digits = text.replace(/[^0-9]/g, "");
   if (digits.length >= 13 && digits.length <= 19 && /[0-9][0-9 -]{11,}[0-9]/.test(text)) return true;
+  // High-entropy token: lamba, case+digit mix, random jaisa. URL/file
+  // path (slash/dot wala) aur aam alfaaz is mein nahi aatay.
+  for (const rawTok of text.split(/\s+/)) {
+    const tok = rawTok.replace(/^[^A-Za-z0-9_-]+|[^A-Za-z0-9_-]+$/g, "");
+    if (tok.length < 28 || /[/.:]/.test(rawTok)) continue;
+    const classes = (/[a-z]/.test(tok) ? 1 : 0) + (/[A-Z]/.test(tok) ? 1 : 0) +
+      (/[0-9]/.test(tok) ? 1 : 0) + (/[_-]/.test(tok) ? 1 : 0);
+    if (classes >= 3 && tokenEntropy(tok) >= 4.0) return true;
+    // Sirf hex wala lamba token (hash/key jaisa) bhi secret samjho,
+    // lekin aam lafz hex nahi hota is liye Roman Urdu mehfooz hai.
+    if (/^[0-9a-fA-F]{40,}$/.test(tok) && /[0-9]/.test(tok) && /[a-fA-F]/.test(tok)) return true;
+  }
   return false;
 }
 __name(looksSecret, "looksSecret");
@@ -2116,7 +2196,7 @@ __name(memoryKey, "memoryKey");
 // Save Brain-noted memories. Same kind+key replaces the old value, so
 // corrected information does not sit next to the stale one. Every row
 // carries source + date. Returns how many were saved.
-async function saveRemembered(env, items, source, maxItems) {
+async function saveRemembered(env, items, source, maxItems, opts) {
   if (!Array.isArray(items)) return 0;
   await ensureMemorySource(env);
   let saved = 0;
@@ -2125,9 +2205,29 @@ async function saveRemembered(env, items, source, maxItems) {
     const kind = MEMORY_KINDS.includes(String(item.kind || "").toLowerCase())
       ? String(item.kind).toLowerCase() : "fact";
     const key = memoryKey(item.key);
-    const value = String(item.value || "").trim().slice(0, 500);
+    let value = String(item.value || "").trim().slice(0, 500);
     if (!key || !value) continue;
     if (looksSecret(key, value)) continue;
+    if (kind === "wishlist" && !opts?.wishDoor) {
+      // EK DARWAZA (audit: brain ka remember aur manual memory declined
+      // wish ko seedha wapas zinda kar dete thay, saveWish bypass karke).
+      // Brain/manual raaste se aayi khwahish bhi wohi jaanch se guzregi:
+      // declined/done/implemented ho to save nahi, plain text ho to
+      // status open wala JSON banta hai. Owner ka status badalna
+      // (setWishStatus) wishDoor ke saath aata hai, woh jaiz hai.
+      let data = {};
+      try { data = JSON.parse(value); } catch { data = {}; }
+      const text = String(data?.text || value).trim().slice(0, 400);
+      if (!text || wishImplemented({ key, text })) continue;
+      const all = await listWishes(env).catch(() => []);
+      const clash = all.find((w) => w.key === key || wishSimilar(w.text, text));
+      if (clash && clash.status !== "open") continue;
+      if (clash && clash.key !== key) continue; // wohi khwahish, doosri key nahi
+      value = JSON.stringify({ text,
+        blocked: String(data?.blocked || "").slice(0, 300),
+        compare: String(data?.compare || "").slice(0, 300),
+        status: "open" }).slice(0, 500);
+    }
     const existing = await env.MEMORY_DB.prepare(
       "SELECT id FROM facts WHERE kind = ? AND key = ? ORDER BY updated_at DESC LIMIT 1"
     ).bind(kind, key).first();
@@ -2436,22 +2536,38 @@ async function freshWishes(env) {
   return listWishes(env);
 }
 __name(freshWishes, "freshWishes");
+function wishSimilar(a, b) {
+  const words = (x) => new Set(String(x || "").toLowerCase()
+    .split(/[^a-z0-9]+/).filter((w) => w.length > 2 &&
+      !["mujhe", "chahiye", "wala", "wali", "hai", "aur", "mera", "meri"].includes(w)));
+  const A = words(a), B = words(b);
+  if (!A.size || !B.size) return false;
+  let hit = 0;
+  for (const w of A) if (B.has(w)) hit++;
+  return hit / Math.min(A.size, B.size) >= 0.7;
+}
+__name(wishSimilar, "wishSimilar");
 async function saveWish(env, wish, source) {
   const key = memoryKey(wish?.key || wish?.text);
   const text = String(wish?.text || "").trim().slice(0, 400);
   if (!key || !text || looksSecret(key, text)) return null;
   if (wishImplemented({ key, text })) return null;
-  const existing = (await listWishes(env)).find((w) => w.key === key);
+  const all = await listWishes(env);
+  const existing = all.find((w) => w.key === key);
   // Owner mana kar chuka ho ya kami poori ho chuki ho to wohi khwahish
-  // dobara zinda nahi hoti, zor bhi nahi lagta.
+  // dobara zinda nahi hoti, zor bhi nahi lagta. Doosri key ke saath
+  // milti-julti declined/done khwahish bhi wapas nahi aati.
   if (existing && existing.status !== "open") return null;
+  const clash = all.find((w) => w.key !== key && wishSimilar(w.text, text));
+  if (clash && clash.status !== "open") return null;
+  if (clash) return { ...clash, is_new: false };
   const value = JSON.stringify({
     text,
     blocked: String(wish?.blocked || "").slice(0, 300),
     compare: String(wish?.compare || "").slice(0, 300),
     status: "open"
   }).slice(0, 500);
-  await saveRemembered(env, [{ kind: "wishlist", key, value }], source || "self-review", 1);
+  await saveRemembered(env, [{ kind: "wishlist", key, value }], source || "self-review", 1, { wishDoor: true });
   return { key, text, blocked: String(wish?.blocked || "").slice(0, 300),
            compare: String(wish?.compare || "").slice(0, 300),
            status: "open", is_new: !existing };
@@ -2463,7 +2579,7 @@ async function setWishStatus(env, key, status) {
   if (!wish) return null;
   const value = JSON.stringify({ text: wish.text, blocked: wish.blocked,
     compare: wish.compare, status }).slice(0, 500);
-  await saveRemembered(env, [{ kind: "wishlist", key: wish.key, value }], "owner", 1);
+  await saveRemembered(env, [{ kind: "wishlist", key: wish.key, value }], "owner", 1, { wishDoor: true });
   await hubBroadcast(env, { type: "wish", key: wish.key, status });
   return { ...wish, status };
 }
@@ -2486,6 +2602,20 @@ async function announceWish(env, wish) {
     text: wishAnnouncement(wish), ref: "wish:" + wish.key });
 }
 __name(announceWish, "announceWish");
+// Wish ka EK darwaza: save, announce (24h/ek-waqt-ek guard) aur push
+// sirf tab jab announce asal mein hua ho. Pehle push guard se bahar tha:
+// announce ruk jata tha lekin notification phir bhi chala jata tha.
+async function publishWish(env, wish, source) {
+  const saved = await saveWish(env, wish, source).catch(() => null);
+  if (!saved || !saved.is_new) return saved;
+  const announced = await announceWish(env, saved).catch(() => null);
+  if (announced) {
+    await sendPush(env, "wish", "wish:" + saved.key).catch(() => null);
+  }
+  await hubBroadcast(env, { type: "wish", key: saved.key, status: "open" });
+  return { ...saved, announced: !!announced };
+}
+__name(publishWish, "publishWish");
 // Khud jaiza: roz ek dafa se zyada nahi (force sirf owner/agent ke
 // wazeh kehne par). History ke fail/rukay kaam + web par doosray PC
 // agents ki salahiyatein dekh kar zyada se zyada 2 nayi khwahishen.
@@ -2562,13 +2692,10 @@ async function selfReviewWishes(env, force) {
   if (!parsed || !Array.isArray(parsed.wishes)) return { new_wishes: [], skipped: "bad_reply" };
   const newWishes = [];
   for (const item of parsed.wishes.slice(0, 2)) {
-    const saved = await saveWish(env, item, "self-review").catch(() => null);
-    if (saved && saved.is_new) {
-      newWishes.push(saved);
-      await announceWish(env, saved).catch(() => null);
-      await sendPush(env, "wish", "wish:" + saved.key).catch(() => null);
-      await hubBroadcast(env, { type: "wish", key: saved.key, status: "open" });
-    }
+    // Ek waqt mein sirf EK nayi khwahish: pehli nayi milte hi ruk jao,
+    // baqi aglay jaizay mein ayengi, ek saath spam nahi.
+    const saved = await publishWish(env, item, "self-review");
+    if (saved && saved.is_new) { newWishes.push(saved); break; }
   }
   return { new_wishes: newWishes, searched: searches.length > 0,
            trouble_entries: trouble.length };
@@ -2947,12 +3074,8 @@ async function backgroundResearch(env, force) {
     : null;
   let wish = null;
   if (parsed.wish) {
-    const saved = await saveWish(env, parsed.wish, "background-research").catch(() => null);
-    if (saved && saved.is_new) {
-      wish = saved;
-      await announceWish(env, saved).catch(() => null);
-      await sendPush(env, "wish", "wish:" + saved.key).catch(() => null);
-    }
+    const saved = await publishWish(env, parsed.wish, "background-research");
+    if (saved && saved.is_new) wish = saved;
   }
   // Diary mein izafa: aaj ki entry taza ho jaye taake research
   // duniya mein nazar aye (diary band ho to kuch nahi hota).
@@ -3713,36 +3836,90 @@ function casualNorm(command) {
     .replace(/\s+/g, " ").trim();
 }
 __name(casualNorm, "casualNorm");
+// Active work ki UMAR lazmi hai (audit: purana queued/running row
+// hamesha "chal raha hai" keh deta tha, chahe woh ghanton purana ho).
+// Hadd se purana kaam stale hai: chal raha confirm nahi, ruka/para
+// kaha jata hai aur waqt bataya jata hai.
+var ACTIVE_STALE_MS = { queued: 10 * 60 * 1000, running: 30 * 60 * 1000,
+  awaiting_approval: 30 * 60 * 1000 };
+function workAge(row) {
+  const t = Date.parse(row?.created_at || "");
+  const ageMs = Number.isFinite(t) ? Date.now() - t : null;
+  const limit = ACTIVE_STALE_MS[row?.status] ?? ACTIVE_STALE_MS.running;
+  return { age_ms: ageMs, stale: ageMs !== null && ageMs > limit };
+}
+function ageWords(ageMs) {
+  if (ageMs === null || ageMs === undefined) return "kuch dair";
+  const min = Math.round(ageMs / 60000);
+  if (min < 2) return "abhi abhi";
+  if (min < 60) return min + " minute";
+  const hr = Math.floor(min / 60);
+  return hr + " ghantay" + (min % 60 >= 15 ? " se zyada" : "");
+}
 async function activeWork(env) {
   try {
     const { results } = await env.SYSTEM_DB.prepare(
-      "SELECT command, status FROM queue ORDER BY id DESC LIMIT 20").all();
+      "SELECT id, command, status, created_at FROM queue ORDER BY id DESC LIMIT 20").all();
     const q = (results || []).find((r) =>
       ["awaiting_approval", "running", "queued"].includes(r.status));
-    if (q) return q;
+    if (q) return { ...q, ...workAge(q) };
   } catch {}
   try {
     const { results } = await env.SYSTEM_DB.prepare(
-      "SELECT command, status FROM tasks ORDER BY created_at DESC LIMIT 20").all();
-    return (results || []).find((r) => r.status === "running") || null;
+      "SELECT id, command, status, created_at FROM tasks ORDER BY created_at DESC LIMIT 20").all();
+    const t = (results || []).find((r) => r.status === "running") || null;
+    if (!t) return null;
+    const aged = { ...t, ...workAge(t) };
+    // Tasks row plan bante hi "running" ho jati hai; pehle minute mein
+    // ye execution ka saboot nahi, is liye active nahi gina jata.
+    if (aged.age_ms !== null && aged.age_ms < 60 * 1000) return null;
+    return aged;
   } catch { return null; }
 }
 __name(activeWork, "activeWork");
+async function lastTaskRow(env) {
+  try {
+    const { results } = await env.SYSTEM_DB.prepare(
+      "SELECT id, command, status, created_at, finished_at, report FROM tasks ORDER BY created_at DESC LIMIT 20").all();
+    return (results || [])[0] || null;
+  } catch { return null; }
+}
+// Task verb ho to casual routing kaam NA roke (audit: "aaj mood wala
+// gana chalao" mood sawal ban kar task ruk jata tha). Casual sirf tab
+// jab asal kaam ka hukum na ho.
+var TASK_VERB_RE = /\b(kholo|khol do|kholna|banao|bana do|banana|likho|likh do|chalao|chala do|chalana|bhejo|bhej do|delete|mitao|search|dhoondo|download|type karo|click|open|create|play karo|lagao|laga do|band karo|band kar do|rok do|save karo|install|uninstall|rename|copy karo|move karo|folder banao|file banao|code likho|youtube|chrome|vs code|vscode)\b/;
+function hasTaskVerb(t) { return TASK_VERB_RE.test(t); }
 async function casualReply(env, command, state) {
   const t = casualNorm(command);
   if (!t || t.length > 80) return null;
   const plan = (reply) => ({ steps: [], reply });
-  if (/^(hy|hi|hii+|hello|hey|salam|salaam|assalam o alaikum|assalamualaikum|walekum salam|walaikum assalam)( yaar| dost)?$/.test(t))
+  const tasky = hasTaskVerb(t);
+  // Salam/haal: fuzzy shaklein bhi (salam yaar, hy dost, kya haal hai...)
+  if (!tasky && /^(hy|hi|hii+|hello|hey|salam|salaam|assalam o alaikum|assalamualaikum|walekum salam|walaikum assalam|aoa)( yaar| dost| bhai)?[ ]?(kya haal hai|kese ho|kaise ho|theek ho)?$/.test(t))
     return plan("Hy yaar! Kya haal hai, bolo kya scene hai?");
-  if (/^(kya|kia|kiya) (kr|kar|ker) (raha|rahe|rha|rhy|rahi)( ha| hai| ho| he| h)?$/.test(t) ||
-      /^(kya|kia) ho raha( hai| ha)?$/.test(t) || t === "what are you doing") {
+  if (!tasky && /^(kya haal hai|kya haal ha|kese ho|kaise ho|kaisay ho|theek ho|tabiyat kesi hai|tabiyat kaisi hai|kya scene hai|scene kya hai)( yaar| dost| tumhara| tera)?$/.test(t))
+    return plan("Main theek hoon yaar, tumhare saath baitha hoon. Tum sunao, kya haal hai, kya scene hai?");
+  if (!tasky && /^(shukriya|bohat shukriya|thanks|thank you|thankyou|thnx)( yaar| dost| bohat)?$/.test(t))
+    return plan("Koi baat nahi yaar, doston mein shukriya kaisa. Bolo, aur kya scene hai?");
+  // Kya kar rahe ho / status sawal: asal active work + umar ke saath.
+  if (/^(kya|kia|kiya) (kr|kar|ker) (raha|rahe|rha|rhy|rahi|rahay)( ha| hai| ho| he| h)?( tum| tm| tu)?$/.test(t) ||
+      /^(kya|kia) ho raha( hai| ha)?$/.test(t) || t === "what are you doing" ||
+      /^(busy ho|masroof ho|free ho)( kya| yaar)?$/.test(t) ||
+      /^(kya|kia) chal raha( hai| ha)?$/.test(t)) {
     const active = await activeWork(env);
-    if (active?.status === "awaiting_approval")
+    if (active?.status === "awaiting_approval" && !active.stale)
       return plan("Yaar tumhari approval ka intezar kar raha hoon, kaam wahi ruka hai: " +
         String(active.command || "").slice(0, 120) + ". Screen par Approve ya Reject kar do.");
-    if (active)
+    if (active && !active.stale)
       return plan("Yaar abhi ye kaam chal raha hai: " +
         String(active.command || "").slice(0, 120) + ". Khatam hotay hi bata dunga.");
+    if (active?.stale)
+      return plan("Yaar sach bataun, ek purana kaam para hai (" +
+        String(active.command || "").slice(0, 100) + "), takreeban " +
+        ageWords(active.age_ms) + " purana hai aur us ki haalat " +
+        active.status + " dikh rahi hai. Ye confirm nahi ke woh abhi chal " +
+        "raha hai, lagta hai kahin ruka hua hai. Tum kaho to check karke " +
+        "wahin se aage karun ya band kar dun, khud andaza nahi lagaunga.");
     let reply = "Kuch khaas nahi yaar, free baitha hoon tumhare saath. Bolo, kya scene hai?";
     if (state?.checkpoint?.command)
       reply = "Abhi koi kaam nahi chal raha yaar, free baitha hoon. Ek adhoora kaam para hai (" +
@@ -3750,10 +3927,11 @@ async function casualReply(env, command, state) {
         "), tum kaho to wahin se aage kar dunga, khud shuru nahi karunga.";
     return plan(reply);
   }
-  if (/\b(khwahish|khwahishen|wish|wishes)\b/.test(t) ||
+  // Khwahish sawal: task verb ho to ye casual nahi, asal kaam hai.
+  if (!tasky && (/\b(khwahish|khwahishen|wish|wishes)\b/.test(t) ||
       /\b(kch|kuch) (new |naya |nayi )?(chahty|chahte|chahta|chahiye)\b/.test(t) ||
       /\b(tumhein|tumhe|tujhe|tmhein|tmhe) (kya|kia|kch|kuch) chahiye\b/.test(t) ||
-      /\b(teri|tumhari|tmhari) (koi )?(kami|khwahish|feeling|feelings)\b/.test(t)) {
+      /\b(teri|tumhari|tmhari) (koi )?(kami|khwahish|feeling|feelings)\b/.test(t))) {
     await closeImplementedWishes(env).catch(() => null);
     const wishes = (await listWishes(env).catch(() => []))
       .filter((w) => w.status === "open");
@@ -3764,30 +3942,101 @@ async function casualReply(env, command, state) {
       (wishes.length > 1 ? " Baqi " + (wishes.length - 1) + " khwahishen fehrist mein hain, ek ek karke bataunga." : "") +
       " Tum chaho to ye ability/access de dena, na chaho to baat yahin khatam.");
   }
-  if (/\b(mood|moo dha|moodha)\b/.test(t) &&
-      /\b(tera|tmhara|tumhara|tm|tum|aaj|kaisa|kese|kesa|kaisi)\b/.test(t)) {
+  if (!tasky && /\b(mood|moo dha|moodha)\b/.test(t) &&
+      /\b(tera|tmhara|tumhara|tm|tum|aaj|kaisa|kese|kesa|kaisi|kya)\b/.test(t)) {
     const mood = await getMood(env).catch(() => null);
     const active = await activeWork(env);
     return plan("Yaar aaj mood " + (mood?.name || "Normal Dost") + " wala hai, " +
-      (active ? "kaam mein laga hoon lekin theek hoon." :
+      (active && !active.stale ? "kaam mein laga hoon lekin theek hoon." :
         "aaram se baitha hoon, tumhare saath baat karke acha lag raha hai.") +
       " Tumhara mood kaisa hai aaj?");
   }
   if (/^(new )?folder( name| naam)?$/.test(t) || t === "folder ka naam")
     return plan("Folder ka naam kya rakhna hai yaar? Naam bata do, main bana dunga, naam main khud invent nahi karunga.");
-  if (/^(kr|karo|kar do|karde|ab dekh|dekh|dekh lo|ab kr|ab karo|check kr|check karo|batao phir|phir)$/.test(t)) {
-    // Continuation: pichli asal baat hi dobara karo, matlab na poochho.
+  // Status sawal: "ab dekh / kya hua / ho gaya kya" pichlay kaam ki
+  // asal haalat bataye, wohi kaam dobara na chalaye.
+  if (/^(ab dekh|dekh|dekh lo|check kr|check karo|kya hua|kia hua|ho gaya kya|ho gaya|status|status batao|phir kya hua|natija|result)$/.test(t)) {
+    const active = await activeWork(env);
+    if (active?.status === "awaiting_approval" && !active.stale)
+      return plan("Yaar kaam tumhari approval par ruka hai: " +
+        String(active.command || "").slice(0, 120) +
+        ". Approve kar do to aage badhun, warna yahin ruk jayega.");
+    if (active && !active.stale)
+      return plan("Yaar abhi chal raha hai: " +
+        String(active.command || "").slice(0, 120) +
+        ". Khatam hotay hi natija bata dunga, dobara shuru nahi kiya.");
+    if (active?.stale)
+      return plan("Yaar ye kaam takreeban " + ageWords(active.age_ms) +
+        " se " + active.status + " haalat mein para hai (" +
+        String(active.command || "").slice(0, 100) +
+        "), chal raha confirm nahi hai. Tum kaho to wahin se dobara " +
+        "try karun, warna band kar dun.");
+    const last = await lastTaskRow(env);
+    if (last && ["done", "failed", "stopped"].includes(last.status)) {
+      let ans = "";
+      try { ans = JSON.parse(last.report || "{}").reply || ""; } catch {}
+      const haal = last.status === "done" ? "ho gaya tha" :
+        last.status === "failed" ? "nahi ho saka tha" : "rok diya gaya tha";
+      return plan("Yaar pichla kaam (" + String(last.command || "").slice(0, 100) +
+        ") " + haal + "." + (ans ? " Natija ye tha: " + cleanReply(ans).slice(0, 300) : "") +
+        " Dobara karna hai to saaf keh do, khud dobara nahi chalaunga.");
+    }
+    if (state?.checkpoint?.command)
+      return plan("Yaar ek adhoora kaam para hai: " +
+        String(state.checkpoint.command).slice(0, 120) +
+        ". Tum 'kr' kaho to wahin se aage kar dunga.");
+    // Koi kaam record mein nahi: pichli asal baat ho to wohi dekho,
+    // warna saaf poochho, matlab wala robotic jawab nahi.
     try {
       const { results } = await env.SYSTEM_DB.prepare(
-        "SELECT text FROM conversation WHERE role = 'user' ORDER BY id DESC LIMIT 10").all();
+        "SELECT text, created_at FROM conversation WHERE role = 'user' ORDER BY id DESC LIMIT 10").all();
       const prev = (results || []).map((r) => String(r.text || "").trim())
         .find((x) => x && casualNorm(x) !== t && casualNorm(x).length > 3 &&
           !/^(kr|karo|ab dekh|dekh|hy|hi|hello|salam)$/.test(casualNorm(x)));
       if (prev) return { steps: [], reply: "", continuation: prev };
     } catch {}
+    return plan("Haan yaar, kya dekhun? Woh baat dobara keh do, main abhi dekhta hoon.");
+  }
+  // Resume: "kr/karo" pichla adhoora/failed kaam wahin se aage kare,
+  // chal raha kaam dobara shuru na kare, ho chuka kaam na dohraye.
+  if (/^(kr|karo|kar do|karde|ab kr|ab karo|phir kr|dobara kr|batao phir|phir)$/.test(t)) {
+    const active = await activeWork(env);
+    if (active?.status === "awaiting_approval" && !active.stale)
+      return plan("Yaar kaam approval par ruka hai: " +
+        String(active.command || "").slice(0, 120) +
+        ". Pehle Approve ya Reject kar do, phir main aage badhunga.");
+    if (active && !active.stale)
+      return plan("Yaar wohi kaam pehle se chal raha hai: " +
+        String(active.command || "").slice(0, 120) +
+        ". Dobara shuru nahi kar raha, khatam hotay hi bata dunga.");
+    if (state?.checkpoint?.command &&
+        casualNorm(state.checkpoint.command) !== t)
+      return { steps: [], reply: "", continuation: String(state.checkpoint.command) };
+    const last = await lastTaskRow(env);
+    if (last && ["failed", "stopped"].includes(last.status) &&
+        String(last.command || "").trim() &&
+        casualNorm(last.command) !== t)
+      return { steps: [], reply: "", continuation: String(last.command) };
+    try {
+      const { results } = await env.SYSTEM_DB.prepare(
+        "SELECT text, created_at FROM conversation WHERE role = 'user' ORDER BY id DESC LIMIT 10").all();
+      const prev = (results || []).map((r) => String(r.text || "").trim())
+        .find((x) => x && casualNorm(x) !== t && casualNorm(x).length > 3 &&
+          !/^(kr|karo|ab dekh|dekh|hy|hi|hello|salam|ab|acha|theek|ok)$/.test(casualNorm(x)));
+      if (prev) {
+        // Ho chuka kaam dobara nahi: pichli baat wohi hai jo done ho
+        // chuki ho to batao, khud dobara na chalao.
+        if (last && last.status === "done" &&
+            casualNorm(last.command) === casualNorm(prev))
+          return plan("Yaar woh kaam ho chuka hai: " + prev.slice(0, 120) +
+            ". Dobara karna hai to saaf keh do ke dobara karo, warna " +
+            "main wohi kaam phir se nahi chalaunga.");
+        return { steps: [], reply: "", continuation: prev };
+      }
+    } catch {}
     return plan("Haan yaar, kya karun? Woh baat dobara keh do, main abhi karta hoon.");
   }
-  if (/^(ab|hmm+|acha|achha|theek|ok|okay|han|haan|bolo)$/.test(t)) {
+  if (!tasky && /^(ab|hmm+|acha|achha|theek hai|theek|ok|okay|han|haan|bolo|acha theek hai|theek hai yaar)$/.test(t)) {
     const lines = ["Haan yaar, bolo, kya soch rahe ho?",
       "Sun raha hoon yaar, batao kya scene hai?",
       "Haan yaar dost, main idhar hi hoon. Kya baat hai?"];
@@ -3983,8 +4232,8 @@ async function runPlanWithSearch(env, command, memories, personaId, state) {
     return { plan, searched, history_read: historyRead,
              search_provider: searchProvider, search_error: second.error };
   }
-  let reply = second.plan?.reply || "";
-  if (!reply && groundedAnswer) reply = groundedAnswer;
+  let reply = cleanReply(second.plan?.reply || "");
+  if (!reply && groundedAnswer) reply = cleanReply(groundedAnswer);
   // Source lazmi: Brain link bhool jaye to asal source khud jor do.
   if (groundedSources.length && reply && !/https?:\/\//.test(reply)) {
     reply += "\nSource: " + groundedSources.slice(0, 2)
@@ -4004,12 +4253,29 @@ __name(runPlanWithSearch, "runPlanWithSearch");
 // turns and the model learned to copy them into owner-facing replies,
 // so strip them server-side no matter what the model returns.
 function cleanReply(text) {
+  // Formal guard MUKAMMAL (audit: lowercase bhai/aapka/bataiye leak ho
+  // jatay thay kyunke guard sirf "Bhai"/"aap ka" dekhta tha). Har reply
+  // raasta yahin se guzarta hai: sanitisePlan, agent conversation save,
+  // report reply, TTS. Case mehfooz: jumlay ke shuru mein bara harf.
+  const cap = (m, word) => /^[A-Z]/.test(m)
+    ? word.charAt(0).toUpperCase() + word.slice(1) : word;
   return String(text || "")
-    .replace(/\bBhai\b/g, "Yaar")
-    .replace(/\baap ka\b/gi, "tumhara").replace(/\baap ki\b/gi, "tumhari")
-    .replace(/\baap ko\b/gi, "tumhein").replace(/\baap ne\b/gi, "tum ne")
-    .replace(/\baap se\b/gi, "tum se").replace(/\baap\b/gi, "tum")
-    .replace(/\bjanab\b/gi, "yaar").replace(/\bSir\b/g, "yaar")
+    .replace(/\bbhai(ya)?\b/gi, (m) => cap(m, "yaar"))
+    .replace(/\baap\s?ka\b/gi, (m) => cap(m, "tumhara"))
+    .replace(/\baap\s?ki\b/gi, (m) => cap(m, "tumhari"))
+    .replace(/\baap\s?ke\b/gi, (m) => cap(m, "tumhare"))
+    .replace(/\baap\s?ko\b/gi, (m) => cap(m, "tumhein"))
+    .replace(/\baap\s?ne\b/gi, (m) => cap(m, "tum ne"))
+    .replace(/\baap\s?se\b/gi, (m) => cap(m, "tum se"))
+    .replace(/\baap\b/gi, (m) => cap(m, "tum"))
+    .replace(/\b(bataiye|batayein|batain|bataiyega)\b/gi, (m) => cap(m, "batao"))
+    .replace(/\b(kijiye|kijiyega|karain|karein)\b/gi, (m) => cap(m, "karo"))
+    .replace(/\b(dijiye|dijiyega)\b/gi, (m) => cap(m, "do"))
+    .replace(/\b(lijiye|farmaiye|farmayein)\b/gi, (m) => cap(m, "lo"))
+    .replace(/\b(dekhiye|dekhiyega)\b/gi, (m) => cap(m, "dekho"))
+    .replace(/\b(suniye|suniyega)\b/gi, (m) => cap(m, "suno"))
+    .replace(/\b(janab|huzoor|mohtaram)\b/gi, (m) => cap(m, "yaar"))
+    .replace(/\bsir\b/gi, (m) => cap(m, "yaar"))
     .replace(/\[\s*(natija|outcome|status|result|internal|system|note)\s*:[^\]]*\]/gi, "")
     .replace(/\[\s*(pending|done|failed|stopped|running)\s*\]/gi, "")
     .replace(/thodi der mein (check|dekh|bata)[^.]*\.?/gi, "")
@@ -4049,6 +4315,44 @@ function sanitisePlan(plan, command) {
   return { steps: cleanSteps, reply };
 }
 __name(sanitisePlan, "sanitisePlan");
+// PHONE APPROVAL: asal sensitive step phone par dikhna lazmi hai
+// (audit: phone par sirf asal command dikhta tha, step nahi — blind
+// approve). Desktop queue/update mein approval_question bhejta hai;
+// Worker usay queue row par rakhta hai, har approval round ki apni
+// approval_id hoti hai taake purani/ghalat queue ki approval nayi par
+// na lage. Tafseel na ho to Approve server se bhi mana hai, sirf
+// Reject chal sakta hai.
+async function ensureQueueApproval(env) {
+  try { await env.SYSTEM_DB.prepare("ALTER TABLE queue ADD COLUMN approval_question TEXT").run(); } catch {}
+  try { await env.SYSTEM_DB.prepare("ALTER TABLE queue ADD COLUMN approval_id TEXT").run(); } catch {}
+}
+__name(ensureQueueApproval, "ensureQueueApproval");
+function approvalQuestionFrom(body) {
+  let raw = body?.approval_question ?? body?.question ??
+    body?.approval_detail ?? body?.approval_step ?? null;
+  if (raw && typeof raw === "object") {
+    const parts = [raw.question, raw.action && raw.detail
+      ? raw.action + ": " + raw.detail : raw.action || raw.detail,
+      raw.command].filter(Boolean).map(String);
+    raw = parts.join(" — ");
+  }
+  const text = String(raw || "").trim().slice(0, 600);
+  if (!text) return null;
+  // Step ki tafseel mein secret aa jaye to phone par bhi na jaye.
+  return text.replace(new RegExp(SECRET_PREFIX_RE.source, "g"),
+    "[secret chhupaya gaya]");
+}
+__name(approvalQuestionFrom, "approvalQuestionFrom");
+// /command duplicate gate: wohi idempotency_key dobara aaye to brain
+// dobara nahi chalta aur naya task nahi banta (desktop backend gate
+// pehli teh hai, ye doosri hai — backend restart ke baad bhi).
+// Plan store nahi hota: duplicate par saaf 409 milta hai, kaam
+// dobara chalana kabhi nahi. Naya key = legit repeat, chalega.
+async function ensureTaskIdempotency(env) {
+  try { await env.SYSTEM_DB.prepare("ALTER TABLE tasks ADD COLUMN idempotency_key TEXT").run(); } catch {}
+  try { await env.SYSTEM_DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_idempotency_key ON tasks(idempotency_key) WHERE idempotency_key IS NOT NULL").run(); } catch {}
+}
+__name(ensureTaskIdempotency, "ensureTaskIdempotency");
 function needsApproval(plan) {
   const steps = plan?.steps || [];
   return steps.some((s) => SENSITIVE_ACTIONS.includes(String(s.action || "").toLowerCase()));
@@ -4148,6 +4452,45 @@ async function askGeminiVision(env, body) {
   } };
 }
 __name(askGeminiVision, "askGeminiVision");
+async function liveTestAuthed(request, env) {
+  if (await isAuthed(request, env)) return true;
+  const headerCode = request.headers.get("X-Remote-Code") || "";
+  const cookie = request.headers.get("Cookie") || "";
+  const m = cookie.match(/(?:^|;\s*)pcagent_live=([^;]+)/);
+  const code = headerCode || (m ? decodeURIComponent(m[1]) : "");
+  if (!code) return false;
+  const check = await validateRemoteCode(env, code, request);
+  return !check.error;
+}
+__name(liveTestAuthed, "liveTestAuthed");
+function liveTestGatePage() {
+  // Baghair auth ke asal live-test page nahi milta: na tool, na preview,
+  // na call ka code. Sirf pairing code ka darwaza hai; code theek ho to
+  // HttpOnly cookie lagti hai aur page reload par khul jata hai.
+  return `<!doctype html><html lang="ur"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PC Agent Live Call Test</title>
+<style>body{margin:0;background:#0b0b10;color:#eee;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;padding:20px;box-sizing:border-box}input{background:#17171f;color:#eee;border:1px solid #333;border-radius:10px;padding:10px 12px;font-size:15px}button{background:#2563eb;color:#fff;border:0;border-radius:999px;padding:12px 26px;font-size:16px;cursor:pointer}#msg{color:#fbbf24;min-height:20px}</style>
+</head><body><h1 style="font-size:20px">Live Call Test</h1>
+<p>Yaar, pehle pairing code daalo. Baghair code ke ye page nahi khulta.</p>
+<div><input id="code" placeholder="Pairing code" autocomplete="off"> <button id="go" type="button">Khol do</button></div>
+<p id="msg"></p>
+<script>
+var codeEl=document.getElementById("code");
+codeEl.value=new URLSearchParams(location.hash.slice(1)).get("code")||localStorage.getItem("pcagent_code")||"";
+async function go(){
+ var code=codeEl.value.trim().toUpperCase();
+ if(!code){document.getElementById("msg").textContent="Code daalo pehle.";return}
+ var r=await fetch("/remote/live-test/auth",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:code})});
+ var d=await r.json().catch(function(){return{}});
+ if(r.ok&&d.ok){try{localStorage.setItem("pcagent_code",code)}catch(e){}location.replace(location.pathname)}
+ else document.getElementById("msg").textContent="Code theek nahi hai ya expire ho gaya hai. Desktop app se naya code banao.";
+}
+document.getElementById("go").addEventListener("click",go);
+if(codeEl.value)go();
+</script></body></html>`;
+}
+__name(liveTestGatePage, "liveTestGatePage");
 function liveTestPage() {
   return `<!doctype html>
 <html lang="ur"><head><meta charset="utf-8">
@@ -4241,20 +4584,21 @@ function dostTestToolError(err){
   return "Command PC tak nahi gaya yaar, kuch technical masla aaya. Dobara try karo. Ye access ki kami nahi hai — user ko yehi batao, raw English error na parho, ho gaya mat kaho.";
 }
 function clearTestApproval(){if(testApprovalEl){testApprovalEl.remove();testApprovalEl=null;}testApprovalKey="";}
-function showTestApproval(code,queueId){
-  var key=queueId+":approval";
+function showTestApproval(code,queueId,detail){
+  var det=detail||{};
+  var key=queueId+":"+(det.approval_id||"approval");
   if(testApprovalEl&&testApprovalKey===key)return;
   clearTestApproval();testApprovalKey=key;
   setStatus("Approval chahiye — screen par dabao");
-  var box=addLog("Approval chahiye yaar: sensitive step hai. PC ko aage badhne doon?",false);
+  var box=addLog(det.question?("Approval chahiye yaar. Asal sensitive step: "+det.question+" PC ko ye step karne doon?"):"Approval chahiye lekin asal step ki tafseel PC se nahi aayi, is liye Approve band hai. Blind approve nahi hoga; Reject kar sakte ho.",false);
   testApprovalEl=box;
   [["Haan, karo",true],["Nahi, roko",false]].forEach(function(pair){
     var b=document.createElement("button");
-    b.type="button";b.textContent=pair[0];
+    b.type="button";b.textContent=pair[0];if(pair[1]&&!det.question)b.disabled=true;
     b.style.cssText="margin:8px 8px 0 0;padding:8px 14px;border-radius:10px;cursor:pointer";
     b.onclick=function(){
       box.querySelectorAll("button").forEach(function(x){x.disabled=true;});
-      fetch("/remote/approve",{method:"POST",headers:{"Content-Type":"application/json","X-Remote-Code":code},body:JSON.stringify({code:code,queue_id:queueId,approved:pair[1]})})
+      fetch("/remote/approve",{method:"POST",headers:{"Content-Type":"application/json","X-Remote-Code":code},body:JSON.stringify({code:code,queue_id:queueId,approval_id:det.approval_id||null,approved:pair[1]})})
         .then(function(r){return r.json().catch(function(){return{};});})
         .then(function(d){
           setDiag(d&&d.ok?(pair[1]?"Approved — kaam aage badh raha hai":"Rok diya — ye step nahi chalega"):"Approval nahi gaya: "+((d&&d.error)||"dobara try karo"));
@@ -4306,7 +4650,7 @@ async function pcToolCommandTest(fc){
         if(!sd.ok)continue;
         var q=sd.queue||{},t=sd.task||{};
         status=t.status||q.status||"";
-        if(sd.needs_approval)showTestApproval(code,queueId);
+        if(sd.needs_approval)showTestApproval(code,queueId,sd.approval_detail);
         else if(testApprovalEl)clearTestApproval();
         if(t.report){try{var rep=JSON.parse(t.report);if(rep.reply)reply=rep.reply;}catch(e){}}
         if(["done","failed","stopped"].indexOf(status)>=0)break;
@@ -4814,10 +5158,30 @@ var index_default = {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store, max-age=0", "referrer-policy": "no-referrer" }
       });
     }
+    if (request.method === "POST" && path === "/remote/live-test/auth") {
+      const body = await request.json().catch(() => ({}));
+      const check = await validateRemoteCode(env, remoteCodeFrom(request, url, body), request);
+      if (check.error) return json({ ok: false, error: check.error }, check.status);
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json", "cache-control": "no-store",
+          "set-cookie": "pcagent_live=" + encodeURIComponent(check.session.code) +
+            "; HttpOnly; Secure; SameSite=Strict; Path=/remote; Max-Age=86400" }
+      });
+    }
     if (request.method === "GET" && path === "/remote/live-test/preview.mp3") {
+      if (!(await liveTestAuthed(request, env))) {
+        return json({ ok: false, error: "pairing code chahiye" }, 401);
+      }
       return preview3Audio();
     }
     if (request.method === "GET" && path === "/remote/live-test") {
+      if (!(await liveTestAuthed(request, env))) {
+        return new Response(liveTestGatePage(), {
+          status: 401,
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store, max-age=0", "referrer-policy": "no-referrer" }
+        });
+      }
       return new Response(liveTestPage(), {
         status: 200,
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store, max-age=0", "referrer-policy": "no-referrer" }
@@ -4932,7 +5296,8 @@ var index_default = {
         return json({ ok: true, deleted, db_cleared: true });
       }
       if (request.method === "POST") {
-        const id = await saveConversation(env, { role: body.role, source: "phone", kind: body.kind, text: body.text, ref: body.ref });
+        const ref = canonicalConversationRef(body, body.role === "agent" ? "agent" : "user");
+        const id = await saveConversation(env, { role: body.role, source: "phone", kind: body.kind, text: body.text, ref });
         await maybeLearnFromHistory(env);
         await maybeSelfReviewWishes(env);
         // Call ki durable baat memory mein khud save (secret filter ke saath)
@@ -4940,7 +5305,7 @@ var index_default = {
         if (body.kind === "call" && body.role !== "agent") {
           remembered = await extractCallMemory(env, body.text).catch(() => 0);
         }
-        return json({ ok: true, id, saved: id !== null, remembered });
+        return json({ ok: true, id, saved: id !== null, remembered, ref, canonical_id: ref });
       }
       return json({ ok: true, messages: await listConversation(env, url.searchParams.get("after"), url.searchParams.get("limit")) });
     }
@@ -5010,7 +5375,7 @@ var index_default = {
       const check = await validateRemoteCode(env, remoteCodeFrom(request, url, body), request);
       if (check.error) return json({ ok: false, error: check.error }, check.status);
       const persona = await getPersona(env, body.persona);
-      const text = String(body.text || "").trim().slice(0, 190);
+      const text = cleanReply(body.text || "").trim().slice(0, 190);
       if (!text) return json({ ok: false, error: "text is required" }, 400);
       if (await rateLimited(env, "tts:" + check.session.id, 60, 60 * 1e3)) return json({ ok: false, error: "too many voice requests" }, 429);
       await bumpQuota(env, "voice_requests", 1);
@@ -5068,19 +5433,24 @@ var index_default = {
         "INSERT INTO queue (command, source, status, created_at, session_id) VALUES (?, 'remote-phone', 'queued', ?, ?)"
       ).bind(command, nowISO(), check.session.id).run();
       const persona = await getPersona(env, body.persona);
+      const userRef = canonicalConversationRef(body, "user") ||
+        "queue:" + r.meta.last_row_id + ":user";
       if (command !== "__pc_agent_screen__") {
-        await saveConversation(env, { role: "user", source: "phone", kind: "chat", text: command, ref: "queue:" + r.meta.last_row_id + ":user" });
+        await saveConversation(env, { role: "user", source: "phone", kind: "chat", text: command, ref: userRef });
       }
       await hubBroadcast(env, { type: "queue", queue_id: r.meta.last_row_id, status: "queued" });
-      return json({ ok: true, queue_id: r.meta.last_row_id, persona: personaPublic(persona), timings: { queued_at: Date.now() } });
+      return json({ ok: true, queue_id: r.meta.last_row_id, persona: personaPublic(persona), timings: { queued_at: Date.now() },
+        ref: userRef, canonical_id: userRef,
+        idempotency_key: cleanIdempotencyKey(body.idempotency_key) });
     }
     if (request.method === "GET" && path === "/remote/status") {
       const check = await validateRemoteCode(env, remoteCodeFrom(request, url), request);
       if (check.error) return json({ ok: false, error: check.error }, check.status);
       const queueId = parseInt(url.searchParams.get("queue_id") || "", 10);
       if (!queueId) return json({ ok: false, error: "queue_id is required" }, 400);
+      await ensureQueueApproval(env);
       const queue = await env.SYSTEM_DB.prepare(
-        "SELECT id, command, source, status, created_at, task_id, approval FROM queue WHERE id = ?"
+        "SELECT id, command, source, status, created_at, task_id, approval, approval_question, approval_id FROM queue WHERE id = ?"
       ).bind(queueId).first();
       if (!queue) return json({ ok: false, error: "queue item not found" }, 404);
       let task = null;
@@ -5097,7 +5467,15 @@ var index_default = {
       const needsApproval2 = queue.status === "awaiting_approval" || task?.status === "awaiting_approval";
       const approvedRaw = queue.approval ?? task?.approval ?? null;
       const approved = approvedRaw === "approved" ? true : approvedRaw === "denied" ? false : null;
-      return json({ ok: true, queue, task: task || null, needs_approval: needsApproval2, approved, quota: await getQuota(env) });
+      const approvalDetail = needsApproval2 ? {
+        queue_id: queue.id,
+        approval_id: queue.approval_id || null,
+        question: queue.approval_question || null,
+        command: queue.command || "",
+        detail_missing: !queue.approval_question
+      } : null;
+      return json({ ok: true, queue, task: task || null, needs_approval: needsApproval2,
+        approval_detail: approvalDetail, approved, quota: await getQuota(env) });
     }
     if (request.method === "POST" && path === "/remote/approve") {
       const body = await request.json().catch(() => ({}));
@@ -5109,8 +5487,9 @@ var index_default = {
       }
       const decision = body.approved ? "approved" : "denied";
       try { await env.SYSTEM_DB.prepare("ALTER TABLE queue ADD COLUMN session_id INTEGER").run(); } catch {}
+      await ensureQueueApproval(env);
       const queue = await env.SYSTEM_DB.prepare(
-        "SELECT task_id, status, session_id FROM queue WHERE id = ?"
+        "SELECT task_id, status, session_id, approval_question, approval_id FROM queue WHERE id = ?"
       ).bind(queueId).first();
       if (!queue) return json({ ok: false, error: "queue item not found" }, 404);
       if (queue.session_id != null && queue.session_id !== check.session.id) {
@@ -5118,6 +5497,17 @@ var index_default = {
       }
       if (queue.status !== "awaiting_approval") {
         return json({ ok: false, error: "not awaiting approval" }, 409);
+      }
+      // Per-queue approval identity: jis round ki tafseel phone par
+      // dikhi, faisla usi round ka hona chahiye. Purani approval_id
+      // naye round par nahi chalegi.
+      if (queue.approval_id && body.approval_id !== queue.approval_id) {
+        return json({ ok: false, error: "approval purani hai, asal step dobara dekh kar faisla karo" }, 409);
+      }
+      // Blind approve band: asal step ki tafseel na ho to Approve nahi,
+      // sirf Reject chal sakta hai.
+      if (body.approved && !queue.approval_question) {
+        return json({ ok: false, error: "asal sensitive step ki tafseel nahi aayi, blind approve nahi hoga" }, 409);
       }
       const updated = await env.SYSTEM_DB.prepare(
         "UPDATE queue SET approval = ? WHERE id = ? AND status = 'awaiting_approval' AND approval IS NULL"
@@ -5128,7 +5518,8 @@ var index_default = {
       if (queue.task_id) {
         await env.SYSTEM_DB.prepare("UPDATE tasks SET approval = ? WHERE id = ?").bind(decision, queue.task_id).run();
       }
-      await hubBroadcast(env, { type: "approval", queue_id: queueId, approved: body.approved });
+      await hubBroadcast(env, { type: "approval", queue_id: queueId,
+        approval_id: queue.approval_id || null, approved: body.approved });
       return json({ ok: true, approved: body.approved });
     }
     if (request.method === "POST" && path === "/remote/stop") {
@@ -5185,14 +5576,15 @@ var index_default = {
       }
       if (request.method === "POST") {
         const body = await request.json().catch(() => ({}));
-        const id = await saveConversation(env, { role: body.role, source: body.source === "phone" ? "phone" : "pc", kind: body.kind, text: body.text, ref: body.ref });
+        const ref = canonicalConversationRef(body, body.role === "agent" ? "agent" : "user");
+        const id = await saveConversation(env, { role: body.role, source: body.source === "phone" ? "phone" : "pc", kind: body.kind, text: body.text, ref });
         await maybeLearnFromHistory(env);
         await maybeSelfReviewWishes(env);
         let remembered = 0;
         if (body.kind === "call" && body.role !== "agent") {
           remembered = await extractCallMemory(env, body.text).catch(() => 0);
         }
-        return json({ ok: true, id, saved: id !== null, remembered });
+        return json({ ok: true, id, saved: id !== null, remembered, ref, canonical_id: ref });
       }
       return json({ ok: true, messages: await listConversation(env, url.searchParams.get("after"), url.searchParams.get("limit")) });
     }
@@ -5203,8 +5595,9 @@ var index_default = {
       const items = Array.isArray(body.items) ? body.items.slice(0, 100) : [];
       const saved = [];
       for (const item of items) {
-        const id = await saveConversation(env, { role: item?.role, source: item?.source === "phone" ? "phone" : "pc", kind: item?.kind, text: item?.text, ref: item?.ref });
-        saved.push({ ref: item?.ref || null, id, saved: id !== null });
+        const ref = canonicalConversationRef(item, item?.role === "agent" ? "agent" : "user");
+        const id = await saveConversation(env, { role: item?.role, source: item?.source === "phone" ? "phone" : "pc", kind: item?.kind, text: item?.text, ref });
+        saved.push({ ref, canonical_id: ref, id, saved: id !== null });
       }
       await maybeLearnFromHistory(env);
         await maybeSelfReviewWishes(env);
@@ -5263,10 +5656,15 @@ var index_default = {
       });
     }
     if (request.method === "POST" && path === "/remote/revoke") {
+      // Revoke matlab REVOKE-ALL (audit: sirf ek code band hota tha,
+      // purane sessions zinda reh jatay thay). Owner token wala ye
+      // darwaza saare pairing sessions band karta hai; naya code
+      // banana parega. Code diya ho ya all:true, natija wohi hai.
       const body = await request.json().catch(() => ({}));
-      if (!body.code) return json({ ok: false, error: "code is required" }, 400);
-      await env.SYSTEM_DB.prepare("UPDATE remote_sessions SET revoked = 1 WHERE code = ?").bind(await sha256Hex(String(body.code).trim().toUpperCase())).run();
-      return json({ ok: true });
+      if (!body.code && body.all !== true) return json({ ok: false, error: "code is required" }, 400);
+      const r = await env.SYSTEM_DB.prepare(
+        "UPDATE remote_sessions SET revoked = 1 WHERE revoked = 0").run();
+      return json({ ok: true, revoked_all: true, revoked: r.meta?.changes ?? null });
     }
     if (request.method === "GET" && path === "/quota") {
       return json({ ok: true, quota: await getQuota(env) });
@@ -5346,6 +5744,22 @@ var index_default = {
       if (looksSecret(body.key, body.value)) {
         return json({ ok: false, error: "secret memory mein save nahi hota" }, 400);
       }
+      if (body.kind === "wishlist") {
+        // Manual raasta bhi ek darwaze se: declined/done khwahish is se
+        // wapas zinda nahi hoti. Owner waqai dobara kholna chahe to
+        // wishes status wala raasta hai, woh wazeh faisla hai.
+        let data = {};
+        try { data = JSON.parse(String(body.value)); } catch { data = {}; }
+        const text = String(data?.text || body.value || "").trim();
+        const clash = (await listWishes(env).catch(() => []))
+          .find((w) => w.key === memoryKey(body.key) || wishSimilar(w.text, text));
+        if (clash && clash.status !== "open") {
+          return json({ ok: false, error: "ye khwahish band ho chuki hai, is raaste se wapas zinda nahi hogi" }, 409);
+        }
+        if (wishImplemented({ key: memoryKey(body.key), text })) {
+          return json({ ok: false, error: "ye kami poori ho chuki hai, khwahish nahi banti" }, 409);
+        }
+      }
       await ensureMemorySource(env);
       const existing = await env.MEMORY_DB.prepare(
         "SELECT id FROM facts WHERE key = ? ORDER BY updated_at DESC LIMIT 1"
@@ -5409,17 +5823,72 @@ var index_default = {
       const body = await request.json().catch(() => ({}));
       if (!body.command || String(body.command).length > 4000) return json({ ok: false, error: "command is required (max 4000 chars)" }, 400);
       const taskId = "task-" + Date.now().toString(36) + "-" + crypto.randomUUID().slice(0, 8);
+      // Canonical pehchan: idempotency_key ho to history refs usi se
+      // ("<key>:user"/"<key>:agent"), warna backend ka bheja ref,
+      // warna task wala purana ref. Teeno jagah ek hi pehchan.
+      const idemKey = cleanIdempotencyKey(body.idempotency_key);
+      const kind = body.kind === "call" || (idemKey || "").startsWith("call-tool:") ? "call" : "chat";
+      const userRef = canonicalConversationRef(
+        { ref: idemKey ? null : body.history_ref, idempotency_key: idemKey }, "user") || taskId + ":user";
+      const agentRef = canonicalConversationRef(
+        { ref: idemKey ? null : body.agent_history_ref, idempotency_key: idemKey }, "agent") || taskId + ":agent";
+      // Duplicate submit gate: wohi key pehle aa chuki ho to brain
+      // dobara nahi chalta, naya task nahi banta, saaf 409 milta hai.
+      // Task pehle likha jata hai taake barabar aaye do submit mein
+      // bhi unique index doosray ko rok de. Schema na ban sakay to
+      // purana rasta chalta hai (command kabhi is wajah se na rukay).
+      let taskInserted = false;
+      if (idemKey) {
+        try {
+          await ensureTaskIdempotency(env);
+          const existing = await env.SYSTEM_DB.prepare(
+            "SELECT id, status FROM tasks WHERE idempotency_key = ?"
+          ).bind(idemKey).first();
+          if (existing) {
+            return json({ ok: false, duplicate: true, task_id: existing.id,
+              error: "ye command pehle hi mil chuki hai, dobara nahi chalayi",
+              idempotency_key: idemKey, history_ref: userRef,
+              agent_history_ref: agentRef, canonical_id: userRef }, 409);
+          }
+          await env.SYSTEM_DB.prepare(
+            "INSERT INTO tasks (id, command, source, status, created_at, idempotency_key) VALUES (?, ?, ?, ?, ?, ?)"
+          ).bind(taskId, body.command, body.source || "laptop", "running", nowISO(), idemKey).run();
+          taskInserted = true;
+        } catch {
+          if (!taskInserted) {
+            const existing = await env.SYSTEM_DB.prepare(
+              "SELECT id, status FROM tasks WHERE idempotency_key = ?"
+            ).bind(idemKey).first().catch(() => null);
+            if (existing && existing.id !== taskId) {
+              return json({ ok: false, duplicate: true, task_id: existing.id,
+                error: "ye command pehle hi mil chuki hai, dobara nahi chalayi",
+                idempotency_key: idemKey, history_ref: userRef,
+                agent_history_ref: agentRef, canonical_id: userRef }, 409);
+            }
+          }
+        }
+      }
       const memories = await retrieveMemories(env, body.command);
       const result = await runPlanWithSearch(env, body.command, memories, body.persona, body.state);
-      await env.SYSTEM_DB.prepare(
-        "INSERT INTO tasks (id, command, source, status, created_at) VALUES (?, ?, ?, ?, ?)"
-      ).bind(taskId, body.command, body.source || "laptop", result.error ? "failed" : "running", nowISO()).run();
+      if (taskInserted) {
+        await env.SYSTEM_DB.prepare(
+          "UPDATE tasks SET status=? WHERE id=?"
+        ).bind(result.error ? "failed" : "running", taskId).run().catch(() => {});
+      } else {
+        await env.SYSTEM_DB.prepare(
+          "INSERT INTO tasks (id, command, source, status, created_at) VALUES (?, ?, ?, ?, ?)"
+        ).bind(taskId, body.command, body.source || "laptop", result.error ? "failed" : "running", nowISO()).run();
+      }
       // Phone queue wala user message pehle hi save hai; desktop se
       // seedha aaya command yahan save hota hai taake dono par dikhe.
+      // Backend ne wohi canonical ref se pehle save kiya ho to ref
+      // dedupe se duplicate nahi banta.
       if (!body.queue_id) {
-        await saveConversation(env, { role: "user", source: body.source === "remote-phone" ? "phone" : "pc", kind: "chat", text: body.command, ref: body.history_ref || taskId + ":user" });
+        await saveConversation(env, { role: "user", source: body.source === "remote-phone" ? "phone" : "pc", kind, text: body.command, ref: userRef });
       }
-      if (result.error) return json({ ok: false, task_id: taskId, error: result.error }, 502);
+      if (result.error) return json({ ok: false, task_id: taskId, error: result.error,
+        idempotency_key: idemKey, history_ref: userRef,
+        agent_history_ref: agentRef, canonical_id: userRef }, 502);
       return json({
         ok: true,
         task_id: taskId,
@@ -5430,6 +5899,8 @@ var index_default = {
         search_provider: result.search_provider || null,
         persona: personaPublic(await getPersona(env, body.persona)),
         mood: moodPublic(await getMood(env)),
+        idempotency_key: idemKey, history_ref: userRef,
+        agent_history_ref: agentRef, canonical_id: userRef,
         timings: { brain_ms: Date.now() - commandStarted, server_at: Date.now() },
         quota: await getQuota(env)
       });
@@ -5460,24 +5931,32 @@ var index_default = {
         const won = !!(claimed.meta && claimed.meta.changes > 0);
         return json({ ok: true, updated: body.queue_id, status: "running", claimed: won });
       }
+      let approvalId = null, approvalQuestion = null;
       if (body.status === "awaiting_approval") {
-        // New approval round: clear any previous decision (no replay).
+        // New approval round: clear any previous decision (no replay),
+        // asal sensitive step aur is round ki apni approval_id rakho
+        // taake phone blind approve na kare aur purana faisla na lage.
+        await ensureQueueApproval(env);
+        approvalId = crypto.randomUUID();
+        approvalQuestion = approvalQuestionFrom(body);
         if (body.task_id) {
-          await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, task_id=?, approval=NULL WHERE id=?").bind(body.status, body.task_id, body.queue_id).run();
+          await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, task_id=?, approval=NULL, approval_question=?, approval_id=? WHERE id=?").bind(body.status, body.task_id, approvalQuestion, approvalId, body.queue_id).run();
         } else {
-          await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, approval=NULL WHERE id=?").bind(body.status, body.queue_id).run();
+          await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, approval=NULL, approval_question=?, approval_id=? WHERE id=?").bind(body.status, approvalQuestion, approvalId, body.queue_id).run();
         }
       } else if (body.task_id) {
         await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, task_id=? WHERE id=?").bind(body.status, body.task_id, body.queue_id).run();
       } else {
         await env.SYSTEM_DB.prepare("UPDATE queue SET status=? WHERE id=?").bind(body.status, body.queue_id).run();
       }
-      await hubBroadcast(env, { type: "queue_status", queue_id: body.queue_id, status: body.status, task_id: body.task_id || null });
+      await hubBroadcast(env, { type: "queue_status", queue_id: body.queue_id, status: body.status, task_id: body.task_id || null,
+        approval_id: approvalId, approval_question: approvalQuestion });
       if (body.status === "awaiting_approval") {
         await sendPush(env, "approval",
-          "approval:" + body.queue_id + ":" + (body.task_id || "")).catch(() => null);
+          "approval:" + body.queue_id + ":" + (approvalId || body.task_id || "")).catch(() => null);
       }
-      return json({ ok: true, updated: body.queue_id, status: body.status });
+      return json({ ok: true, updated: body.queue_id, status: body.status,
+        approval_id: approvalId, approval_question: approvalQuestion });
     }
     if (request.method === "POST" && path === "/stop") {
       const body = await request.json().catch(() => ({}));
@@ -5497,10 +5976,27 @@ var index_default = {
         .filter((a) => a && Number.isFinite(Number(a.id)))
         .slice(0, 10)
         .map((a) => ({ id: Number(a.id), name: String(a.name || "file").slice(0, 200), kind: String(a.kind || "file").slice(0, 40) }));
+      const cleanReportReply = cleanReply(body.reply || "");
+      const idemKey = cleanIdempotencyKey(body.idempotency_key);
+      const agentRef = canonicalConversationRef(
+        { ref: idemKey ? null : body.agent_history_ref, idempotency_key: idemKey }, "agent") || body.task_id + ":agent";
+      const kind = body.kind === "call" || (idemKey || "").startsWith("call-tool:") ? "call" : "chat";
+      // Duplicate report: is task ki report pehle aa chuki hai to
+      // episode/push/conversation dobara nahi banta. (Phone stop
+      // task ko stopped karta hai lekin report nahi likhta, is liye
+      // asal report is gate se nahi rukti.)
+      const priorTask = await env.SYSTEM_DB.prepare(
+        "SELECT id, status, report FROM tasks WHERE id = ?"
+      ).bind(body.task_id).first().catch(() => null);
+      if (priorTask && priorTask.report) {
+        return json({ ok: true, saved: "report+episode", duplicate: true,
+          agent_history_ref: agentRef, canonical_id: agentRef,
+          idempotency_key: idemKey });
+      }
       const reportText = JSON.stringify({
         steps_done: body.steps_done || [],
         failures: body.failures || [],
-        reply: body.reply || "",
+        reply: cleanReportReply,
         timings: body.timings || null,
         attachments
       });
@@ -5516,17 +6012,19 @@ var index_default = {
       await env.MEMORY_DB.prepare(
         "INSERT INTO episodes (command, summary, outcome, created_at) VALUES (?, ?, ?, ?)"
       ).bind(body.command || "", reportText.slice(0, 2e3), body.outcome || "done", nowISO()).run();
-      if (body.reply) {
-        await saveConversation(env, { role: "agent", source: body.source === "remote-phone" ? "phone" : "pc", kind: "chat", text: body.reply, ref: body.agent_history_ref || body.task_id + ":agent" });
+      if (cleanReportReply) {
+        await saveConversation(env, { role: "agent", source: body.source === "remote-phone" ? "phone" : "pc", kind, text: cleanReportReply, ref: agentRef });
         await maybeLearnFromHistory(env);
         await maybeSelfReviewWishes(env);
       }
-      await hubBroadcast(env, { type: "report", task_id: body.task_id, status: body.outcome || "done", reply: body.reply || "", timings: body.timings || null });
+      await hubBroadcast(env, { type: "report", task_id: body.task_id, status: body.outcome || "done", reply: cleanReportReply, timings: body.timings || null });
       if ((body.outcome || "done") === "done" || body.outcome === "failed") {
         await sendPush(env, body.outcome === "failed" ? "failed" : "done",
           "report:" + body.task_id + ":" + (body.outcome || "done")).catch(() => null);
       }
-      return json({ ok: true, saved: "report+episode" });
+      return json({ ok: true, saved: "report+episode",
+        agent_history_ref: agentRef, canonical_id: agentRef,
+        idempotency_key: idemKey });
     }
     if (request.method === "POST" && path === "/voice/stt") {
       const apiKey = env.GROQ_API_KEY || "";
@@ -5554,7 +6052,7 @@ var index_default = {
     if (request.method === "POST" && path === "/voice/tts") {
       const body = await request.json().catch(() => ({}));
       const persona = await getPersona(env, body.persona);
-      const text = String(body.text || "").trim().slice(0, 190);
+      const text = cleanReply(body.text || "").trim().slice(0, 190);
       if (!text) return json({ ok: false, error: "text is required" }, 400);
       const res = await fetch("https://api.groq.com/openai/v1/audio/speech", { signal: AbortSignal.timeout(15000), method: "POST", headers: { Authorization: "Bearer " + (env.GROQ_API_KEY || ""), "Content-Type": "application/json" }, body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", voice: persona.voice, input: text, response_format: "wav" }) });
       if (!res.ok) return json({ ok: false, error: "tts_unavailable", provider_status: res.status, fallback: "windows-speech" }, 502);

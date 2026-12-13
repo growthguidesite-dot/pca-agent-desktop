@@ -27,7 +27,7 @@ class VscodeFolderTests(unittest.TestCase):
 
     def run_action(self, spec, exe=r"C:\Fake\Code.exe"):
         return hands.open_vscode_folder(
-            spec, _popen=lambda args: self.launched.append(args),
+            spec, _popen=lambda args, **kw: self.launched.append(args),
             _home=self.home, _exe=exe)
 
     def test_testing_folder_created_and_opened_in_vscode(self):
@@ -72,7 +72,7 @@ class VscodeFolderTests(unittest.TestCase):
 
     def test_vscode_missing_folder_still_created_no_fake_success(self):
         result = hands.open_vscode_folder(
-            "testing", _popen=lambda args: self.launched.append(args),
+            "testing", _popen=lambda args, **kw: self.launched.append(args),
             _home=self.home, _exe="")
         # _exe="" falls back to real lookup; on this machine code may or
         # may not exist, so only assert honesty either way.
@@ -110,7 +110,7 @@ class RunningAppsTests(unittest.TestCase):
         focused, launched = [], []
         result = hands.open_app(
             "VS Code", _windows=self.WINDOWS,
-            _focus=focused.append, _popen=launched.append)
+            _focus=focused.append, _popen=lambda a, **kw: launched.append(a))
         self.assertTrue(result["ok"], result)
         self.assertTrue(result["reused"])
         self.assertEqual(focused, [101])
@@ -120,7 +120,7 @@ class RunningAppsTests(unittest.TestCase):
         launched = []
         result = hands.open_app(
             "Chrome", _windows=[self.WINDOWS[0]],
-            _focus=lambda h: None, _popen=launched.append)
+            _focus=lambda h: None, _popen=lambda a, **kw: launched.append(a))
         self.assertTrue(result["ok"], result)
         self.assertFalse(result["reused"])
         self.assertEqual(len(launched), 1)
@@ -129,7 +129,7 @@ class RunningAppsTests(unittest.TestCase):
         focused, launched = [], []
         result = hands.open_app(
             "Chrome", new_window=True, _windows=self.WINDOWS,
-            _focus=focused.append, _popen=launched.append)
+            _focus=focused.append, _popen=lambda a, **kw: launched.append(a))
         self.assertFalse(result["reused"])
         self.assertEqual(focused, [])
         self.assertEqual(len(launched), 1)

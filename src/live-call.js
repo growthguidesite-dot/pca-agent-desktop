@@ -102,15 +102,42 @@
     playing = false;
   }
   var moodInstruction = "", userLine = "", agentLine = "";
+  /* Canonical pehchan bridge.js se (PCAgentIdentity). Har transcript
+     line ka apna ref hota hai: retry wohi ref dobara bhejta hai, is
+     liye backend/Worker ref-dedupe se duplicate nahi banata, aur
+     wohi baat dobara kehna (naya ref) legit repeat rehta hai. */
+  function identity() {
+    return window.PCAgentIdentity ||
+      (window.PCAgentBridge && window.PCAgentBridge.identity) || null;
+  }
+  function newKey(prefix) {
+    var id = identity();
+    if (id && id.newIdempotencyKey) return id.newIdempotencyKey(prefix);
+    return prefix + ":" + Date.now().toString(36) + "-" +
+      Math.floor(Math.random() * 0xffffffff).toString(36);
+  }
+  function postTranscriptLine(bridge, role, text, attempt) {
+    var ref = newKey("call") + ":" + role;
+    if (bridge.noteLocalCallRef) bridge.noteLocalCallRef(ref);
+    var body = JSON.stringify({ role: role, kind: "call", text: text,
+      ref: ref, idempotency_key: ref });
+    bridge.api("/api/conversation", { method: "POST", body: body })
+      .catch(function () {
+        /* Ek retry, wohi ref: pehli koshish asal mein pohanch gayi
+           ho to ref-dedupe duplicate rok dega. */
+        if (!attempt) setTimeout(function () {
+          bridge.api("/api/conversation",
+            { method: "POST", body: body }).catch(function () {});
+        }, 1500);
+      });
+  }
   function flushTranscript() {
     var bridge = window.PCAgentBridge;
     var u = userLine.trim(), a = agentLine.trim();
     userLine = ""; agentLine = "";
     if (!bridge) return;
-    if (u) bridge.api("/api/conversation", { method: "POST",
-      body: JSON.stringify({ role: "user", kind: "call", text: u }) }).catch(function () {});
-    if (a) bridge.api("/api/conversation", { method: "POST",
-      body: JSON.stringify({ role: "agent", kind: "call", text: a }) }).catch(function () {});
+    if (u) postTranscriptLine(bridge, "user", u, 0);
+    if (a) postTranscriptLine(bridge, "agent", a, 0);
   }
 
   /* PC ACCESS (call access defect fix): hukam mile to model ko
@@ -162,7 +189,6 @@
     });
   }
 
-  var lastPcCmd = { text: "", at: 0, failed: false };
   function normalizePcCommand(command) {
     var raw = String(command || "").trim();
     var m = raw.match(/^start\s+(?:chrome\s+)?((?:https?:\/\/|www\.)[^\s]+|[a-z0-9.-]+\.[a-z]{2,}(?:\/[^\s]*)?)$/i);
@@ -172,13 +198,15 @@
     if (/^systeminfo$/i.test(raw)) return "PC ki system maloomat batao";
     return raw;
   }
-  async function pcToolCommand(fc) {
+  async function pcToolCommandOnce(fc) {
     var command = normalizePcCommand((fc.args && fc.args.command) || "");
     var result;
-    if (fc.name === "pc_command" && command && lastPcCmd.failed &&
-        lastPcCmd.text === command.toLowerCase() && Date.now() - lastPcCmd.at < 120000) {
-      result = "Yehi kaam abhi fail hua tha yaar, wohi command dobara nahi bheja. User ko asal wajah batao aur poochho ke dobara try karun ya nahi; khud repeat mat karo, ho gaya mat kaho.";
-    } else if (fc.name !== "pc_command") {
+    /* Text-based repeat suppression hata diya: fail ke baad wohi
+       command user dobara kahe to woh legit repeat hai. Duplicate
+       sirf canonical tool-call id (fc.id) se rukta hai, neechay
+       gate mein. Model ko khud repeat na karnay ki hidayat
+       PC_ACCESS mein pehle se hai. */
+    if (fc.name !== "pc_command") {
       result = "Ye tool maujood nahi hai. PC ka kaam ho to pc_command tool use karo.";
     } else if (!command) {
       result = "Command khaali tha, PC par kuch nahi bheja. User se saaf poochho kya karna hai.";
@@ -189,7 +217,9 @@
         setStatus("PC par kaam kar raha hoon..."); setCore("working");
         addLog("PC ko bheja: " + command, true);
         var started = await bridge.api("/api/command", { method: "POST",
-          body: JSON.stringify({ command: command }) });
+          body: JSON.stringify({ command: command, source: "call",
+            idempotency_key: fc.id ? "call-tool:" + fc.id
+              : newKey("call-tool") }) });
         if (!started || !started.ok || !started.job)
           throw new Error((started && started.error) || "command start nahi hua");
         var jobId = started.job.id, deadline = Date.now() + 10 * 60 * 1000, job = null;
@@ -224,14 +254,35 @@
         setDiag("PC command nahi gaya: " + String((err && err.message) || err));
       }
     }
-    if (fc.name === "pc_command" && command)
-      lastPcCmd = { text: command.toLowerCase(), at: Date.now(),
-        failed: /nahi ho saka|nahi gaya|offline|fail|masla/i.test(String(result || "")) };
     if (ws && ws.readyState === 1) {
       ws.send(JSON.stringify({ toolResponse: { functionResponses: [
         { id: fc.id, name: fc.name, response: { result: result } }] } }));
     }
     if (live) { setStatus("Call live hai, bolo"); setCore("listening"); }
+    return result;
+  }
+  /* Wohi tool call (fc.id) dobara deliver ho jaye to kaam dobara
+     nahi chalta; pehla natija hi dobara bhej diya jata hai. Naya
+     fc.id ke saath wohi command legit repeat hai aur chalega. */
+  var toolGate = null;
+  function pcToolCommand(fc) {
+    var id = identity();
+    if (!toolGate && id && id.createIdempotencyGate)
+      toolGate = id.createIdempotencyGate(50);
+    if (!toolGate || !fc || fc.id == null)
+      return pcToolCommandOnce(fc);
+    var first = !toolGate.has(fc.id);
+    var pending = toolGate.run(fc.id, function () {
+      return pcToolCommandOnce(fc);
+    });
+    if (first) return pending;
+    return Promise.resolve(pending).then(function (result) {
+      if (ws && ws.readyState === 1) {
+        ws.send(JSON.stringify({ toolResponse: { functionResponses: [
+          { id: fc.id, name: fc.name, response: { result: result } }] } }));
+      }
+      return result;
+    });
   }
   function cleanup() {
     flushTranscript();

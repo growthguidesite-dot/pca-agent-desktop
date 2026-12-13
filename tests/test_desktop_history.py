@@ -84,14 +84,17 @@ class HistoryFileTest(unittest.TestCase):
         # Wohi ref dobara: duplicate nahi
         self.assertIsNone(features.append_history(
             "user", "Chrome kholo", ref="job:7:user", ts=2001))
-        # Server sync copy: ref alag (task:user) lekin wohi baat,
-        # qareebi waqt: merge par duplicate nahi banta
+        # Server sync copy: wohi canonical ref (backend/Worker ab
+        # ek hi ref istemal karte hain) merge par duplicate nahi
+        # banta, chahe source/kind alag hon (cross-source copy).
         added = features.merge_history([
-            {"id": 5, "role": "user", "source": "pc", "kind": "chat",
-             "text": "Chrome kholo", "ref": "task-9:user",
+            {"id": 5, "role": "user", "source": "phone", "kind": "call",
+             "text": "Chrome kholo", "ref": "job:7:user",
+             "canonical_id": "job:7:user",
              "created_at": "1970-01-01T00:33:25Z"},
             {"id": 6, "role": "agent", "source": "pc", "kind": "chat",
-             "text": "Chrome khol diya yaar", "ref": "task-9:agent",
+             "text": "Chrome khol diya yaar", "ref": "job:7:agent",
+             "canonical_id": "job:7:agent",
              "created_at": "1970-01-01T00:33:30Z"},
             {"id": 7, "role": "user", "source": "phone", "kind": "call",
              "text": "mera password hunter2 hai", "ref": None,
@@ -100,9 +103,11 @@ class HistoryFileTest(unittest.TestCase):
         self.assertEqual(added, 1, "sirf agent jawab naya, baaki dedupe/secret")
         texts = [e["text"] for e in features.load_history()]
         self.assertEqual(texts, ["Chrome kholo", "Chrome khol diya yaar"])
-        # Wohi baat bohat der baad dobara kahi jaye to woh nayi entry hai
+        # Legit repeat: wohi baat nayi pehchan ke saath foran dobara
+        # kahi jaye to woh nayi entry hai, text se kabhi nahi dabti.
         self.assertIsNotNone(features.append_history(
-            "user", "Chrome kholo", ts=2000 + 3600))
+            "user", "Chrome kholo", ref="pc-chat:naya-key:user",
+            ts=2001))
 
     def test_corrupt_file_is_empty_not_crash(self):
         features.HISTORY.write_text("{aadhi file", encoding="utf-8")

@@ -6,6 +6,105 @@
    unreachable the UI says OFFLINE honestly instead of inventing readings. */
 (function () {
   "use strict";
+  /* Canonical message identity (Phase 1, 2026-12-13 audit).
+     Duplicate ki pehchan TEXT se nahi hoti: wohi baat dobara kehna
+     (legit repeat) dabna nahi chahiye, aur wohi message PC/Phone/
+     call se alag source/kind ke saath aaye to duplicate bhi nahi
+     banna chahiye. Pehchan sirf canonical id / idempotency key se
+     hai. Ek message kai pehchanen le kar aa sakta hai (ref,
+     server_id, canonical_id...); koi ek bhi pehle dekhi hui se mil
+     jaye to wohi message hai. Jis message ki koi pehchan hi nahi,
+     woh kabhi duplicate nahi maana jata.
+     Interface (backend/Worker taraf ke liye): desktop har nayi
+     baat ke saath idempotency_key bhejta hai; history refs usi se
+     banein, maslan "<key>:user" aur "<key>:agent", aur conversation
+     rows mein wohi ref (ya canonical_id/idempotency_key field)
+     wapas aaye. Tab cross-source duplicate yahan pakka rukega. */
+  var identityCounter = 0;
+  function newIdempotencyKey(prefix) {
+    identityCounter += 1;
+    var rand = "";
+    try {
+      if (typeof crypto !== "undefined" && crypto.randomUUID)
+        rand = crypto.randomUUID();
+    } catch (e) {}
+    if (!rand)
+      rand = Date.now().toString(36) + "-" + identityCounter.toString(36) +
+        "-" + Math.floor(Math.random() * 0xffffffff).toString(36);
+    return String(prefix || "msg") + ":" + rand;
+  }
+  function canonicalKeys(m) {
+    var keys = [];
+    if (!m || typeof m !== "object") return keys;
+    ["canonical_id", "idempotency_key", "message_id", "ref"].forEach(
+      function (field) {
+        var v = m[field];
+        if (v != null && String(v).trim())
+          keys.push(field + ":" + String(v).trim());
+      });
+    /* ref "server:<id>" aur server_id <id> ek hi pehchan hain:
+       server sync copy aur local synced copy yahin milti hain. */
+    var ref = m.ref != null ? String(m.ref).trim() : "";
+    var serverRef = ref.match(/^server:(\d+)$/);
+    if (serverRef) keys.push("server_id:" + serverRef[1]);
+    if (m.server_id != null && String(m.server_id).trim())
+      keys.push("server_id:" + String(m.server_id).trim());
+    /* Local row id: wohi row list mein dobara aaye to pakda jaye.
+       Alag copies ke local id alag hotay hain, is liye is se koi
+       legit message kabhi nahi dabta. */
+    if (m.id != null && String(m.id).trim())
+      keys.push("row_id:" + String(m.id).trim());
+    return keys;
+  }
+  function dedupeMessages(msgs) {
+    var seen = {}, out = [];
+    (msgs || []).forEach(function (m) {
+      var keys = canonicalKeys(m);
+      var dup = keys.some(function (k) { return seen[k]; });
+      if (dup) return;
+      keys.forEach(function (k) { seen[k] = true; });
+      out.push(m);
+    });
+    return out;
+  }
+  /* Tool-call idempotency gate: wohi canonical tool call id dobara
+     aaye to kaam dobara nahi chalta, pehla natija wapas milta hai.
+     Alag id ke saath wohi command legit repeat hai, chalegi. Id na
+     ho to gate kuch nahi rokta (text se pehchan kabhi nahi). */
+  function createIdempotencyGate(limit) {
+    var cache = {}, order = [], max = limit || 50;
+    return {
+      run: function (id, fn) {
+        if (id == null || String(id) === "") return fn();
+        var key = String(id);
+        if (Object.prototype.hasOwnProperty.call(cache, key))
+          return cache[key];
+        var result = fn();
+        cache[key] = result;
+        order.push(key);
+        while (order.length > max) delete cache[order.shift()];
+        return result;
+      },
+      has: function (id) {
+        return id != null &&
+          Object.prototype.hasOwnProperty.call(cache, String(id));
+      }
+    };
+  }
+  var PCAgentIdentity = {
+    newIdempotencyKey: newIdempotencyKey,
+    canonicalKeys: canonicalKeys,
+    dedupeMessages: dedupeMessages,
+    createIdempotencyGate: createIdempotencyGate
+  };
+  if (typeof window !== "undefined") window.PCAgentIdentity = PCAgentIdentity;
+  /* Headless behavior tests (node) ke liye: DOM na ho to sirf pure
+     identity hisa de kar ruk jao, poori UI chalane ki koshish nahi. */
+  if (typeof document === "undefined") {
+    if (typeof globalThis !== "undefined")
+      globalThis.PCAgentIdentity = PCAgentIdentity;
+    return;
+  }
   var BASE = "http://127.0.0.1:47831";
   var bridgeToken = "";
   var bridgeReady = (function discover(attempt) {
@@ -249,7 +348,17 @@
         Math.min(100, 100 * q.brain_requests / q.brain_limit) + "%";
     }).catch(function () { /* not configured yet — keep last value */ });
   }
-  window.PCAgentBridge = { api: api, toast: toast, setAgentState: setAgentState };
+  /* Is session mein call log mein pehle se dikh rahi lines ke refs:
+     synced history mein wohi line dobara na dikhe (transcript
+     duplicate). Reload par ye registry khaali hoti hai, tab synced
+     copy hi dikhti hai. Pehchan ref se hai, text se kabhi nahi. */
+  var localCallRefs = {};
+  function noteLocalCallRef(ref) {
+    if (ref) localCallRefs["ref:" + ref] = true;
+  }
+  window.PCAgentBridge = { api: api, toast: toast,
+    setAgentState: setAgentState, noteLocalCallRef: noteLocalCallRef,
+    identity: PCAgentIdentity };
   tickSystem(); tickQuota();
   setInterval(tickSystem, 2000);
   everyVisible(tickQuota, 15000);
@@ -263,7 +372,27 @@
     b.setAttribute("aria-label", show ? "Stop task" : "Send command");
     b.title = show ? "Stop" : "Send";
   }
-  function showActivity(command) {
+  /* Chal rahi activity ki canonical pehchanen: synced history mein
+     wohi message aa jaye to local bubble/report chhupa do. Text
+     milanay se nahi — wohi baat dobara kehna legit hai aur us ka
+     bubble purani copy ki wajah se chhupna nahi chahiye. */
+  var activityUserKeys = {}, activityAgentKeys = {};
+  function noteActivityJob(job, idempotencyKey) {
+    if (idempotencyKey) {
+      activityUserKeys["ref:" + idempotencyKey + ":user"] = true;
+      activityUserKeys["idempotency_key:" + idempotencyKey] = true;
+      activityAgentKeys["ref:" + idempotencyKey + ":agent"] = true;
+    }
+    if (job && job.uid) {
+      activityUserKeys["ref:job:" + job.uid + ":user"] = true;
+      activityAgentKeys["ref:job:" + job.uid + ":agent"] = true;
+    }
+    if (job && job.queue_id != null)
+      activityUserKeys["ref:queue:" + job.queue_id + ":user"] = true;
+  }
+  function showActivity(command, idempotencyKey) {
+    activityUserKeys = {}; activityAgentKeys = {};
+    noteActivityJob(null, idempotencyKey);
     showStop(true);
     var empty = $("#chatempty"); if (empty) empty.style.display = "none";
     var act = $("#activity"); act.hidden = false; act.classList.remove("finished");
@@ -357,25 +486,37 @@
       var label = job.command === "__pc_agent_screen__"
         ? "Phone se screen manga" : "Phone: " + job.command;
       showActivity(label);
+      noteActivityJob(job, null);
       pollTimer = setInterval(pollJob, 500); pollJob();
     }).catch(function () { /* backend offline; system tick reports it */ });
   }
   setInterval(discoverRemoteJobs, 2000);
   var form = $("#cmdform");
+  var submitInFlight = false;
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     var input = $("#cmdinput"), v = input.value.trim();
-    if (!v || currentJob) return;
+    /* currentJob jawab ke baad set hota hai; us se pehle doosra
+       Enter wohi kaam dobara bhej deta tha. In-flight guard wohi
+       ek submit hai — kaam khatam honay ke baad wohi baat dobara
+       bhejna legit repeat hai, woh nahi rukta. */
+    if (!v || currentJob || submitInFlight) return;
     if (!online) { toast("Backend is not ready yet — wait a moment or reopen the app"); return; }
     input.value = "";
-    showActivity(v);
-    api("/api/command", { method: "POST", body: JSON.stringify({ command: v }) })
+    var idempotencyKey = newIdempotencyKey("pc-chat");
+    submitInFlight = true;
+    showActivity(v, idempotencyKey);
+    api("/api/command", { method: "POST", body: JSON.stringify({
+        command: v, idempotency_key: idempotencyKey, source: "pc" }) })
       .then(function (d) {
+        submitInFlight = false;
         if (!d.ok) { toast(d.error || "Could not start"); finishJob({ status: "failed", answer: d.error }); return; }
         currentJob = d.job.id;
+        noteActivityJob(d.job, idempotencyKey);
         pollTimer = setInterval(pollJob, 500); pollJob();
       })
       .catch(function () {
+        submitInFlight = false;
         finishJob({ status: "failed",
           answer: "Bridge is offline. The desktop shell starts it — reopen the app." });
       });
@@ -639,6 +780,7 @@
   var clearBtn = $("#btnClearChat");
   if (clearBtn) clearBtn.addEventListener("click", function () {
     if (currentJob) { toast("Task chal raha hai — pehle Stop karo ya khatam hone do"); return; }
+    activityUserKeys = {}; activityAgentKeys = {}; localCallRefs = {};
     $("#activity").hidden = true;
     $("#usermsg").hidden = true;
     showTyping(false);
@@ -1106,30 +1248,31 @@ function renderWorldVisual(box,w){
   var convAfter=0,convSig="",historyHiddenUntil=0;
   function renderSyncHistory(msgs){
     var box=$("#syncHistory");if(!box)return;
-    /* Duplicate rok (2026-12-13: har message 2 baar): wohi baat alag
-       id/ref se qareebi waqt mein dobara aye to ek hi dikhe. */
-    var seenMsg={},deduped=[];
-    msgs.forEach(function(m){
-      var key=(m.role||"")+"|"+(m.source||"")+"|"+(m.kind||"")+"|"+
-        String(m.text||"").replace(/\s+/g," ").trim().toLowerCase();
-      var prev=seenMsg[key];
-      if(prev&&Math.abs((m.ts||0)-(prev.ts||0))<600)return;
-      seenMsg[key]=m;deduped.push(m);
+    /* Duplicate rok sirf canonical pehchan se (ref/server_id/
+       canonical_id/idempotency_key). Text+waqt wala purana tareeqa
+       cross-source duplicate pakadta hi nahi tha (source/kind key
+       mein thay) aur 600s ke andar legit repeat daba deta tha. */
+    msgs=dedupeMessages(msgs).filter(function(m){
+      return !canonicalKeys(m).some(function(k){return localCallRefs[k];});
     });
-    msgs=deduped;
-    /* Local activity wala user bubble/report aur synced history ek hi
-       baat do baar dikhate thay: sync mein aa jaye to local chhupa do. */
-    var ub=$("#userbubble"),rb=$("#reportBody");
-    var norm=function(x){return String(x||"").replace(/\s+/g," ").trim().toLowerCase();};
-    if(ub&&norm(ub.textContent)&&msgs.some(function(m){
-      return m.role!=="agent"&&norm(m.text)===norm(ub.textContent);})){
+    /* Local activity wala user bubble/report aur synced history ek
+       hi message do baar dikhate thay: wohi canonical pehchan sync
+       mein aa jaye to local chhupa do. Text milana band hai. */
+    var rb=$("#reportBody");
+    var hasKey=function(m,keys){
+      return canonicalKeys(m).some(function(k){return keys[k];});
+    };
+    if(msgs.some(function(m){
+      return m.role!=="agent"&&hasKey(m,activityUserKeys);})){
       var um=$("#usermsg");if(um)um.hidden=true;
     }
-    if(rb&&norm(rb.textContent)&&msgs.some(function(m){
-      return m.role==="agent"&&norm(m.text)===norm(rb.textContent);})){
+    if(rb&&msgs.some(function(m){
+      return m.role==="agent"&&hasKey(m,activityAgentKeys);})){
       rb.style.display="none";
     }
-    var sig=msgs.map(function(m){return m.id;}).join(",");
+    var sig=msgs.map(function(m){
+      return canonicalKeys(m).join("+")||("id:"+m.id);
+    }).join(",");
     if(sig===convSig)return;convSig=sig;
     box.innerHTML="";
     var empty=$("#chatempty");

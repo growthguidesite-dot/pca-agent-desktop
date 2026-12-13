@@ -1,19 +1,42 @@
 """Exclusive-control overlay ka Windows hissa (backend taraf).
 
 Overlay window khud Tauri shell banata hai (src/indicator.html): jab agent
-kaam kar raha ho to woh poori screen par sab se upar aa jati hai, is liye
-user ke aam mouse clicks neeche wali app tak nahi pohanchte, aur overlay
-focused honay ki wajah se aam typing bhi wahin rukti hai. User "Control
-mujhe do" button ya Esc dabaye to job stop ho jata hai aur overlay gayab.
+asal mouse/keyboard step chala raha ho to woh poori screen par sab se
+upar aa jati hai, is liye user ke aam mouse clicks neeche wali app tak
+nahi pohanchte. User "Control mujhe do" button ya Esc dabaye to job stop
+ho jata hai aur overlay gayab.
 
-Masla: agent ke apne clicks/typing bhi overlay par ruk jayenge. Is liye
-sirf asal input injection ke lamhay (agent_input) overlay click-through
-(WS_EX_TRANSPARENT + WS_EX_NOACTIVATE) hota hai aur pehle wali app ko
-focus milta hai; poora step (read_ui, app launch, intezar) pass-through
-NAHI rehta. Us chhotay se waqfay mein user ka click guzar sakta hai aur
-typing ke dauran user ki typing bhi usi app mein ja sakti hai — ye
-imaandaar hadd hai, report mein likhi hai. Esc ke liye global hotkey
-watcher hai taake pass-through ke dauran bhi Esc se control wapas mile.
+Phase 1 fixes (2026-12-13 deep audit, overlay stuck + navigate race):
+
+1. Capture ke baad stuck: pehle hidden_for_capture hamesha SW_SHOW kar
+   deta tha, chahe overlay capture se pehle chhupa hi kyun na ho ya job
+   capture ke dauran khatam ho gaya ho. Indicator page ka mode pehle hi
+   "null" ho chuka hota tha, is liye woh dobara hide bhi nahi karta tha
+   aur patti casual/small-talk par atki rehti thi. Ab restore sirf tab
+   hota hai jab overlay capture se pehle asal mein nazar aa raha tha
+   AUR GUI job abhi bhi active hai. end_job() har haal mein overlay
+   hide karta hai (kaam khatam/error/casual, sab par), aur watchdog
+   woh overlay bhi hata deta hai jo baghair active GUI job ke nazar
+   aata rahe ya bohat der se bekaar khara ho.
+
+2. Chrome navigate focus race: pehle har input primitive ke baad
+   after_gui_step foran overlay ko focus de deta tha. Navigate sequence
+   (ctrl+l -> URL type -> enter) ke beech mein focus Chrome se chhin
+   jata tha, agli typing overlay mein rukti ya focus-check fail ho
+   jata tha, intermittent. Ab overlay ko focus wapas dena deferred hai
+   (REFOCUS_DELAY_S): sequence ke aglay primitive se pehle woh cancel
+   ho jata hai, sirf asal idle par overlay focus leta hai. Aur
+   before_gui_step target app ko focus de kar verify bhi karta hai ke
+   foreground asal mein wohi window hai, tab input jata hai.
+
+Masla jo rehta hai: sirf asal input injection ke lamhay (agent_input)
+overlay click-through (WS_EX_TRANSPARENT + WS_EX_NOACTIVATE) hota hai
+aur pehle wali app ko focus milta hai; poora step (read_ui, app launch,
+intezar) pass-through NAHI rehta. Us chhotay se waqfay mein user ka
+click guzar sakta hai aur typing ke dauran user ki typing bhi usi app
+mein ja sakti hai — ye imaandaar hadd hai, report mein likhi hai. Esc
+ke liye global hotkey watcher hai taake pass-through ke dauran bhi Esc
+se control wapas mile.
 
 Windows ke ilawa har jagah ye module khamosh no-op hai. Koi bhi Win32
 ghalti agent ke kaam ko nahi rokegi: sab best-effort hai, aur overlay
@@ -23,23 +46,83 @@ kabhi user ko bahar band nahi karta).
 import contextlib
 import sys
 import threading
+import time
 
 OVERLAY_TITLE = "PC Agent Control Overlay"
 
-# Jin actions ko asal screen chahiye: in se pehle overlay pass-through.
+# Sirf asal mouse/keyboard input walay actions. Screenshot, screen
+# parhna, app kholna/focus karna, chat/research/casual is mein NAHI
+# hain: un par control patti kabhi nahi aani chahiye. (Asal gate
+# backend/bridge.py ka _GUI_ACTIONS hai; ye fehrist usi se milti
+# julti rakhi hai taake dono jagah ek hi sach ho.)
 GUI_ACTIONS = frozenset({
     "click", "move_mouse", "type", "scroll", "right_click",
     "double_click", "hotkey", "clipboard_paste", "click_text",
-    "screenshot", "screen_understand", "screen_vision", "read_ui_list",
-    "open_app", "focus_app", "open_vscode_folder", "use_existing_app",
+    "use_existing_app",
 })
 
 _GWL_EXSTYLE = -20
 _WS_EX_TRANSPARENT = 0x00000020
 _WS_EX_NOACTIVATE = 0x08000000
+_SW_HIDE = 0
+_SW_SHOW = 5
+
+# Navigate jaisi sequence (ctrl+l, type, enter) ke primitives ke
+# beech overlay focus na chheenay: idle refocus itni der baad.
+REFOCUS_DELAY_S = 1.2
+# Target app ko focus de kar foreground verify karnay ki hadd.
+FOCUS_WAIT_S = 0.35
+# Baghair active GUI job ke nazar aata overlay itni der baad watchdog
+# hata dega (indicator poll race / SW_SHOW resurrection ka ilaaj).
+WATCHDOG_NO_JOB_GRACE_S = 3.0
+# Active job ke bawajood itni der koi GUI harkat na ho to patti hata
+# do; job khud nahi rukta, agla GUI step overlay dobara le aayega.
+WATCHDOG_IDLE_S = 180.0
+# Pass-through (asal typing/click) ke beech watchdog is se pehle
+# kabhi nahi torta, warna lambi typing overlay par ruk jayegi.
+WATCHDOG_PASS_THROUGH_MAX_S = 900.0
+WATCHDOG_INTERVAL_S = 1.0
 
 _lock = threading.Lock()
-_state = {"target_hwnd": None, "pass_through": False, "depth": 0}
+_state = {
+    "target_hwnd": None,
+    "pass_through": False,
+    "depth": 0,
+    # Asal GUI job chal raha hai ya nahi. remember_foreground /
+    # before_gui_step par True, end_job par False. Capture restore
+    # aur watchdog isi se faisla karte hain.
+    "job_active": False,
+    "last_activity": 0.0,
+    "visible_since": None,
+    "capture_depth": 0,
+    "refocus_gen": 0,
+}
+_refocus_timer = [None]
+_watchdog_started = [False]
+# Tests isay stub kar ke timer callback khud chala sakte hain.
+_timer_factory = threading.Timer
+
+
+def _now():
+    return time.monotonic()
+
+
+def _reset_state():
+    """State saaf karo (tests aur app band honay jaisi surat ke liye)."""
+    with _lock:
+        _state.update({
+            "target_hwnd": None, "pass_through": False, "depth": 0,
+            "job_active": False, "last_activity": 0.0,
+            "visible_since": None, "capture_depth": 0,
+        })
+        _state["refocus_gen"] += 1
+    timer = _refocus_timer[0]
+    _refocus_timer[0] = None
+    if timer is not None:
+        try:
+            timer.cancel()
+        except Exception:
+            pass
 
 
 def _user32():
@@ -58,6 +141,33 @@ def _overlay_hwnd(user32):
         return hwnd or None
     except Exception:
         return None
+
+
+def _is_visible(user32, hwnd):
+    """True/False, ya None jab Win32 se pata na chale."""
+    if not hwnd:
+        return False
+    try:
+        return bool(user32.IsWindowVisible(hwnd))
+    except Exception:
+        return None
+
+
+def _show(user32, hwnd, visible):
+    try:
+        user32.ShowWindow(hwnd, _SW_SHOW if visible else _SW_HIDE)
+        return True
+    except Exception:
+        return False
+
+
+def _hide_overlay(user32):
+    hwnd = _overlay_hwnd(user32)
+    if hwnd:
+        _show(user32, hwnd, False)
+    with _lock:
+        _state["visible_since"] = None
+    return bool(hwnd)
 
 
 def _set_pass_through(user32, hwnd, on):
@@ -83,6 +193,17 @@ def _focus_window(user32, hwnd):
     try:
         if user32.GetForegroundWindow() == hwnd:
             return True
+    except Exception:
+        pass
+    # Seedha tareeqa pehle: aksar kaam kar jata hai, aur verify bhi
+    # ho jata hai ke foreground asal mein badla ya nahi.
+    try:
+        if user32.SetForegroundWindow(hwnd) and \
+                user32.GetForegroundWindow() == hwnd:
+            return True
+    except Exception:
+        pass
+    try:
         import ctypes
         kernel32 = ctypes.windll.kernel32
         fg = user32.GetForegroundWindow()
@@ -103,9 +224,78 @@ def _focus_window(user32, hwnd):
         return False
 
 
+def _wait_foreground(user32, hwnd, timeout=FOCUS_WAIT_S):
+    """Input bhejnay se pehle verify: foreground wohi window hai.
+    SetForegroundWindow async asar karta hai; baghair intezar typing
+    overlay/purani window mein ja sakti hai (navigate race)."""
+    if not hwnd:
+        return False
+    deadline = _now() + max(0.0, timeout)
+    while True:
+        try:
+            if user32.GetForegroundWindow() == hwnd:
+                return True
+        except Exception:
+            return False
+        if _now() >= deadline:
+            return False
+        time.sleep(0.01)
+
+
+def _cancel_refocus():
+    with _lock:
+        _state["refocus_gen"] += 1
+    timer = _refocus_timer[0]
+    _refocus_timer[0] = None
+    if timer is not None:
+        try:
+            timer.cancel()
+        except Exception:
+            pass
+
+
+def _refocus_overlay_if_idle(gen):
+    """Deferred refocus: sirf tab jab beech mein koi naya GUI step,
+    capture ya job-end na hua ho (gen wohi ho), depth 0 ho, job
+    active ho aur overlay asal mein nazar aa raha ho."""
+    with _lock:
+        if gen != _state["refocus_gen"] or _state["depth"] > 0 \
+                or not _state["job_active"] \
+                or _state["capture_depth"] > 0:
+            return False
+    user32 = _user32()
+    if user32 is None:
+        return False
+    overlay = _overlay_hwnd(user32)
+    if not overlay or _is_visible(user32, overlay) is False:
+        return False
+    return _focus_window(user32, overlay)
+
+
+def _schedule_refocus():
+    _cancel_refocus()
+    with _lock:
+        gen = _state["refocus_gen"]
+    try:
+        timer = _timer_factory(
+            REFOCUS_DELAY_S, _refocus_overlay_if_idle, args=(gen,))
+        timer.daemon = True
+        _refocus_timer[0] = timer
+        timer.start()
+    except Exception:
+        pass
+    return gen
+
+
 def remember_foreground():
-    """Job shuru honay par jo app samne thi, woh yaad rakho taake agent
-    ki typing usi mein jaye, overlay mein nahi."""
+    """GUI job shuru honay par jo app samne thi, woh yaad rakho taake
+    agent ki typing usi mein jaye, overlay mein nahi. Yehi woh nishan
+    hai jis se capture-restore aur watchdog ko pata chalta hai ke
+    asal GUI job active hai."""
+    with _lock:
+        _state["job_active"] = True
+        _state["last_activity"] = _now()
+    _start_watchdog()
     user32 = _user32()
     if user32 is None:
         return
@@ -121,8 +311,15 @@ def remember_foreground():
 
 def before_gui_step():
     """Agent ka asal input: overlay lamha bhar click-through + asal app
-    ko focus. Nested input (maslan navigate ke andar ctrl+l, type,
-    enter) depth gin kar sirf sab se bahar walay par band hota hai."""
+    ko focus (verify ke saath). Nested input (maslan navigate ke andar
+    ctrl+l, type, enter) depth gin kar sirf sab se bahar walay par
+    band hota hai. Deferred overlay-refocus yahan cancel ho jata hai,
+    is liye sequence ke beech focus nahi chhinta."""
+    _cancel_refocus()
+    with _lock:
+        _state["job_active"] = True
+        _state["last_activity"] = _now()
+    _start_watchdog()
     user32 = _user32()
     if user32 is None:
         return
@@ -137,8 +334,10 @@ def before_gui_step():
     except Exception:
         fg = None
     if fg and fg != overlay:
-        # Jo app asal mein samne hai (maslan abhi khuli hui) wohi
-        # target hai; purani yaad wali app par typing nahi jayegi.
+        # Jo app asal mein samne hai (maslan abhi khuli hui, ya
+        # navigate sequence mein Chrome) wohi target hai; purani
+        # yaad wali app par typing nahi jayegi, aur focus chheenay
+        # ki zaroorat bhi nahi.
         target = fg
         with _lock:
             _state["target_hwnd"] = fg
@@ -147,12 +346,19 @@ def before_gui_step():
     with _lock:
         _state["pass_through"] = True
     if fg == overlay or not fg:
-        _focus_window(user32, target)
+        if target and _focus_window(user32, target):
+            _wait_foreground(user32, target)
 
 
 def after_gui_step():
-    """Input khatam: overlay dobara band (blocking) aur focus overlay
-    ko, taake user ki typing bhi rukay aur Esc kaam kare."""
+    """Input khatam: overlay dobara band (blocking) lekin focus FORAN
+    overlay ko nahi — navigate jaisi sequence ka agla primitive abhi
+    aana ho sakta hai aur focus chheenna wohi intermittent fail hai.
+    Refocus deferred hai; sequence jaari rahe to cancel, asal idle
+    ho to overlay focus le kar user ki typing rokta hai aur Esc
+    kaam karta hai."""
+    with _lock:
+        _state["last_activity"] = _now()
     user32 = _user32()
     if user32 is None:
         return
@@ -171,29 +377,49 @@ def after_gui_step():
         pass
     if overlay:
         _set_pass_through(user32, overlay, False)
-        _focus_window(user32, overlay)
+        _schedule_refocus()
 
 
 @contextlib.contextmanager
 def hidden_for_capture():
     """Screenshot/vision ke lamhay overlay chhupa do taake patti
-    tasveer mein na aye; baad mein waisa hi wapas. Indicator job ke
-    baqi waqt nazar aata rehta hai, sirf capture ka lamha chhupta hai."""
+    tasveer mein na aye.
+
+    Restore ka usool (stuck-overlay fix): SW_SHOW sirf tab jab
+    overlay capture se pehle asal mein nazar aa raha tha AUR GUI job
+    abhi bhi active hai. Casual screenshot par overlay pehle se
+    chhupa hota hai — usay zinda karna hi woh bug tha jis se patti
+    small-talk par atki rehti thi. Job capture ke dauran khatam ho
+    jaye to bhi restore nahi hoga."""
+    _cancel_refocus()
     user32 = _user32()
     hwnd = _overlay_hwnd(user32) if user32 else None
-    if user32 and hwnd:
-        try:
-            user32.ShowWindow(hwnd, 0)  # SW_HIDE
-        except Exception:
-            hwnd = None
+    with _lock:
+        _state["capture_depth"] += 1
+        outermost = _state["capture_depth"] == 1
+        job_active = _state["job_active"]
+    was_visible = _is_visible(user32, hwnd) if hwnd else False
+    if user32 and hwnd and outermost:
+        # Nazar aa raha ho ya atka hua ho, capture se pehle chhupao.
+        if was_visible is not False:
+            _show(user32, hwnd, False)
     try:
         yield
     finally:
-        if user32 and hwnd:
-            try:
-                user32.ShowWindow(hwnd, 5)  # SW_SHOW
-            except Exception:
-                pass
+        with _lock:
+            _state["capture_depth"] = max(
+                0, _state["capture_depth"] - 1)
+            still_outermost = _state["capture_depth"] == 0
+            job_active = _state["job_active"]
+        if user32 and hwnd and still_outermost:
+            if was_visible and job_active:
+                _show(user32, hwnd, True)
+                _schedule_refocus()
+            elif was_visible and not job_active:
+                # Atki hui patti thi; capture ke baad bhi chhupi rahe.
+                _show(user32, hwnd, False)
+                with _lock:
+                    _state["visible_since"] = None
 
 
 @contextlib.contextmanager
@@ -204,6 +430,71 @@ def agent_input():
         yield
     finally:
         after_gui_step()
+
+
+# ---- Watchdog -------------------------------------------------------
+# Indicator page ka mode aur asal window kabhi alag ho jayein (poll
+# race, capture resurrection, page hang) to backend khud overlay hata
+# deta hai. User kabhi atki patti ke saath band nahi rehta.
+def watchdog_tick(now=None):
+    """Ek watchdog jaanch. Wapas: kya kiya ('hidden-no-job',
+    'hidden-idle', 'reset-pass-through') ya None."""
+    now = _now() if now is None else now
+    user32 = _user32()
+    if user32 is None:
+        return None
+    overlay = _overlay_hwnd(user32)
+    if not overlay or _is_visible(user32, overlay) is False:
+        with _lock:
+            _state["visible_since"] = None
+        return None
+    with _lock:
+        if _state["visible_since"] is None:
+            _state["visible_since"] = now
+        visible_since = _state["visible_since"]
+        job_active = _state["job_active"]
+        depth = _state["depth"]
+        pass_through = _state["pass_through"]
+        last_activity = _state["last_activity"]
+        capture_depth = _state["capture_depth"]
+    if capture_depth > 0:
+        return None
+    if not job_active and now - visible_since >= WATCHDOG_NO_JOB_GRACE_S:
+        _cancel_refocus()
+        _hide_overlay(user32)
+        return "hidden-no-job"
+    idle_limit = WATCHDOG_PASS_THROUGH_MAX_S if depth > 0 \
+        else WATCHDOG_IDLE_S
+    if job_active and last_activity \
+            and now - last_activity >= idle_limit:
+        _cancel_refocus()
+        with _lock:
+            _state["depth"] = 0
+            _state["pass_through"] = False
+        _set_pass_through(user32, overlay, False)
+        _hide_overlay(user32)
+        return "reset-pass-through" if (depth > 0 or pass_through) \
+            else "hidden-idle"
+    return None
+
+
+def _start_watchdog():
+    if sys.platform != "win32" or _watchdog_started[0]:
+        return False
+    _watchdog_started[0] = True
+
+    def _watch():
+        while True:
+            time.sleep(WATCHDOG_INTERVAL_S)
+            try:
+                watchdog_tick()
+            except Exception:
+                pass
+
+    thread = threading.Thread(target=_watch, daemon=True,
+                              name="pc-agent-overlay-watchdog")
+    thread.start()
+    return True
 
 
 # ---- Esc global hotkey watcher -------------------------------------
@@ -262,18 +553,22 @@ def stop_escape_watch():
 
 
 def end_job():
-    """Job khatam/ruka: overlay agar pass-through reh gaya ho to theek
-    karo; overlay chhupana uski apni poll ka kaam hai (job khatam dekh
-    kar khud gayab ho jati hai), is liye user kabhi band nahi rehta."""
+    """Job khatam/ruka/fail — ya casual job jo GUI tha hi nahi: overlay
+    har haal mein hide, pass-through theek, deferred refocus cancel.
+    Pehle ye sirf pass-through theek karta tha aur chhupana indicator
+    poll par chhor deta tha; poll ka mode asal window se alag ho jaye
+    to patti atki rehti thi. Ab backend khud lazmi chhupata hai."""
     stop_escape_watch()
+    _cancel_refocus()
+    with _lock:
+        _state["job_active"] = False
+        _state["pass_through"] = False
+        _state["depth"] = 0
+        _state["visible_since"] = None
     user32 = _user32()
     if user32 is None:
         return
-    with _lock:
-        was = _state["pass_through"]
-        _state["pass_through"] = False
-        _state["depth"] = 0
-    if was:
-        overlay = _overlay_hwnd(user32)
-        if overlay:
-            _set_pass_through(user32, overlay, False)
+    overlay = _overlay_hwnd(user32)
+    if overlay:
+        _set_pass_through(user32, overlay, False)
+        _show(user32, overlay, False)

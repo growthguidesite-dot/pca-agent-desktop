@@ -30,6 +30,7 @@ import urllib.error
 import urllib.request
 
 import settings_store
+import hands
 from hands import (
     click, focus_app, list_running_apps, move_mouse, open_app,
     use_existing_app,
@@ -64,8 +65,8 @@ ALLOWED_ACTIONS = frozenset({
 # Worker's needs_approval flag): send/delete/pay/post, file deletion, and
 # running any code/command.
 APPROVAL_ACTIONS = SENSITIVE | {"delete_file", "run_code", "run_tests"}
-_EXECUTABLE_SUFFIXES = (".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse",
-                        ".wsf", ".scr", ".com", ".msi", ".dll", ".lnk", ".reg")
+# Ek hi list hands mein hai (code_project bhi wohi use karta hai).
+_EXECUTABLE_SUFFIXES = hands.EXECUTABLE_SUFFIXES
 USER_AGENT = "PC-Agent/1.0"
 
 def _redact_response(value, owner_token):
@@ -412,16 +413,62 @@ def _sensitive_gui_label(text):
     return bool(_SENSITIVE_GUI_RE.search(str(text or "")))
 
 
-def _gui_approval_question(action, detail, step):
-    """Hassas GUI step ho to approval sawal, warna None."""
+def _has_newline(text):
+    # Beech wala newline bhi Enter hai: "salam\nkaisa" type karte hi
+    # pehli line bhej/chala deta hai. Sirf aakhir wala check karna
+    # bypass tha (audit Phase 0).
+    return "\n" in str(text or "") or "\r" in str(text or "")
+
+
+def _hotkey_keys(raw):
+    return {k.strip().lower() for k in str(raw or "").split("+") if k.strip()}
+
+
+def _gui_approval_question(action, detail, step, foreground=None):
+    """Hassas GUI step ho to approval sawal, warna None.
+
+    foreground: samne wali window {process, title} ya None. Plain
+    type/hotkey/paste kisi app ka naam nahi batata, is liye shell
+    pehchan samne wali window se hoti hai — cmd/PowerShell samne
+    ho to type karna shell command likhna hai."""
+    fg_shell = bool(foreground) and hands.is_shell_window(
+        foreground.get("process"), foreground.get("title"))
+    fg_name = (foreground or {}).get("title") or \
+        (foreground or {}).get("process") or "terminal"
     if action == "click_text" and _sensitive_gui_label(detail):
         return f"screen par '{detail}' dabana hai, ye hassas kaam hai"
     if action == "hotkey":
-        keys = {k.strip().lower() for k in str(detail).split("+")}
+        keys = _hotkey_keys(detail)
+        if keys in ({"ctrl", "v"}, {"shift", "insert"}) and \
+                (fg_shell or foreground is None):
+            # Terminal mein paste = command chal sakta hai. Samne
+            # wali window pehchani na jaye to bhi approval (fail-
+            # closed), kyunke paste khud execute kar sakta hai.
+            return ("paste karna hai aur samne terminal ho sakta "
+                    "hai, paste mein nayi line ho to command foran "
+                    "chal jayegi")
+        if "delete" in keys:
+            return "Delete dabana hai, is se cheez delete ho sakti hai"
         if "enter" in keys:
+            if fg_shell:
+                return (f"'{fg_name}' mein Enter dabana hai, is se "
+                        "shell command chal jayegi")
             return "Enter dabana hai, is se message/form bheja ja sakta hai"
-    if action == "type" and str(detail).rstrip(" \t").endswith(("\n", "\r")):
-        return "text ke aakhir mein Enter hai, is se bheja ja sakta hai"
+    if action == "type":
+        if fg_shell:
+            return (f"'{fg_name}' (terminal) mein ye likhna hai: "
+                    f"{str(detail)[:300]!r} — ye shell command ban "
+                    "sakta hai")
+        if _has_newline(detail):
+            return ("text ke andar Enter (nayi line) hai, is se "
+                    "message/form bheja ya command chal sakta hai")
+    if action == "clipboard_paste" and (fg_shell or foreground is None):
+        return (f"'{fg_name}' mein paste karna hai, ye terminal ho "
+                "to paste ki nayi line command foran chala degi")
+    if action == "right_click" and (fg_shell or foreground is None):
+        # Windows Terminal / cmd mein right-click paste karta hai.
+        return (f"'{fg_name}' mein right-click karna hai, ye "
+                "terminal ho to paste ho kar command chal sakta hai")
     if action == "use_existing_app":
         try:
             spec = json.loads(detail) if isinstance(detail, str) else detail
@@ -429,19 +476,37 @@ def _gui_approval_question(action, detail, step):
             spec = {}
         if isinstance(spec, dict):
             op = str(spec.get("op") or "").lower()
+            app = str(spec.get("app") or "")
+            shell = hands.is_shell_app(app)
             if op == "click_text" and _sensitive_gui_label(spec.get("text")):
-                return (f"{spec.get('app')} mein '{spec.get('text')}' "
+                return (f"{app} mein '{spec.get('text')}' "
                         "dabana hai, ye hassas kaam hai")
             if op == "hotkey":
-                keys = {k.strip().lower()
-                        for k in str(spec.get("keys") or "").split("+")}
-                app = str(spec.get("app") or "").lower()
-                if "enter" in keys and any(a in app for a in _MESSAGING_APPS):
-                    return (f"{spec.get('app')} mein Enter dabana hai, "
+                keys = _hotkey_keys(spec.get("keys"))
+                if shell and keys in ({"ctrl", "v"},
+                                      {"shift", "insert"}):
+                    return (f"{app} (terminal) mein paste karna hai, "
+                            "paste mein nayi line ho to command foran "
+                            "chal jayegi")
+                if "delete" in keys:
+                    return (f"{app} mein Delete dabana hai, is se "
+                            "cheez delete ho sakti hai")
+                if "enter" in keys and shell:
+                    return (f"{app} (terminal) mein Enter dabana hai, "
+                            "is se shell command chal jayegi")
+                if "enter" in keys and any(
+                        a in app.lower() for a in _MESSAGING_APPS):
+                    return (f"{app} mein Enter dabana hai, "
                             "is se message bheja ja sakta hai")
-            if op == "type" and str(spec.get("text") or "").rstrip(" \t") \
-                    .endswith(("\n", "\r")):
-                return "text ke aakhir mein Enter hai, is se bheja ja sakta hai"
+            if op == "type":
+                if shell:
+                    return (f"{app} (terminal) mein ye likhna hai: "
+                            f"{str(spec.get('text') or '')[:300]!r} — "
+                            "ye shell command ban sakta hai")
+                if _has_newline(spec.get("text")):
+                    return ("text ke andar Enter (nayi line) hai, is "
+                            "se message/form bheja ya command chal "
+                            "sakta hai")
     if action == "browser_task":
         try:
             spec = json.loads(detail) if isinstance(detail, str) else detail
@@ -463,13 +528,33 @@ def _gui_approval_question(action, detail, step):
 
 def _click_target_label(x, y, ui_items=None):
     """Coordinate par kaun sa element hai, naam UI list se. Na mile
-    to khaali string (approval gate naam par chalta hai)."""
+    to khaali string (approval gate naam par chalta hai).
+
+    Pehle bounds: point jis element ke andar hai wohi asal target
+    hai — bara "Send" button kinare se click ho to center door
+    honay par bhi pakda jaye. Overlap ho to hassas label ko
+    tarjeeh (fail-safe). Bounds na hon (purani list) to center se
+    qareeb tareen element, 40px ke andar."""
     items = ui_items
     if items is None:
         try:
             items = read_ui_list().get("items", [])
         except Exception:
             return ""
+    containing = []
+    for item in items or []:
+        try:
+            left, top = int(item["left"]), int(item["top"])
+            right, bottom = int(item["right"]), int(item["bottom"])
+        except Exception:
+            continue
+        if left <= x <= right and top <= y <= bottom:
+            containing.append((max(1, (right - left) * (bottom - top)),
+                               str(item.get("name") or "")))
+    if containing:
+        sensitive = [c for c in containing if _sensitive_gui_label(c[1])]
+        pool = sensitive or containing
+        return min(pool)[1]
     best, best_dist = "", None
     for item in items or []:
         try:
@@ -481,8 +566,11 @@ def _click_target_label(x, y, ui_items=None):
     return best
 
 
+_FOREGROUND_UNSET = object()
+
+
 def do_step(step, approval_callback=None, stop_event=None,
-            _ui_items=None):
+            _ui_items=None, _foreground_window=_FOREGROUND_UNSET):
     """Do ONE Brain step, then return the new screen state (UI list).
 
     Desktop-side enforcement, independent of the Worker: strict action
@@ -505,7 +593,15 @@ def do_step(step, approval_callback=None, stop_event=None,
         return {"ok": False, "action": action, "stopped_by_owner": True,
                 "error": "stopped by Owner"}
     needs_approval = action in APPROVAL_ACTIONS
-    gui_question = _gui_approval_question(action, detail, step)
+    # Plain type/hotkey/paste/right-click app ka naam nahi batata:
+    # samne wali window shell ho to ye shell command hai. Sirf in
+    # actions par foreground parho, har step par nahi.
+    foreground = _foreground_window
+    if foreground is _FOREGROUND_UNSET:
+        foreground = hands.foreground_window() if action in (
+            "type", "hotkey", "clipboard_paste", "right_click") else None
+    gui_question = _gui_approval_question(action, detail, step,
+                                          foreground=foreground)
     if gui_question:
         needs_approval = True
     if action in ("click", "right_click", "double_click"):
@@ -521,19 +617,57 @@ def do_step(step, approval_callback=None, stop_event=None,
     if action in ("write_file", "create_file", "edit_file", "write_code"):
         # Ordinary document/code writes keep the Owner's no-prompt rule, but
         # writing an executable/script (persistence risk) always asks.
-        if _step_target_path(detail, step).lower().endswith(_EXECUTABLE_SUFFIXES):
+        if hands.is_executable_path(_step_target_path(detail, step)):
+            # Approval sawal mein asal file ka naam lazmi (phone par
+            # bhi yehi jata hai): sirf action/detail JSON ho to lambi
+            # content ke peeche file naam chhup sakta tha.
+            gui_question = (
+                "%s: chalane wali (executable/script) file likhni "
+                "hai: %s" % (action, _step_target_path(detail, step)))
+            needs_approval = True
+    approved_executable = False
+    if action == "code_project":
+        # code_project bhi create_file wala usool: executable/script
+        # file project ke andar ho to approval lazmi (audit Phase 0
+        # — pehle .bat/.ps1 baghair approval ban jati thi).
+        executable_files = [name for name
+                            in features.code_project_files(detail)
+                            if hands.is_executable_path(name)]
+        if executable_files:
+            gui_question = ("project mein chalane wali "
+                            "(executable/script) file likhni hai: "
+                            + ", ".join(executable_files[:10])
+                            + (" aur %d mazeed" % (len(executable_files) - 10)
+                               if len(executable_files) > 10 else ""))
             needs_approval = True
     if needs_approval:
         ask = approval_callback or ask_owner
-        question = (f"delete this file: {_step_target_path(detail, step)}"
-                    if action == "delete_file"
-                    else gui_question or f"{action}: {detail}")
+        if action == "delete_file":
+            question = f"delete this file: {_step_target_path(detail, step)}"
+        elif action in ("run_code", "run_tests"):
+            # Shell command asal shakal mein sawal mein lazmi, taake
+            # phone/desktop par owner andha approve na kare.
+            command_text = detail
+            if action == "run_tests":
+                try:
+                    spec = json.loads(detail)
+                except Exception:
+                    spec = None
+                if isinstance(spec, dict):
+                    command_text = str(spec.get("command")
+                                       or "python -m pytest -q")
+                    if spec.get("path"):
+                        command_text += " (folder: %s)" % spec["path"]
+            question = f"{action}: ye command chalani hai: {command_text}"
+        else:
+            question = gui_question or f"{action}: {detail}"
         if not ask(question[:2000]):
             return {"ok": False, "action": action, "stopped_by_owner": True}
         # Approval ke dauran Stop aa gaya ho to approved step bhi na chale.
         if stop_event is not None and stop_event.is_set():
             return {"ok": False, "action": action, "stopped": True,
                     "error": "stopped by Owner"}
+        approved_executable = True
     if action == "open_app":
         # detail: plain naam, ya JSON {"name": "...", "new_window": true}
         # nayi window sirf tab jab owner wazeh kahe; warna khuli app reuse.
@@ -636,7 +770,8 @@ def do_step(step, approval_callback=None, stop_event=None,
         except Exception: spec={"url":detail}
         result = features.browser_task(spec)
     elif action == "code_project":
-        result = features.code_project(detail)
+        result = features.code_project(
+            detail, allow_executable=approved_executable)
     elif action == "run_tests":
         result = features.run_tests(detail, stop_event=stop_event)
     elif action == "save_shortcut":

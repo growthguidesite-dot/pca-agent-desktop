@@ -74,7 +74,7 @@ class ExistingAppTests(unittest.TestCase):
         launched = []
         result = hands.open_app("Chrome", _windows=WINDOWS,
                                 _focus=lambda h: False,
-                                _popen=launched.append)
+                                _popen=lambda a, **kw: launched.append(a))
         self.assertFalse(result["ok"])
         self.assertEqual(launched, [])  # doosra Chrome nahi khula
 

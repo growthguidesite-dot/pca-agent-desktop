@@ -28,7 +28,12 @@ function fakeDb() {
           if (sql.includes("text = ?")) return [...tables.conversation].reverse().find(r => r.role === args[0] && r.source === args[1] && r.kind === args[2] && r.text === args[3]) || null;
           return tables.conversation.find(r => r.ref === args[0]) || null;
         }
-        if (sql.includes("FROM tasks")) { const fin = tables.tasks.filter(r => ["done","failed","stopped"].includes(r.status)); return fin[fin.length - 1] || null; }
+        if (sql.includes("FROM tasks")) {
+          if (sql.includes("WHERE idempotency_key = ?")) return tables.tasks.find(r => r.idempotency_key === args[0]) || null;
+          if (sql.includes("WHERE id = ?")) return tables.tasks.find(r => r.id === args[0]) || null;
+          if (sql.includes("WHERE command = ?")) return [...tables.tasks].reverse().find(r => r.command === args[0]) || null;
+          const fin = tables.tasks.filter(r => ["done","failed","stopped"].includes(r.status)); return fin[fin.length - 1] || null;
+        }
         if (sql.includes("FROM facts")) {
           if (sql.includes("kind = ? AND key = ?")) return tables.facts.find(r => r.kind === args[0] && r.key === args[1]) || null;
           if (sql.includes("kind='skill' AND key=?")) return tables.facts.find(r => r.kind === "skill" && r.key === args[0]) || null;
@@ -55,6 +60,7 @@ function fakeDb() {
         if (sql.includes("FROM agent_goals")) return { results: [...tables.goals].reverse() };
         if (sql.includes("FROM agent_knowledge")) return { results: [...tables.knowledge].reverse() };
         if (sql.includes("FROM queue")) return { results: [...tables.queue].reverse() };
+        if (sql.includes("FROM tasks")) return { results: [...tables.tasks].reverse() };
         if (sql.includes("FROM push_subscriptions")) return { results: tables.pushSubs.filter(r => r.enabled === 1) };
         if (sql.includes("FROM episodes")) return { results: tables.episodes.slice().reverse() };
         if (sql.includes("FROM conversation")) {
@@ -75,6 +81,10 @@ function fakeDb() {
           return { meta: { changes: 1, last_row_id: nextId - 1 } };
         }
         if (sql.includes("UPDATE remote_sessions SET revoked")) {
+          if (sql.includes("WHERE revoked = 0")) {
+            let n = 0; for (const r of tables.sessions) if (!r.revoked) { r.revoked = 1; n++; }
+            return { meta: { changes: n } };
+          }
           const r = tables.sessions.find(x => x.code === args[0]); if (r) r.revoked = 1;
           return { meta: { changes: r ? 1 : 0 } };
         }
@@ -85,7 +95,7 @@ function fakeDb() {
           const r = tables.rate.get(args[0]); if (r) r.count++; return { meta: { changes: 1 } };
         }
         if (sql.includes("INSERT INTO queue")) {
-          const row = { id: nextId++, command: args[0], source: "remote-phone", status: "queued", created_at: args[1], session_id: args[2], task_id: null, approval: null };
+          const row = { id: nextId++, command: args[0], source: "remote-phone", status: "queued", created_at: args[1], session_id: args[2], task_id: null, approval: null, approval_question: null, approval_id: null };
           tables.queue.push(row); return { meta: { changes: 1, last_row_id: row.id } };
         }
         if (sql.includes("UPDATE queue SET approval")) {
@@ -100,11 +110,31 @@ function fakeDb() {
         }
         if (sql.includes("approval=NULL")) {
           const r = tables.queue.find(x => x.id === args[args.length - 1]);
-          if (r) { r.status = args[0]; r.approval = null; }
+          if (r) {
+            r.status = args[0]; r.approval = null;
+            if (sql.includes("approval_question=?")) {
+              const off = sql.includes("task_id=?") ? 1 : 0;
+              if (off) r.task_id = args[1];
+              r.approval_question = args[1 + off]; r.approval_id = args[2 + off];
+            }
+          }
+          return { meta: { changes: r ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE tasks SET approval")) {
+          const r = tables.tasks.find(x => x.id === args[1]);
+          if (r) r.approval = args[0];
           return { meta: { changes: r ? 1 : 0 } };
         }
         if (sql.includes("INSERT INTO tasks")) {
-          tables.tasks.push({ id: args[0], command: args[1], source: args[2], status: args[3], report: args[6] });
+          const hasIdem = sql.includes("idempotency_key");
+          if (hasIdem && tables.tasks.some(r => r.idempotency_key === args[5])) {
+            throw new Error("UNIQUE constraint failed: tasks.idempotency_key");
+          }
+          tables.tasks.push({ id: args[0], command: args[1], source: args[2], status: args[3],
+            created_at: args[4] || new Date().toISOString(),
+            finished_at: hasIdem ? null : (args[5] || null),
+            report: hasIdem ? null : (args[6] || null), approval: null,
+            idempotency_key: hasIdem ? args[5] : null });
           return { meta: { changes: 1 } };
         }
         if (sql.includes("UPDATE tasks SET status")) {
@@ -287,9 +317,10 @@ test("approval only while awaiting, single decision, claim is atomic", async () 
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code: pair.code, command: "delete x" }),
   }), e)).json();
+  let approvalId = null;
   const approve = () => worker.fetch(req("/remote/approve", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code: pair.code, queue_id: cmd.queue_id, approved: true }),
+    body: JSON.stringify({ code: pair.code, queue_id: cmd.queue_id, approval_id: approvalId, approved: true }),
   }), e);
   assert.equal((await approve()).status, 409); // not awaiting yet: no pre-approval
   const claim1 = await (await worker.fetch(req("/queue/update", {
@@ -300,9 +331,12 @@ test("approval only while awaiting, single decision, claim is atomic", async () 
     method: "POST", headers: owner, body: JSON.stringify({ queue_id: cmd.queue_id, status: "running" }),
   }), e)).json();
   assert.equal(claim2.claimed, false); // second PC cannot re-claim
-  await worker.fetch(req("/queue/update", {
-    method: "POST", headers: owner, body: JSON.stringify({ queue_id: cmd.queue_id, status: "awaiting_approval" }),
-  }), e);
+  const awaiting = await (await worker.fetch(req("/queue/update", {
+    method: "POST", headers: owner, body: JSON.stringify({ queue_id: cmd.queue_id, status: "awaiting_approval",
+      approval_question: "delete_file: C:\\Users\\owner\\x.txt delete karun?" }),
+  }), e)).json();
+  approvalId = awaiting.approval_id;
+  assert.ok(approvalId, "har approval round ki apni id");
   assert.equal((await approve()).status, 200);
   assert.equal((await approve()).status, 409); // already decided: no replay/flip
 });
@@ -821,7 +855,8 @@ test("tts provider failure surfaces status; page shows voice diagnostic", async 
 
 test("gemini live spike: test page, token endpoint auth, mint via secret", async () => {
   const e = env();
-  const page = await worker.fetch(req("/remote/live-test"), e);
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const page = await worker.fetch(req("/remote/live-test", { headers: { "X-Remote-Code": pair.code } }), e);
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.ok(html.includes("BidiGenerateContentConstrained"), "ephemeral token websocket endpoint");
@@ -856,7 +891,7 @@ test("gemini live spike: test page, token endpoint auth, mint via secret", async
   assert.ok(html.includes("kabhi zaleel, insult ya neecha dikhana nahi"), "Live roast hadd: zaleel nahi");
   assert.ok(html.includes("yaad ki baat invent kabhi na karo"), "Live roast sirf asal yaad se");
   assert.ok(html.includes("Gussa zyada ho to roast bilkul kam ya band"), "Live: gussa zyada to roast band");
-  const preview = await worker.fetch(req("/remote/live-test/preview.mp3"), e);
+  const preview = await worker.fetch(req("/remote/live-test/preview.mp3", { headers: { "X-Remote-Code": pair.code } }), e);
   assert.equal(preview.status, 200);
   assert.match(preview.headers.get("content-type"), /audio\/mpeg/);
   const previewBytes = new Uint8Array(await preview.arrayBuffer());
@@ -1182,7 +1217,7 @@ test("live call: live-token ke saath core memories + skills context jata hai", a
   // Mobile + live-test page instruction mein context lagta hai
   const html = await (await worker.fetch(req("/remote"), e)).text();
   assert.ok(html.includes("data.context"), "mobile live instruction mein memory/skills context");
-  const testHtml = await (await worker.fetch(req("/remote/live-test"), e)).text();
+  const testHtml = await (await worker.fetch(req("/remote/live-test", { headers: owner }), e)).text();
   assert.ok(testHtml.includes("data.context"), "live-test instruction mein bhi context");
 });
 
@@ -1834,16 +1869,26 @@ test("greeting, duplicate message, stale wish band (2026-12-13 04:16)", async ()
     assert.match(plan.reply, /Hy yaar/);
     assert.doesNotMatch(plan.reply, /Bhai|aap|matlab kya hai/);
   }
-  // Wohi message alag ref se chand second mein dobara save nahi hota
+  // Duplicate sirf canonical pehchan se rukta hai: wohi ref dobara
+  // save nahi hota, lekin nayi pehchan ke saath wohi baat legit
+  // repeat hai aur text/waqt se nahi dabti.
   const post = (ref) => worker.fetch(req("/conversation", { method: "POST", headers: owner,
     body: JSON.stringify({ role: "user", source: "pc", kind: "chat", text: "duplicate-check-xyz", ref }) }), e);
-  await post("job:1:user"); await post("task-9:user");
+  await post("pc-chat:dup-1:user"); await post("pc-chat:dup-1:user");
   let conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
-  assert.equal(conv.messages.filter(m => m.text === "duplicate-check-xyz").length, 1, "duplicate save ruka");
-  // Implemented wish (vision) auto-band, live screen khuli rehti hai
-  await worker.fetch(req("/memory", { method: "POST", headers: owner, body: JSON.stringify({
+  assert.equal(conv.messages.filter(m => m.text === "duplicate-check-xyz").length, 1, "wohi canonical ref duplicate ruka");
+  await post("pc-chat:dup-2:user");
+  conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+  assert.equal(conv.messages.filter(m => m.text === "duplicate-check-xyz").length, 2, "naya key legit repeat nahi daba");
+  // Implemented wish (vision) manual raaste se banti hi nahi (ek darwaza),
+  // live screen khuli rehti hai
+  const visionSave = await worker.fetch(req("/memory", { method: "POST", headers: owner, body: JSON.stringify({
     kind: "wishlist", key: "khwahish_vision",
     value: JSON.stringify({ text: "mujhe screen ko tasveer ki tarah dekhna aur verify loop chahiye", status: "open" }) }) }), e);
+  assert.equal(visionSave.status, 409, "implemented khwahish manual save mana");
+  e._mem.tables.facts.push({ id: 900, key: "khwahish_vision", kind: "wishlist", source: "purana",
+    value: JSON.stringify({ text: "mujhe screen ko tasveer ki tarah dekhna aur verify loop chahiye", status: "open" }),
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
   await worker.fetch(req("/memory", { method: "POST", headers: owner, body: JSON.stringify({
     kind: "wishlist", key: "khwahish_live_screen",
     value: JSON.stringify({ text: "mujhe smooth live screen chahiye", status: "open" }) }) }), e);
@@ -2330,4 +2375,354 @@ test("call commands: transcript shell seedha action, brain nahi, inline unified 
   assert.ok(html.includes("normalizePcCommand"), "shell natural task mein badla");
   assert.ok(html.includes("dobara nahi bheja"), "fail command dobara nahi");
   assert.ok(html.includes("RAW SHELL") || html.includes("raw shell"), "shell mana hidayat");
+});
+
+// ---- Phase 0+1 audit fixes (2026-12-13) behavior regression tests ----
+
+test("secret filter: asal key shaklein history/memory mein nahi, Roman Urdu mehfooz", async () => {
+  const e = env();
+  const secrets = [
+    "meri key gsk_abc123XYZ456def789ghi hai",
+    "AIzaSyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturepart123",
+    "sk-proj-abc123XYZ456def789ghi012jkl",
+    "ghp_abc123XYZ456def789ghi012jkl345",
+    "xoxb-1234567890-abcdefghijkl",
+    "token Xk9mQ2vLp7Rt4Zw8Ys3Nd6Hf1Jc5Bg hai",
+  ];
+  for (const [i, text] of secrets.entries()) {
+    const r = await (await worker.fetch(req("/conversation", { method: "POST", headers: owner,
+      body: JSON.stringify({ role: "user", kind: "chat", text, ref: "sec:" + i }) }), e)).json();
+    assert.equal(r.saved, false, "secret save nahi: " + text.slice(0, 24));
+  }
+  const normal = await (await worker.fetch(req("/conversation", { method: "POST", headers: owner,
+    body: JSON.stringify({ role: "user", kind: "chat",
+      text: "yaar kal subah chai peeni hai aur VS Code mein testing folder banana hai, file ka naam hello.py rakhna",
+      ref: "sec:normal" }) }), e)).json();
+  assert.equal(normal.saved, true, "aam Roman Urdu rukti nahi");
+  const mem = await worker.fetch(req("/memory", { method: "POST", headers: owner,
+    body: JSON.stringify({ kind: "fact", key: "meri_key", value: "gsk_abc123XYZ456def789ghi" }) }), e);
+  assert.equal(mem.status, 400, "memory mein asal key mana");
+  const conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+  assert.ok(!JSON.stringify(conv.messages).includes("gsk_"), "history mein key nahi");
+});
+
+test("phone approval: asal step dikhta hai, blind approve band, per-queue identity", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const phone = { "Content-Type": "application/json" };
+  const mk = async (command) => (await (await worker.fetch(req("/remote/command", {
+    method: "POST", headers: phone, body: JSON.stringify({ code: pair.code, command }) }), e)).json()).queue_id;
+  const decide = (queue_id, approval_id, approved) => worker.fetch(req("/remote/approve", {
+    method: "POST", headers: phone,
+    body: JSON.stringify({ code: pair.code, queue_id, approval_id, approved }) }), e);
+  // Tafseel ke baghair: Approve 409, Reject chal sakta hai
+  const q1 = await mk("purani file delete karo");
+  await worker.fetch(req("/queue/update", { method: "POST", headers: owner,
+    body: JSON.stringify({ queue_id: q1, status: "awaiting_approval" }) }), e);
+  let st = await (await worker.fetch(req("/remote/status?queue_id=" + q1,
+    { headers: { "X-Remote-Code": pair.code } }), e)).json();
+  assert.equal(st.needs_approval, true);
+  assert.equal(st.approval_detail.detail_missing, true, "tafseel ghayab saaf dikhta hai");
+  assert.equal((await decide(q1, st.approval_detail.approval_id, true)).status, 409,
+    "blind approve server se mana");
+  assert.equal((await decide(q1, st.approval_detail.approval_id, false)).status, 200,
+    "reject hamesha chal sakta hai");
+  // Tafseel ke saath: asal step status mein, ghalat id mana, sahi id chalti hai
+  const q2 = await mk("report bhejo");
+  const upd = await (await worker.fetch(req("/queue/update", { method: "POST", headers: owner,
+    body: JSON.stringify({ queue_id: q2, status: "awaiting_approval",
+      approval_question: "click_text: 'Send' button dabaa kar message bhejun?" }) }), e)).json();
+  st = await (await worker.fetch(req("/remote/status?queue_id=" + q2,
+    { headers: { "X-Remote-Code": pair.code } }), e)).json();
+  assert.match(st.approval_detail.question, /Send.*message bhejun/, "asal sensitive step phone tak");
+  assert.equal(st.approval_detail.queue_id, q2);
+  assert.equal((await decide(q2, "purani-ghalat-id", true)).status, 409, "purani identity mana");
+  assert.equal((await decide(q2, upd.approval_id, true)).status, 200, "sahi identity chalti hai");
+  // Phone page: approval snapshot per-queue hai, global queueId par nahi
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  assert.ok(html.includes("approvalFor"), "per-queue approval snapshot");
+  assert.ok(html.includes("Asal sensitive step"), "phone par asal step ka label");
+  assert.ok(html.includes("approval_id:target.approval_id"), "faisla usi round ki id ke saath");
+});
+
+test("live-test page auth: baghair code gate, code se cookie + page + preview", async () => {
+  const e = env();
+  const gate = await worker.fetch(req("/remote/live-test"), e);
+  assert.equal(gate.status, 401, "baghair auth live-test nahi khulta");
+  const gateHtml = await gate.text();
+  assert.ok(!gateHtml.includes("pc_command"), "gate par tool ka code nahi");
+  assert.ok(!gateHtml.includes("preview.mp3"), "gate par preview nahi");
+  assert.equal((await worker.fetch(req("/remote/live-test/preview.mp3"), e)).status, 401);
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const bad = await worker.fetch(req("/remote/live-test/auth", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: "AAAAAAAAAAAA" }) }), e);
+  assert.equal(bad.status, 401, "ghalat code mana");
+  const auth = await worker.fetch(req("/remote/live-test/auth", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: pair.code }) }), e);
+  assert.equal(auth.status, 200);
+  const cookie = auth.headers.get("set-cookie");
+  assert.match(cookie, /pcagent_live=/);
+  assert.match(cookie, /HttpOnly/);
+  const page = await worker.fetch(req("/remote/live-test", { headers: { Cookie: cookie.split(";")[0] } }), e);
+  assert.equal(page.status, 200, "cookie se page khulta hai");
+  assert.ok((await page.text()).includes("pc_command"));
+  const preview = await worker.fetch(req("/remote/live-test/preview.mp3",
+    { headers: { Cookie: cookie.split(";")[0] } }), e);
+  assert.equal(preview.status, 200, "cookie se preview bhi");
+});
+
+test("formal guard mukammal: lowercase bhai/aapka/bataiye har reply raaste par band", async () => {
+  const e = env();
+  await worker.fetch(req("/conversation", { method: "POST", headers: owner,
+    body: JSON.stringify({ role: "agent", kind: "chat",
+      text: "bhai aapka kaam ho gaya, bataiye aur kya kijiye janab", ref: "formal:1" }) }), e);
+  const conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+  const saved = conv.messages.find(m => m.ref === "formal:1").text;
+  assert.doesNotMatch(saved, /\bbhai\b|\baapka\b|\bbataiye\b|\bkijiye\b|\bjanab\b/i);
+  assert.match(saved, /yaar tumhara kaam ho gaya, batao aur kya karo yaar/);
+  // Report reply bhi wohi guard
+  await worker.fetch(req("/report", { method: "POST", headers: owner,
+    body: JSON.stringify({ task_id: "task-formal", command: "x", outcome: "done",
+      reply: "Bhai, aapki file tayyar hai, dekhiye" }) }), e);
+  const conv2 = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+  const rep = conv2.messages.find(m => m.ref === "task-formal:agent").text;
+  assert.doesNotMatch(rep, /\bbhai\b|\baapki\b|\bdekhiye\b/i);
+  assert.match(rep, /Yaar, tumhari file tayyar hai, dekho/);
+});
+
+test("casual fuzzy shaklein samjhi jati hain, task verb ho to casual kaam nahi rokta", async () => {
+  const e = env();
+  const realFetch = globalThis.fetch;
+  let brainCalls = 0;
+  globalThis.fetch = async () => { brainCalls++;
+    return Response.json({ choices: [{ message: { content: JSON.stringify(
+      { steps: [{ action: "open_app", detail: "Chrome" }], reply: "Yaar kar raha hoon." }) } }] }); };
+  try {
+    const ask = async (command) => (await (await worker.fetch(req("/command", {
+      method: "POST", headers: owner, body: JSON.stringify({ command }) }), e)).json()).plan;
+    for (const c of ["salam yaar", "kya haal hai", "kia kr rhy ho", "tera mood kesa ha", "shukriya yaar"]) {
+      const plan = await ask(c);
+      assert.deepEqual(plan.steps, [], c + ": casual, steps khaali");
+      assert.doesNotMatch(plan.reply, /\bbhai\b|\baap\b/i, c);
+    }
+    assert.equal(brainCalls, 0, "fuzzy casual brain tak nahi gaya");
+    let plan = await ask("aaj mood wala gana chalao");
+    assert.equal(brainCalls, 1, "task verb: mood casual ne kaam nahi roka");
+    assert.equal(plan.steps.length, 1);
+    plan = await ask("khwahish naam ka folder banao");
+    assert.equal(brainCalls, 2, "task verb: khwahish casual ne kaam nahi roka");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("active-work age: purana kaam chal raha nahi kehlata, taaza chal raha hai", async () => {
+  const e = env();
+  const ask = async (command) => (await (await worker.fetch(req("/command", {
+    method: "POST", headers: owner, body: JSON.stringify({ command }) }), e)).json()).plan;
+  e._db.tables.queue.push({ id: 501, command: "purana VS wala kaam", status: "running",
+    created_at: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
+    session_id: null, task_id: null, approval: null });
+  let plan = await ask("kya kr raha ha");
+  assert.doesNotMatch(plan.reply, /abhi ye kaam chal raha hai/, "stale kaam chal raha nahi");
+  assert.match(plan.reply, /purana kaam para hai/);
+  assert.match(plan.reply, /3 ghantay/);
+  e._db.tables.queue[0].created_at = new Date().toISOString();
+  plan = await ask("kya kr raha ha");
+  assert.match(plan.reply, /abhi ye kaam chal raha hai: purana VS wala kaam/);
+});
+
+test("kr resume aur ab dekh status: failed wahin se, done dobara nahi, chal raha dobara nahi", async () => {
+  // Failed kaam: kr usi ko resume kare
+  let e = env();
+  e._db.tables.tasks.push({ id: "t1", command: "VS Code kholo", status: "failed",
+    created_at: new Date(Date.now() - 60000).toISOString(), report: null });
+  let plan = (await (await worker.fetch(req("/command", { method: "POST", headers: owner,
+    body: JSON.stringify({ command: "kr" }) }), e)).json()).plan;
+  assert.equal(plan.steps[0].action, "open_app", "kr ne failed kaam resume kiya");
+  assert.match(plan.steps[0].detail, /VS Code/);
+  // Done kaam: ab dekh status bataye, dobara na chalaye
+  e = env();
+  e._db.tables.tasks.push({ id: "t2", command: "gold ka rate batao", status: "done",
+    created_at: new Date(Date.now() - 60000).toISOString(),
+    report: JSON.stringify({ reply: "Yaar gold per tola 406000 hai." }) });
+  plan = (await (await worker.fetch(req("/command", { method: "POST", headers: owner,
+    body: JSON.stringify({ command: "ab dekh" }) }), e)).json()).plan;
+  assert.deepEqual(plan.steps, [], "ab dekh dobara nahi chalata");
+  assert.match(plan.reply, /ho gaya tha/);
+  assert.match(plan.reply, /406000/, "asal natija status mein");
+  // Chal raha kaam: kr dobara shuru na kare
+  e = env();
+  e._db.tables.queue.push({ id: 601, command: "lambi research", status: "running",
+    created_at: new Date().toISOString(), session_id: null, task_id: null, approval: null });
+  plan = (await (await worker.fetch(req("/command", { method: "POST", headers: owner,
+    body: JSON.stringify({ command: "kr" }) }), e)).json()).plan;
+  assert.deepEqual(plan.steps, []);
+  assert.match(plan.reply, /pehle se chal raha hai/);
+});
+
+test("wish ek darwaza: declined wapas zinda nahi, ek waqt ek wish, push guard ke andar", async () => {
+  const e = env();
+  await worker.fetch(req("/memory", { method: "POST", headers: owner, body: JSON.stringify({
+    kind: "wishlist", key: "khwahish_volume",
+    value: JSON.stringify({ text: "mujhe system volume control chahiye", status: "open" }) }) }), e);
+  await worker.fetch(req("/wishes", { method: "POST", headers: owner,
+    body: JSON.stringify({ action: "status", key: "khwahish_volume", status: "declined" }) }), e);
+  // Manual raasta: wohi key dobara open nahi hoti
+  const manual = await worker.fetch(req("/memory", { method: "POST", headers: owner, body: JSON.stringify({
+    kind: "wishlist", key: "khwahish_volume",
+    value: JSON.stringify({ text: "mujhe system volume control chahiye", status: "open" }) }) }), e);
+  assert.equal(manual.status, 409, "declined manual se zinda nahi");
+  // Brain remember raasta: doosri key, milti-julti baat bhi zinda nahi
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes("bing.com") || u.includes("duckduckgo")) return new Response("blocked", { status: 403 });
+    const body = JSON.parse(opts.body);
+    if (JSON.stringify(body).includes("khud jaiza")) {
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ wishes: [
+        { key: "khwahish_urdu", text: "mujhe Urdu script type karna chahiye", blocked: "x", compare: "" },
+        { key: "khwahish_schedule", text: "mujhe schedule par khud kaam shuru karna chahiye", blocked: "y", compare: "" },
+      ] }) } }] });
+    }
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      steps: [], reply: "Yaar theek hai.",
+      remember: [{ kind: "wishlist", key: "volume_wali_khwahish",
+        value: "mujhe system volume control ki ability chahiye" }] }) } }] });
+  };
+  try {
+    await worker.fetch(req("/command", { method: "POST", headers: owner,
+      body: JSON.stringify({ command: "koi aam baat karo" }) }), e);
+    let list = await (await worker.fetch(req("/wishes", { headers: owner }), e)).json();
+    assert.equal(list.wishes.filter(w => w.status === "open").length, 0,
+      "brain remember se declined wish zinda nahi hui");
+    assert.equal(list.wishes.length, 1, "doosri key par duplicate wish nahi bani");
+    // Ek waqt ek nayi wish: jaizay mein 2 tajweez, sirf 1 banti/announce hoti hai
+    const review = await (await worker.fetch(req("/wishes", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", force: true }) }), e)).json();
+    assert.equal(review.new_wishes.length, 1, "ek jaizay mein ek nayi khwahish");
+    assert.equal(review.new_wishes[0].announced, true);
+    const conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+    assert.equal(conv.messages.filter(m => String(m.ref || "").startsWith("wish:")).length, 1,
+      "chat mein ek hi announcement");
+    // 24h guard ke andar doosra jaiza: wish banti hai lekin announce/push nahi
+    const review2 = await (await worker.fetch(req("/wishes", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", force: true }) }), e)).json();
+    if (review2.new_wishes.length) {
+      assert.equal(review2.new_wishes[0].announced, false,
+        "guard ke andar announce band, push bhi usi ke saath band");
+    }
+    const conv2 = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+    assert.equal(conv2.messages.filter(m => String(m.ref || "").startsWith("wish:")).length, 1,
+      "doosri announcement spam nahi");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("pairing persist + revoke-all: reload par code zinda, revoke se saare sessions band", async () => {
+  const e = env();
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  assert.ok(html.includes('localStorage.getItem("pcAgentRemoteCode")'), "reload par saved code");
+  assert.ok(html.includes('localStorage.setItem("pcAgentRemoteCode",CODE)'), "code save hota hai");
+  const pair1 = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const pair2 = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  for (const code of [pair1.code, pair2.code]) {
+    assert.equal((await worker.fetch(req("/remote/persona",
+      { headers: { "X-Remote-Code": code } }), e)).status, 200);
+  }
+  const revoke = await (await worker.fetch(req("/remote/revoke", { method: "POST", headers: owner,
+    body: JSON.stringify({ code: pair1.code }) }), e)).json();
+  assert.equal(revoke.revoked_all, true);
+  assert.equal(revoke.revoked, 2, "dono sessions band");
+  for (const code of [pair1.code, pair2.code]) {
+    assert.equal((await worker.fetch(req("/remote/persona",
+      { headers: { "X-Remote-Code": code } }), e)).status, 401, "purana session bhi mara");
+  }
+});
+
+test("canonical idempotency: key se refs, cross-source duplicate band, legit repeat zinda", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const phone = { "X-Remote-Code": pair.code, "Content-Type": "application/json" };
+  const key = "pc-chat:11111111-2222-3333-4444-555555555555";
+  // Desktop user + agent rows: refs key se, canonical_id wohi ref.
+  const user = await (await worker.fetch(req("/conversation", { method: "POST", headers: owner,
+    body: JSON.stringify({ role: "user", source: "pc", kind: "chat", text: "Chrome kholo", idempotency_key: key }) }), e)).json();
+  assert.equal(user.ref, key + ":user");
+  assert.equal(user.canonical_id, key + ":user");
+  const agent = await (await worker.fetch(req("/conversation", { method: "POST", headers: owner,
+    body: JSON.stringify({ role: "agent", source: "pc", kind: "chat", text: "Chrome khol diya yaar", idempotency_key: key }) }), e)).json();
+  assert.equal(agent.ref, key + ":agent");
+  assert.notEqual(agent.id, user.id, "jawab user wali baat ka duplicate nahi");
+  // Wohi message phone/call source se dobara: cross-source duplicate band.
+  const dup = await (await worker.fetch(req("/remote/conversation", { method: "POST", headers: phone,
+    body: JSON.stringify({ role: "user", kind: "call", text: "Chrome kholo", idempotency_key: key }) }), e)).json();
+  assert.equal(dup.id, user.id, "wohi canonical pehchan, nayi row nahi");
+  let conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+  assert.deepEqual(conv.messages.map(m => [m.ref, m.canonical_id]),
+    [[key + ":user", key + ":user"], [key + ":agent", key + ":agent"]],
+    "conversation rows mein ref/canonical_id ek hi");
+  // Legit repeat: naya key, wohi baat, foran — text se nahi dabti.
+  const again = await (await worker.fetch(req("/conversation", { method: "POST", headers: owner,
+    body: JSON.stringify({ role: "user", source: "pc", kind: "chat", text: "Chrome kholo",
+      idempotency_key: "pc-chat:doosra-key" }) }), e)).json();
+  assert.notEqual(again.id, user.id);
+  conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+  assert.equal(conv.messages.filter(m => m.text === "Chrome kholo").length, 2,
+    "legit repeat save hua");
+  // Call transcript wali key pehle se role wali hai: dohra suffix nahi.
+  const callLine = await (await worker.fetch(req("/conversation", { method: "POST", headers: owner,
+    body: JSON.stringify({ role: "user", kind: "call", text: "kaisa hai yaar",
+      ref: "call:abc:user", idempotency_key: "call:abc:user" }) }), e)).json();
+  assert.equal(callLine.ref, "call:abc:user");
+});
+
+test("canonical idempotency: /command duplicate key brain dobara nahi chalata, /report refs key se", async () => {
+  const e = env();
+  const realFetch = globalThis.fetch;
+  let brainCalls = 0;
+  globalThis.fetch = async () => { brainCalls++;
+    return Response.json({ choices: [{ message: { content:
+      JSON.stringify({ steps: [], reply: "Ho gaya yaar." }) } }] }); };
+  try {
+    const key = "call-tool:fc-xyz-1";
+    const send = (k) => worker.fetch(req("/command", { method: "POST", headers: owner,
+      body: JSON.stringify({ command: "meri presentation ke notes tayyar karo", source: "call", idempotency_key: k }) }), e);
+    const first = await send(key);
+    assert.equal(first.status, 200);
+    const firstBody = await first.json();
+    assert.equal(firstBody.history_ref, key + ":user");
+    assert.equal(firstBody.agent_history_ref, key + ":agent");
+    assert.equal(firstBody.canonical_id, key + ":user");
+    // Wohi key dobara submit: 409 duplicate, brain/task dobara nahi.
+    const dup = await send(key);
+    assert.equal(dup.status, 409);
+    const dupBody = await dup.json();
+    assert.equal(dupBody.duplicate, true);
+    assert.equal(dupBody.task_id, firstBody.task_id);
+    assert.equal(brainCalls, 1, "duplicate par brain dobara nahi chala");
+    assert.equal(e._db.tables.tasks.filter(t => t.idempotency_key === key).length, 1);
+    // Naya key wohi command: legit repeat, brain phir chalta hai.
+    const legit = await send("call-tool:fc-xyz-2");
+    assert.equal(legit.status, 200);
+    assert.equal(brainCalls, 2);
+    // Report agent ref key se; duplicate report episode dobara nahi.
+    const report = () => worker.fetch(req("/report", { method: "POST", headers: owner,
+      body: JSON.stringify({ task_id: firstBody.task_id, command: "meri presentation ke notes tayyar karo",
+        source: "call", outcome: "done", reply: "Notes tayyar kar diye yaar.",
+        idempotency_key: key }) }), e);
+    const r1 = await (await report()).json();
+    assert.equal(r1.agent_history_ref, key + ":agent");
+    assert.equal(r1.canonical_id, key + ":agent");
+    const episodes = e._mem.tables.episodes.length;
+    const r2 = await (await report()).json();
+    assert.equal(r2.duplicate, true, "duplicate report pehchana gaya");
+    assert.equal(e._mem.tables.episodes.length, episodes, "episode dobara nahi bana");
+    const conv = await (await worker.fetch(req("/conversation", { headers: owner }), e)).json();
+    const refs = conv.messages.map(m => m.ref);
+    assert.ok(refs.includes(key + ":user") && refs.includes(key + ":agent"),
+      "user/agent dono canonical refs conversation mein: " + refs.join(","));
+    assert.equal(conv.messages.filter(m => m.ref === key + ":agent").length, 1);
+    const agentRow = conv.messages.find(m => m.ref === key + ":agent");
+    assert.equal(agentRow.kind, "call", "call-tool wali baat call kind ki hai");
+    assert.equal(agentRow.canonical_id, key + ":agent");
+  } finally { globalThis.fetch = realFetch; }
 });

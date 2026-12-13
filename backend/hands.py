@@ -20,6 +20,121 @@ import control_overlay
 
 IS_WINDOWS = platform.system() == "Windows"
 
+# Child processes ko agent ke secrets kabhi inherit na hon (audit
+# Phase 0): bridge token mil jaye to koi bhi local process /api drive
+# kar sakta hai, owner token mil jaye to Worker drive ho sakta hai.
+# Har Popen/run/browser launch env=child_env() se guzarta hai.
+_SECRET_ENV_RE = re.compile(r"^PC_AGENT_.*(TOKEN|SECRET|KEY)$"
+                            r"|^PC_AGENT_BRIDGE_(TOKEN|PORT)$", re.I)
+
+
+def child_env(base=None):
+    """Environment copy baghair agent secrets ke, child process ke liye."""
+    env = dict(os.environ if base is None else base)
+    return {k: v for k, v in env.items() if not _SECRET_ENV_RE.match(k)}
+
+
+# Shell/terminal apps: in mein type+Enter = shell command chalana,
+# yani run_code jaisa hassas kaam. Approval gate pc_agent mein hai,
+# pehchan yahan ek jagah hai taake copies na banein.
+_SHELL_PROCESSES = {
+    "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe",
+    "windowsterminal", "windowsterminal.exe", "wt", "wt.exe",
+    "conhost", "conhost.exe", "bash", "bash.exe", "wsl", "wsl.exe",
+    "mintty", "mintty.exe", "alacritty", "alacritty.exe",
+    "wezterm-gui", "wezterm-gui.exe", "hyper", "hyper.exe",
+    "git-bash", "git-bash.exe", "ubuntu", "ubuntu.exe",
+}
+_SHELL_APP_NAMES = {
+    "cmd", "command prompt", "powershell", "windows powershell", "pwsh",
+    "windows terminal", "terminal", "conhost", "bash", "wsl",
+    "git bash", "mintty", "alacritty", "wezterm", "hyper", "ubuntu",
+}
+_SHELL_TITLE_RE = re.compile(
+    r"(command prompt|windows powershell|windows terminal|"
+    r"administrator:\s*(cmd|command prompt|powershell)|"
+    r"^(cmd|pwsh|bash|wsl|powershell)(\.exe)?(\s|:|-|$)|"
+    r"[\\/](cmd|powershell|pwsh)\.exe\b|git bash|mintty)", re.I)
+
+
+def is_shell_app(name):
+    """App ka naam shell/terminal hai? (use_existing_app ke liye)"""
+    clean = str(name or "").strip().lower()
+    return clean in _SHELL_APP_NAMES or clean in _SHELL_PROCESSES
+
+
+def is_shell_window(process, title=""):
+    """Window shell/terminal ki hai? Process pehle, title baad mein."""
+    if str(process or "").strip().lower() in _SHELL_PROCESSES:
+        return True
+    return bool(_SHELL_TITLE_RE.search(str(title or "")))
+
+
+def foreground_window(_windows=None):
+    """Samne wali window {title, process, handle} ya None.
+    Windows ke baghair / parh na sakay to None (gate fail-open sirf
+    wahan jahan Enter/newline wala gate pehle se maujood hai)."""
+    windows = _windows
+    if windows is None:
+        if not IS_WINDOWS:
+            return None
+        try:
+            windows = _running_windows()
+        except Exception:
+            return None
+    return next((w for w in windows if w.get("foreground")), None)
+
+
+def label_matches(requested, label):
+    """Label matching exact ya word-boundary phrase par.
+
+    Partial substring kabhi nahi: "Sen" maangne par "Send" wala
+    button nahi dabega (audit Phase 0 bypass — "Sen" sensitive
+    regex se bhi nahi pakda jata tha, is liye approval bhi nahi
+    mangta tha aur click Send par chala jata tha). "Send" maangne
+    par "Send message" chalega, lekin woh sensitive gate se
+    guzrega kyunke requested label khud sensitive hai."""
+    want = " ".join(str(requested or "").split()).lower()
+    have = " ".join(str(label or "").split()).lower()
+    if not want or not have:
+        return False
+    if want == have:
+        return True
+    pattern = r"(?<!\w)" + re.escape(want).replace(r"\ ", r"\s+") + r"(?!\w)"
+    return bool(re.search(pattern, have))
+
+
+def find_label_match(items, text):
+    """Exact naam pehle, phir sab se chhota word-boundary match.
+    Substring fallback bilkul nahi."""
+    exact = [i for i in items or []
+             if " ".join(str(i.get("name", "")).split()).lower()
+             == " ".join(str(text or "").split()).lower()]
+    if exact:
+        return exact[0]
+    bounded = [i for i in items or []
+               if label_matches(text, i.get("name", ""))]
+    if not bounded:
+        return None
+    return min(bounded, key=lambda i: len(str(i.get("name", ""))))
+
+
+# Executable/script files: likhna persistence ka raasta hai, is liye
+# approval gate (pc_agent) aur code_project dono yehi list use karte
+# hain. .py/.js... mein .js hai lekin .py nahi: hello.py aam kaam
+# hai aur owner rule par baghair prompt banta hai; .pyw windowless
+# chalti hai is liye gated hai.
+EXECUTABLE_SUFFIXES = (
+    ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse", ".wsf",
+    ".scr", ".com", ".msi", ".msp", ".dll", ".lnk", ".reg", ".hta",
+    ".jar", ".pyw", ".sh", ".cpl", ".inf", ".msc", ".pif", ".scf",
+    ".url", ".gadget", ".application", ".xaml",
+)
+
+
+def is_executable_path(path):
+    return str(path or "").strip().lower().endswith(EXECUTABLE_SUFFIXES)
+
 
 def _need_windows(what):
     raise NotImplementedError(
@@ -324,7 +439,8 @@ def open_app(name, new_window=False, url=None, _windows=None, _focus=None, _pope
     if target == "code":
         exe = _vscode_exe()
         if exe:
-            popen([exe, "--new-window"] if new_window else [exe])
+            popen([exe, "--new-window"] if new_window else [exe],
+                  env=child_env())
             if not _verify_opened(clean, _windows):
                 return {"ok": False, "opened": clean,
                         "error": "'%s' kholne ki koshish ki lekin us ki "
@@ -337,10 +453,10 @@ def open_app(name, new_window=False, url=None, _windows=None, _focus=None, _pope
         # quotes hata kar start ko do alag hison mein do.
         safe_url = url.replace('"', "")
         if _popen is not None:
-            popen(f'start "" "{target}" "{safe_url}"')
+            popen(f'start "" "{target}" "{safe_url}"', env=child_env())
         else:
             subprocess.Popen(f'start "" "{target}" "{safe_url}"',
-                             shell=True)  # noqa: S602
+                             shell=True, env=child_env())  # noqa: S602
         if not _verify_opened(clean, _windows):
             return {"ok": False, "opened": clean, "url": url,
                     "error": "'%s' mein %s kholne ki koshish ki lekin "
@@ -350,9 +466,10 @@ def open_app(name, new_window=False, url=None, _windows=None, _focus=None, _pope
                 "url": url, "reused": False, "verified_window": True,
                 "summary": "%s mein %s khol diya hai." % (clean, url)}
     if _popen is not None:
-        popen(f'start "" "{target}"')
+        popen(f'start "" "{target}"', env=child_env())
     else:
-        subprocess.Popen(f'start "" "{target}"', shell=True)  # noqa: S602
+        subprocess.Popen(f'start "" "{target}"', shell=True,
+                         env=child_env())  # noqa: S602
     if not _verify_opened(clean, _windows):
         return {"ok": False, "opened": clean,
                 "error": "'%s' kholne ki koshish ki lekin us ki window "
@@ -440,7 +557,7 @@ def open_vscode_folder(spec, _popen=None, _home=None, _exe=None):
     popen = _popen or subprocess.Popen
     # --reuse-window: khula VS ho to folder usi window mein khule,
     # doosra VS na khule. Khula na ho to nayi window khud ban jati hai.
-    popen([exe, "--reuse-window", folder])
+    popen([exe, "--reuse-window", folder], env=child_env())
     return {"ok": True, "path": folder, "name": clean, "where": base_name,
             "created": not existed, "opened_in": "Visual Studio Code",
             "reused_window": True}
@@ -466,6 +583,14 @@ def read_ui_list():
                         "type": el.element_info.control_type,
                         "x": (rect.left + rect.right) // 2,
                         "y": (rect.top + rect.bottom) // 2,
+                        # Bounds: coordinate click ka approval gate
+                        # yehi dekhta hai ke point kis element ke
+                        # andar hai. Sirf center se bara "Send"
+                        # button kinare par click honay se bach
+                        # jata tha (center door hota tha).
+                        "left": int(rect.left), "top": int(rect.top),
+                        "right": int(rect.right),
+                        "bottom": int(rect.bottom),
                     })
                 except Exception:
                     continue
@@ -510,7 +635,11 @@ def _collapse_windows_separators(target):
         return re.sub(r"\\{2,}", r"\\", target)
     return target
 
-def _normalised(path):
+def _home_dir():
+    return os.path.expanduser("~")
+
+
+def _normalised(path, _home=None):
     target = str(path or "").strip()
     if not target:
         raise ValueError("A file path is needed.")
@@ -521,7 +650,27 @@ def _normalised(path):
     rest = target[2:] if re.match(r"^[A-Za-z]:", target) else target
     if ":" in rest:
         raise ValueError("That path is not allowed.")
-    return os.path.realpath(os.path.expandvars(os.path.expanduser(target)))
+    target = os.path.expandvars(os.path.expanduser(target))
+    # Relative path ghar (home) se resolve ho, process ke cwd se
+    # kabhi nahi (audit Phase 1 hello.py): backend ka cwd install
+    # folder / System32 ho sakta hai, wahan hello.py banana ghalat
+    # jagah hai aur user ko file milti hi nahi. "testing/hello.py"
+    # => ~/testing/hello.py, "Documents/testing/hello.py" =>
+    # ~/Documents/testing/hello.py. Drive-relative "C:hello.py"
+    # bhi yehi rule: drive ka cwd bharosay ke qabil nahi.
+    drive_relative = re.match(r"^[A-Za-z]:(?![\\/])", target)
+    if drive_relative:
+        target = target[2:].lstrip("\\/")
+    if not os.path.isabs(target) \
+            and not re.match(r"^[A-Za-z]:[\\/]", target) \
+            and not target.startswith("\\"):
+        home = _home or _home_dir()
+        # Windows-style relative path Linux test par bhi wohi matlab
+        # rakhe: separator dono qabool, join home se.
+        parts = [p for p in re.split(r"[\\/]+", target)
+                 if p not in ("", ".")]
+        target = os.path.join(home, *parts) if parts else home
+    return os.path.realpath(target)
 
 def _guarded_path(path):
     """Guard for file writes/deletes: never touch system folders, credential
@@ -823,15 +972,11 @@ def use_existing_app(spec, _windows=None, _focus=None, _hotkey=None,
             items = (_read_ui or read_ui_list)().get("items", [])
             mine = [i for i in items
                     if i.get("window_handle") == found["handle"]]
-            # Exact naam pehle, substring baad mein: "Send" dhoondte hue
-            # "Send feedback" par click na ho jaye.
-            match = next((i for i in mine
-                          if str(i.get("name", "")).strip().lower()
-                          == text.lower()), None)
-            if match is None:
-                match = next((i for i in mine
-                              if text.lower()
-                              in str(i.get("name", "")).lower()), None)
+            # Exact / word-boundary match hi chalega, substring kabhi
+            # nahi: "Sen" maangne par "Send" nahi dabega aur "Send"
+            # dhoondte hue "Send feedback" exact "Send" se pehle
+            # nahi aayega (find_label_match).
+            match = find_label_match(mine, text)
             if not match:
                 return {"ok": False, "reused": True,
                         "error": f"'{app}' ki window mein '{text}' naam ka "
@@ -915,7 +1060,8 @@ def kill_process_tree(proc):
     try:
         if IS_WINDOWS:
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                           capture_output=True, timeout=10)
+                           capture_output=True, timeout=10,
+                           env=child_env())
         else:
             import signal
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
@@ -931,7 +1077,8 @@ def _run_shell(command, stop_event=None, timeout=120, cwd=None):
     Kill ke baad bhi pipe band na ho to hamesha ke liye atko mat:
     aakhri communicate par bhi timeout hai."""
     import time as _time
-    kwargs = {} if IS_WINDOWS else {"start_new_session": True}
+    kwargs = {"env": child_env()} if IS_WINDOWS else {
+        "start_new_session": True, "env": child_env()}
     if cwd:
         kwargs["cwd"] = cwd
     proc = subprocess.Popen(str(command), shell=True, stdout=subprocess.PIPE,
@@ -1075,7 +1222,8 @@ def launch_agent_browser(playwright, profile_dir):
     needs no Playwright browser download; fall back to bundled Chromium."""
     try:
         return playwright.chromium.launch_persistent_context(
-            str(profile_dir), headless=False, channel="msedge")
+            str(profile_dir), headless=False, channel="msedge",
+            env=child_env())
     except Exception:
         return playwright.chromium.launch_persistent_context(
-            str(profile_dir), headless=False)
+            str(profile_dir), headless=False, env=child_env())
