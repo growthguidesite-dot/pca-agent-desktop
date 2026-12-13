@@ -791,7 +791,7 @@ def do_step(step, approval_callback=None, stop_event=None,
         return {"ok": False, "action": action, "error": f"unknown action: {action}"}
     # Screen loop (Report Part 7, Step 5): after every action, return the
     # new UI list — unless the step itself was the UI list.
-    if action not in ("read_ui_list","screen_understand","screen_vision","find_file","read_document","pc_health","list_shortcuts","resume_task","open_vscode_folder","list_running_apps","focus_app","use_existing_app"):
+    if action not in ("read_ui_list","screen_understand","screen_vision","find_file","read_document","pc_health","list_shortcuts","resume_task","list_running_apps"):
         try:
             result["screen"] = read_ui_list()
         except Exception as e:  # noqa: BLE001 — screen read is best-effort

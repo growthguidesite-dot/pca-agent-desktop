@@ -62,8 +62,14 @@ PORT = int(os.environ.get("PC_AGENT_BRIDGE_PORT", "0"))
 BRIDGE_TOKEN = os.environ.pop("PC_AGENT_BRIDGE_TOKEN", "").strip()
 MAX_BODY_BYTES = 262_144
 MAX_COMMAND_CHARS = 4_000
+# Bundled UI tauri.localhost se aati hai, signed remote UI pcui
+# protocol se (Windows par http://pcui.localhost). Dono apne hi
+# origins hain; pcui yahan na ho to remote UI ki har /api call 403
+# khaati hai aur app jhoota OFFLINE dikhati hai (2026-12-13 defect).
+# Asal darwaza phir bhi per-launch token hai, origin sirf doosri teh.
 ALLOWED_ORIGINS = {"tauri://localhost", "http://tauri.localhost",
-                   "https://tauri.localhost"}
+                   "https://tauri.localhost", "pcui://localhost",
+                   "http://pcui.localhost", "https://pcui.localhost"}
 
 
 def _origin_allowed(origin):
@@ -675,7 +681,7 @@ def _record_job_answer(job):
 # SCREEN VISION + VERIFY LOOP (hybrid) ------------------------------
 # Pehle UI elements; element na mile ya GUI kaam ke baad shak ho to
 # EK screenshot vision. Ek job mein vision hadd, replan hadd 3.
-_VISION_MAX_PER_JOB = 4
+_VISION_MAX_PER_JOB = 16
 _REPLAN_MAX = 3
 _GUI_ACTIONS = {"click", "click_text", "type", "hotkey",
                 "use_existing_app", "right_click", "double_click"}
@@ -685,6 +691,9 @@ def _vision_ask(job, mode, question="", target=""):
     """Vision hadd ke andar; hadd poori ho to None (wajah event mein)."""
     used = int(job.get("_vision_calls") or 0)
     if used >= _VISION_MAX_PER_JOB:
+        job["_verify_error"] = ("is kaam mein vision ki hadd (%d "
+                                "tasveerein) poori ho gayi"
+                                % _VISION_MAX_PER_JOB)
         _event(job, "step", "Vision ki hadd is kaam mein poori ho gayi")
         return None
     job["_vision_calls"] = used + 1
@@ -701,6 +710,72 @@ def _needs_vision_verify(done):
                for s in done or [])
 
 
+_SCREEN_ERROR_WORDS = ("error", "failed", "not responding",
+                       "something went wrong", "nahi ho saka")
+
+
+def _observations_text(job):
+    obs = job.get("_observations") or []
+    if not obs:
+        return ""
+    lines = []
+    for o in obs[-8:]:
+        line = "%s ke baad screen: %d items" % (o["action"], o["count"])
+        if o.get("names"):
+            line += " (" + ", ".join(o["names"][:8]) + ")"
+        if o.get("errors"):
+            line += "; error jaisi cheez: " + ", ".join(o["errors"][:3])
+        if o.get("unreadable"):
+            line += "; screen parhi nahi ja saki: " + o["unreadable"]
+        lines.append(line)
+    return "\nHar GUI step ke baad ki asal screen:\n" + "\n".join(lines)
+
+
+def _observe_after_gui(job, step, result):
+    """Har GUI action ke baad screen dobara parho (observe) — yehi
+    screenshot->action->dobara dekho wala loop hai. do_step nayi UI
+    list result["screen"] mein deta hai; pehle bridge usay parhta hi
+    nahi tha, is liye click khaali jagah par bhi "done" ban jata tha.
+    Screen na mile to ek dafa read_ui_list se parho; phir bhi na mile
+    to observation mein saaf likho ke parhi nahi gayi."""
+    action = str(step.get("action", "")).lower() \
+        if isinstance(step, dict) else ""
+    screen = result.get("screen") if isinstance(result, dict) else None
+    if not isinstance(screen, dict) or "items" not in screen:
+        try:
+            screen = pc_agent.do_step(
+                {"action": "read_ui_list", "detail": ""},
+                stop_event=job["_stop_event"])
+        except Exception as exc:  # noqa: BLE001
+            screen = {"ok": False, "error": str(exc)}
+    items = screen.get("items") if isinstance(screen, dict) else None
+    if not isinstance(items, list):
+        obs = {"action": action, "count": 0, "names": [],
+               "errors": [],
+               "unreadable": str((screen or {}).get("error")
+                                 or "screen list nahi mili")[:200]}
+    else:
+        names = [str(it.get("name") or "").strip() for it in items
+                 if isinstance(it, dict) and str(it.get("name") or "").strip()]
+        obs = {"action": action, "count": len(items),
+               "names": names[:20],
+               "errors": [n for n in names
+                          if any(w in n.lower()
+                                 for w in _SCREEN_ERROR_WORDS)][:5],
+               "unreadable": ""}
+    job.setdefault("_observations", []).append(obs)
+    if obs["unreadable"]:
+        _event(job, "step", "Step ke baad screen parhi nahi gayi: %s"
+               % obs["unreadable"])
+    else:
+        _event(job, "step",
+               "Screen dobara parh li: %d items%s"
+               % (obs["count"],
+                  ("; error jaisi cheez dikhi: "
+                   + ", ".join(obs["errors"][:2])) if obs["errors"] else ""))
+    return obs
+
+
 def _vision_verify(job):
     """None = vision dastiyab nahi (natija waisa hi rakho, dawa nahi)."""
     out = _vision_ask(
@@ -709,9 +784,12 @@ def _vision_verify(job):
                  "visibly poora ho gaya hai?" % job["command"])
     if not out or not out.get("ok"):
         if out and out.get("error"):
+            job["_verify_error"] = str(out["error"])
             _event(job, "step", str(out["error"]))
         return None
     if out.get("done") is None:
+        job["_verify_error"] = ("vision ne pakki tasdeeq nahi di, "
+                                "andaza nahi laga raha")
         _event(job, "step",
                "Vision se pakki tasdeeq nahi hui, andaza nahi laga raha")
         return None
@@ -722,7 +800,8 @@ def _replan_steps(job, verdict, done):
     try:
         reply = pc_agent._req("POST", "/replan", {
             "command": job["command"],
-            "observation": verdict.get("description") or "",
+            "observation": (verdict.get("description") or "")
+            + _observations_text(job),
             "done_steps": done[-10:],
             "state": _awareness_state()}, timeout=90)
     except Exception:
@@ -812,6 +891,8 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
                 att = _upload_screenshot_to_phone(result["path"])
                 if att:
                     attachments.append(att)
+            if action.lower() in _GUI_ACTIONS:
+                _observe_after_gui(job, step, result)
             done.append(step)
             _summ = _result_summary(action, result)
             if _summ:
@@ -838,6 +919,7 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
                                  "reason": "stopped by Owner"})
                 break
             if retry.get("ok"):
+                _observe_after_gui(job, step, retry)
                 done.append(step)
                 _event(job, "step", "Done (doosray tareeqay se): %s"
                        % action)
@@ -865,6 +947,7 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
                          "reason": "stopped by Owner at approval"})
                     break
                 if vres.get("ok"):
+                    _observe_after_gui(job, step, vres)
                     done.append(step)
                     _event(job, "step",
                            "Done (tasveer dekh kar): %s" % action)
@@ -961,12 +1044,19 @@ def _run_job(job):
             # kar naya plan banaye, zyada se zyada 3 chakkar. Vision
             # na chale to jhoota dawa nahi, purana natija barqarar.
             replans = 0
-            while (not failures and _needs_vision_verify(done)
+            gui_done = _needs_vision_verify(done)
+            job["_verified"] = not gui_done
+            while (not failures and gui_done
                    and replans <= _REPLAN_MAX):
                 verdict = _vision_verify(job)
                 if verdict is None:
-                    break  # vision dastiyab nahi, wajah event mein hai
+                    # Vision dastiyab nahi: purana fail-open ye tha ke
+                    # plan ka dawa hi jawab ban jata tha. Ab unverified
+                    # saaf likha jayega, "ho gaya" nahi kaha jayega.
+                    job["_verified"] = False
+                    break
                 if verdict.get("done"):
+                    job["_verified"] = True
                     _event(job, "step",
                            "Vision se tasdeeq ho gayi: kaam ho gaya")
                     break
@@ -1006,11 +1096,21 @@ def _run_job(job):
                 job["answer"] = _failure_answer(done, failures)
             else:
                 outcome = "done"
-                job["answer"] = answer or "Yaar kaam ka natija saaf nahi mila, ho gaya nahi keh sakta."
-                _sums = job.get("_summaries") or []
-                if _sums and not any(x in job["answer"] for x in _sums):
-                    job["answer"] = " ".join(_sums)
-            if outcome == "done": features.clear_checkpoint()
+                if gui_done and not job.get("_verified"):
+                    wajah = job.get("_verify_error") or \
+                        "screen se tasdeeq nahi ho saki"
+                    job["answer"] = (
+                        "Yaar steps chal gaye lekin screen dekh kar "
+                        "tasdeeq nahi ho saki: %s Is liye 'ho gaya' "
+                        "nahi keh sakta, screen par ek nazar khud "
+                        "dekh lo." % wajah)
+                else:
+                    job["answer"] = answer or "Yaar kaam ka natija saaf nahi mila, ho gaya nahi keh sakta."
+                    _sums = job.get("_summaries") or []
+                    if _sums and not any(x in job["answer"] for x in _sums):
+                        job["answer"] = " ".join(_sums)
+            if outcome == "done" and job.get("_verified", True):
+                features.clear_checkpoint()
             job["status"] = outcome
             try:
                 features.save_last_task(job["command"], outcome,

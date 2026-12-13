@@ -177,6 +177,9 @@ class HistoryBridgeTest(unittest.TestCase):
         self.assertIn("confirm(", js, "history clear confirm ke saath")
         self.assertIn("data.context", live,
                       "desktop live call mein memory/skills context")
+        # Phase A exact-reason: history load fail ho to khamoshi nahi,
+        # historyStatus par wajah dikhti hai.
+        self.assertIn("History load nahi hui yaar", js)
 
 
 if __name__ == "__main__":

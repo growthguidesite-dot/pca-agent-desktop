@@ -107,23 +107,52 @@
   }
   var BASE = "http://127.0.0.1:47831";
   var bridgeToken = "";
-  var bridgeReady = (function discover(attempt) {
+  /* v0.2.6 live defect (2026-12-13): app OFFLINE dikhati rahi.
+     Purana discover sirf ek dafa, 10 second tak koshish karta tha;
+     backend dair se uthe (PyInstaller onefile + antivirus scan)
+     ya crash ke baad dobara uthe to BASE purane ghalat port par
+     atka rehta tha aur asal wajah (info.error) phenk di jati thi.
+     Ab: wajah yaad rakho, aur har fail par throttled rediscover
+     karo taake backend jab bhi uthe, UI khud jud jaye. */
+  var bridgeError = "";
+  var bridgeFound = false;
+  var lastDiscoverAt = 0;
+  function discover(attempt) {
     var invoke = window.__TAURI__ && window.__TAURI__.core &&
       window.__TAURI__.core.invoke;
     if (!invoke) return Promise.resolve(false);
+    lastDiscoverAt = Date.now();
     return invoke("get_bridge_info").then(function (info) {
       if (info && info.port) {
         BASE = "http://127.0.0.1:" + info.port;
         bridgeToken = info.token || "";
+        bridgeError = "";
+        bridgeFound = true;
         return true;
       }
-      if (info && info.error) throw new Error(info.error);
+      bridgeFound = false;
+      if (info && info.error) bridgeError = String(info.error);
       if (attempt < 40) return new Promise(function (res) {
         setTimeout(function () { res(discover(attempt + 1)); }, 250);
       });
+      if (!bridgeError)
+        bridgeError = "Backend abhi start nahi hua, intezar kar raha hoon";
       return false;
-    }).catch(function () { return false; });
-  })(0);
+    }).catch(function (e) {
+      bridgeFound = false;
+      bridgeError = "Desktop shell se backend ki maloomat nahi mili: " +
+        (e && e.message ? e.message : e);
+      return false;
+    });
+  }
+  var bridgeReady = discover(0);
+  /* Fail ke baad dobara dhoondo, lekin har poll par nahi: 3s throttle.
+     Backend restart ho to naya port yahin se mil jayega. */
+  function rediscover() {
+    if (Date.now() - lastDiscoverAt < 3000) return bridgeReady;
+    bridgeReady = discover(40);
+    return bridgeReady;
+  }
   var $ = function (s) { return document.querySelector(s); };
   var CIRC = 169.6, LIMITS = { cpu: 80, ram: 85, disk: 90 };
   var online = false, currentJob = null, pollTimer = null, seenEvents = 0;
@@ -131,12 +160,19 @@
 
   function api(path, opts) {
     opts = opts || {};
-    return bridgeReady.then(function () {
+    var ready = bridgeFound ? bridgeReady : rediscover();
+    return ready.then(function () {
       opts.headers = Object.assign({ "Content-Type": "application/json",
         "X-PC-Agent-Bridge": "1", "X-PC-Agent-Token": bridgeToken },
         opts.headers || {});
       return fetch(BASE + path, opts).then(function (r) {
         return r.json().then(function (d) { d._httpStatus = r.status; return d; });
+      }).catch(function (e) {
+        /* Backend gira ya port badal gaya: agli koshish naye port
+           par hogi, purane par atki nahi rahegi. */
+        bridgeFound = false;
+        rediscover();
+        throw e;
       });
     });
   }
@@ -318,10 +354,31 @@
     var ring = document.querySelector('[data-lens="up"]');
     if (ring) ring.style.strokeDashoffset = CIRC;
   }
+  var lastOfflineReason = "";
+  function showOffline(reason) {
+    online = false;
+    setStatus("OFFLINE", false);
+    clearSystem();
+    /* Sirf OFFLINE nahi, asal wajah bhi, ek dafa jab wajah badle. */
+    if (reason && reason !== lastOfflineReason) {
+      lastOfflineReason = reason;
+      toast("Offline wajah: " + reason);
+      if (!agentBusy()) setAgentState("offline", "Offline — " + reason);
+    }
+  }
   function tickSystem() {
     if (document.visibilityState === "hidden") return;
     api("/api/system").then(function (d) {
-      if (!d.ok) { clearSystem(); return; }
+      if (!d.ok) {
+        /* Backend jawab de raha hai lekin mana kar raha hai (maslan
+           403 auth/origin): ye "backend band" nahi hai, wajah alag
+           hai aur wohi dikhani hai. */
+        showOffline(d._httpStatus === 403
+          ? "backend ne pehchan qabool nahi ki (403), app dobara kholo"
+          : (d.error || ("backend error " + (d._httpStatus || ""))));
+        return;
+      }
+      lastOfflineReason = "";
       online = true; setStatus("ONLINE", true);
       setLens("cpu", d.cpu); setLens("ram", d.ram); setLens("disk", d.disk);
       var up = $("#uptime");
@@ -333,8 +390,8 @@
         ring.style.strokeDashoffset = (CIRC * (1 - pct / 100)).toFixed(1);
       }
     }).catch(function () {
-      if (online) toast("Bridge offline — start the desktop app again");
-      online = false; setStatus("OFFLINE", false); clearSystem();
+      showOffline(bridgeError ||
+        "backend jawab nahi de raha, khud dobara judne ki koshish jaari hai");
     });
   }
   /* (c) real quota */
@@ -1333,7 +1390,10 @@ function renderWorldVisual(box,w){
       if(st)st.textContent=d.messages.length?
         d.messages.length+" messages database mein save hain"+(d.pending_sync?" ("+d.pending_sync+" bhejna baaki)":""):
         "Abhi koi history database mein save nahi hai";
-    }).catch(function(){});
+    }).catch(function(){
+      var st=$("#historyStatus");
+      if(st)st.textContent="History load nahi hui yaar \u2014 backend se rabta nahi hua, app khula rakho ya dobara kholo. Purani guftagu is waqt dikhai nahi de rahi.";
+    });
   }
   function syncConversation(){
     if(document.visibilityState==="hidden")return;

@@ -88,10 +88,16 @@ class InstallerHooksTest(unittest.TestCase):
     def test_user_data_is_never_deleted(self):
         self.assertNotIn("APPDATA", self.hooks)
         self.assertNotIn("RMDir", self.hooks)
-        # Delete sirf .old rename-shuda exes par, kabhi asal data par nahi.
+        # Delete sirf apni exes (.old rename-shuda, ya POSTUNINSTALL
+        # mein reh gayi asal exe) par, kabhi asal data par nahi.
         for line in self.hooks.splitlines():
-            if "Delete " in line:
-                self.assertIn(".old", line)
+            if line.strip().startswith("Delete "):
+                self.assertTrue(
+                    ".old" in line
+                    or "pc-agent-backend.exe" in line
+                    or "PC Agent.exe" in line,
+                    line,
+                )
 
     def test_update_downloads_then_stops_backend_then_installs(self):
         start = self.lib.index("async fn install_update")

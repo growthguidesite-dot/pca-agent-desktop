@@ -706,8 +706,13 @@ test("remote page: Stop/End cancel pending voice, VAD gates silence, gratitude s
   assert.ok(script.includes('await sendCommand(text,gen)'), "command carries generation");
   // Call-mode Stop really stops the queued task, not just speech.
   const stopHandler = script.slice(script.indexOf('$("stop").addEventListener'));
-  assert.ok(stopHandler.slice(0, 400).includes("/remote/stop"), "call Stop hits /remote/stop");
-  assert.ok(stopHandler.slice(0, 400).includes("cancelPendingVoice"), "call Stop cancels pending");
+  assert.ok(stopHandler.slice(0, 700).includes("/remote/stop"), "call Stop hits /remote/stop");
+  assert.ok(stopHandler.slice(0, 700).includes("cancelPendingVoice"), "call Stop cancels pending");
+  // Phase A exact-reason: Stop fail ho to jhoota "Rok diya" nahi,
+  // server ki asal wajah dikhti hai (call + chat dono handlers).
+  assert.ok(stopHandler.slice(0, 900).includes("stopped=!!d.ok"), "stop success sirf server ok par");
+  assert.ok(script.includes("PC ka kaam rokna confirm nahi hua"), "stop fail par exact wajah");
+  assert.ok(!script.includes('catch{}}$("status").textContent="Rok diya'), "purana khamosh stop dawa gayab");
   // Silence gate: mostly-silence segments never reach Whisper.
   assert.ok(script.includes("voicedMs<250"), "voiced-duration gate");
   assert.ok(script.includes("triggerFrames<2"), "sustained-speech trigger, not one frame");
@@ -1486,6 +1491,32 @@ test("screen vision: owner auth, structured jawab, screenshot save nahi, quota s
     const q = await worker.fetch(req("/vision", { method: "POST", headers: owner, body: JSON.stringify({ mode: "verify", question: "ho gaya?", image: img }) }), e3);
     assert.equal(q.status, 429);
     assert.match((await q.json()).error, /quota/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("vision model 404 par agla model, purana 2.5 default nahi", async () => {
+  const e = env(); e.GEMINI_API_KEY = "gemini-secret";
+  const img = Buffer.from("fake-jpeg").toString("base64");
+  const urls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    if (urls.length === 1) return new Response("{}", { status: 404 });
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ found: false, x: null, y: null, label: "", sensitive: false, done: true, description: "ho gaya", confidence: 0.9 }) }] } }] });
+  };
+  try {
+    const r = await worker.fetch(req("/vision", { method: "POST", headers: owner, body: JSON.stringify({ mode: "verify", question: "ho gaya?", image: img }) }), e);
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).done, true);
+    assert.equal(urls.length, 2); // 404 ke baad doosra model chala
+    assert.doesNotMatch(urls[0], /gemini-2\.5-flash/); // purana default gaya
+  } finally { globalThis.fetch = realFetch; }
+  // Sab model 404: asal wajah ke saath fail, jhoota dawa nahi
+  globalThis.fetch = async () => new Response("{}", { status: 404 });
+  try {
+    const r = await worker.fetch(req("/vision", { method: "POST", headers: owner, body: JSON.stringify({ mode: "verify", question: "ho gaya?", image: img }) }), e);
+    assert.equal(r.status, 502);
+    assert.match((await r.json()).error, /404/);
   } finally { globalThis.fetch = realFetch; }
 });
 

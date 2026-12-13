@@ -1410,7 +1410,7 @@ $("send").addEventListener("click",async()=>{
  try{await queueCommand(command)}catch(err){setState("error",err.message);return}
  if(timer)clearInterval(timer);timer=setInterval(poll,3000);poll();
 });
-$("stop").addEventListener("click",async()=>{liveClearPlayback();cancelPendingVoice();if(timer)clearInterval(timer);if(queueId){try{await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId})})}catch{}}$("status").textContent="Rok diya \u2014 pending awaaz aur kaam dono cancel.";setState(callOn?"listening":"idle")});
+$("stop").addEventListener("click",async()=>{liveClearPlayback();cancelPendingVoice();if(timer)clearInterval(timer);let stopped=!queueId,why="";if(queueId){try{const d=await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId})});stopped=!!d.ok;why=d.error||""}catch(e){why="network: "+((e&&e.name)||e)}}$("status").textContent=stopped?"Rok diya \u2014 pending awaaz aur kaam dono cancel.":"Awaaz rok di, lekin PC ka kaam rokna confirm nahi hua yaar: "+(why||"server ne wajah nahi di")+" \u2014 dobara Stop dabao ya PC par check karo.";setState(callOn?"listening":"idle")});
 async function queueCommand(command){
  $("status").textContent="Bhej raha hoon\\u2026";
  const d=await api("/remote/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,command,persona:persona.id})});
@@ -2008,10 +2008,11 @@ $("screenBtn").addEventListener("click",async()=>{
 });
 $("chatStop").addEventListener("click",async()=>{
  cancelPendingVoice();
- if(queueId){try{await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId})})}catch{}}
+ let stopped=!queueId,why="";
+ if(queueId){try{const d=await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId})});stopped=!!d.ok;why=d.error||""}catch(e){why="network: "+((e&&e.name)||e)}}
  if(timer)clearInterval(timer);
  $("chatStop").classList.remove("show");
- addChatMsg("agent","Rok diya.");
+ addChatMsg("agent",stopped?"Rok diya.":"Awaaz rok di, lekin PC ka kaam rokna confirm nahi hua yaar: "+(why||"server ne wajah nahi di")+" \u2014 dobara Stop dabao ya PC par check karo.");
  setState(callOn?"listening":"idle");
 });
 $("chatMic").addEventListener("click",async()=>{
@@ -4376,7 +4377,7 @@ __name(preview3Audio, "preview3Audio");
 // Worker Gemini vision se structured jawab leta hai. Continuous screen
 // sharing kabhi nahi. Screenshot save nahi hota, history mein nahi
 // jata. GEMINI_API_KEY sirf Worker secret hai.
-var VISION_DAILY_LIMIT = 200;
+var VISION_DAILY_LIMIT = 600;
 async function askGeminiVision(env, body) {
   if (!env.GEMINI_API_KEY) {
     return { status: 503, error: "Yaar vision abhi set nahi hai (Gemini key Worker par nahi mili), tasdeeq nahi hui." };
@@ -4404,22 +4405,36 @@ async function askGeminiVision(env, body) {
     : mode === "verify"
       ? "Question: " + question + " Look at the screenshot and decide if the described work is visibly done. done = true only if clearly done, false if clearly not done. If a relevant element is visible, also give its center x,y in 0-1000 coordinates and label."
       : "Describe what is on this screen briefly. Question: " + question;
-  const model = env.GEMINI_VISION_MODEL || "gemini-2.5-flash";
-  let res;
-  try {
-    res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
-      method: "POST", signal: AbortSignal.timeout(30000),
-      headers: { "x-goog-api-key": env.GEMINI_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [
-          { text: ask + " Reply ONLY JSON: {\"found\":bool,\"x\":number,\"y\":number,\"label\":\"...\",\"sensitive\":bool,\"done\":bool or null,\"description\":\"short Roman Urdu summary\",\"confidence\":0..1}. Never invent an element that is not visible. Never read out passwords, OTPs, card numbers or other secrets visible on screen." },
-          { inlineData: { mimeType: "image/jpeg", data: image } }
-        ] }],
-        generationConfig: { temperature: 0, responseMimeType: "application/json" }
-      })
-    });
-  } catch {
-    return { status: 502, error: "Yaar vision server tak baat nahi pohanchi, tasdeeq nahi hui." };
+  // Model chain: gemini-2.5-flash naye users ke liye 404 deta hai
+  // (search wala live check, upar wala comment) — vision wahi purana
+  // model istemal kar raha tha, is liye verify asal mein girta tha.
+  // Default ab wohi naya model jo search par chalta hai; 404 aaye to
+  // agla model try, aakhir mein asal wajah ke saath fail.
+  const models = [...new Set([
+    env.GEMINI_VISION_MODEL || "gemini-3.5-flash-lite",
+    "gemini-3.5-flash-lite", "gemini-2.5-flash"])];
+  let res = null, model = models[0];
+  for (const m of models) {
+    model = m;
+    try {
+      res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + m + ":generateContent", {
+        method: "POST", signal: AbortSignal.timeout(30000),
+        headers: { "x-goog-api-key": env.GEMINI_API_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [
+            { text: ask + " Reply ONLY JSON: {\"found\":bool,\"x\":number,\"y\":number,\"label\":\"...\",\"sensitive\":bool,\"done\":bool or null,\"description\":\"short Roman Urdu summary\",\"confidence\":0..1}. Never invent an element that is not visible. Never read out passwords, OTPs, card numbers or other secrets visible on screen." },
+            { inlineData: { mimeType: "image/jpeg", data: image } }
+          ] }],
+          generationConfig: { temperature: 0, responseMimeType: "application/json" }
+        })
+      });
+    } catch {
+      return { status: 502, error: "Yaar vision server tak baat nahi pohanchi, tasdeeq nahi hui." };
+    }
+    if (res.status !== 404) break;
+  }
+  if (res && res.status === 404) {
+    return { status: 502, error: "Yaar vision model dastiyab nahi (provider 404, model " + model + "), tasdeeq nahi hui. Model badalna parega." };
   }
   if (res.status === 429) {
     return { status: 429, error: "Yaar Gemini vision ki quota is waqt khatam hai, is liye tasdeeq nahi hui. Andaza nahi lagaunga, ye meri kami hai." };

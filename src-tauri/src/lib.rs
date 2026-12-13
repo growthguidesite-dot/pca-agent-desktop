@@ -28,6 +28,10 @@ struct BridgeInfo {
 struct BridgeState {
     child: Mutex<Option<Child>>,
     info: Mutex<BridgeInfo>,
+    // Backend crash par khud dobara uthanay ki koshishen (hadd ke
+    // andar), aur jaan boojh kar band kiya gaya ho to restart nahi.
+    restarts: Mutex<u32>,
+    stopping: Mutex<bool>,
 }
 
 // Overlay heartbeat: indicator page har poll par heartbeat bhejti hai.
@@ -128,10 +132,22 @@ fn watch_backend(app: tauri::AppHandle, mut child: Child) {
             }
         });
     }
+    // Stderr phenko mat: backend giray to aakhri wajah UI tak
+    // pahunchni chahiye, sirf generic OFFLINE nahi (2026-12-13).
+    let stderr_tail = std::sync::Arc::new(Mutex::new(String::new()));
     if let Some(stderr) = child.stderr.take() {
+        let tail = stderr_tail.clone();
         std::thread::spawn(move || {
-            for _ in BufReader::new(stderr).lines().map_while(Result::ok) {}
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let line = line.trim().to_string();
+                if !line.is_empty() {
+                    *tail.lock().unwrap() = line.chars().take(300).collect();
+                }
+            }
         });
+    }
+    if let Some(state) = app.try_state::<BridgeState>() {
+        *state.stopping.lock().unwrap() = false;
     }
     if let Some(state) = app.try_state::<BridgeState>() {
         *state.child.lock().unwrap() = Some(child);
@@ -148,11 +164,40 @@ fn watch_backend(app: tauri::AppHandle, mut child: Child) {
             Some(child) => match child.try_wait() {
                 Ok(Some(status)) => {
                     *guard = None;
+                    drop(guard);
+                    let tail = stderr_tail.lock().unwrap().clone();
+                    let stopping = *state.stopping.lock().unwrap();
+                    let mut restarts = state.restarts.lock().unwrap();
+                    if !stopping && *restarts < 3 {
+                        // Crash par app hamesha ke liye OFFLINE na
+                        // rahe: backend khud dobara uthao (zyada se
+                        // zyada 3 dafa), UI rediscover se jud jayegi.
+                        *restarts += 1;
+                        let attempt = *restarts;
+                        drop(restarts);
+                        {
+                            let mut info = state.info.lock().unwrap();
+                            info.port = None;
+                            info.error = Some(format!(
+                                "Backend band ho gaya ({}), dobara start kar raha hoon (koshish {}/3). {}",
+                                status, attempt, tail
+                            ));
+                        }
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                        let token = state.info.lock().unwrap().token.clone();
+                        match spawn_backend(&token) {
+                            Ok(new_child) => watch_backend(app3.clone(), new_child),
+                            Err(message) => {
+                                state.info.lock().unwrap().error = Some(message);
+                            }
+                        }
+                        return;
+                    }
                     let mut info = state.info.lock().unwrap();
                     info.port = None;
                     info.error = Some(format!(
-                        "The PC Agent backend stopped unexpectedly ({}). Reopen the app.",
-                        status
+                        "Backend band ho gaya ({}). {} App band karke dobara kholo.",
+                        status, tail
                     ));
                     return;
                 }
@@ -166,6 +211,7 @@ fn watch_backend(app: tauri::AppHandle, mut child: Child) {
 
 fn stop_backend(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<BridgeState>() {
+        *state.stopping.lock().unwrap() = true;
         if let Ok(mut guard) = state.child.lock() {
             if let Some(mut child) = guard.take() {
                 // Onefile sidecar: kill the process tree so no orphan
@@ -1007,6 +1053,8 @@ pub fn run() {
                 token: token.clone(),
                 error: None,
             }),
+            restarts: Mutex::new(0),
+            stopping: Mutex::new(false),
         })
         .manage(IndicatorState {
             last_heartbeat: Mutex::new(std::time::Instant::now()),

@@ -86,4 +86,27 @@ Var PcAgentTry
   Sleep 1500
   !insertmacro PC_AGENT_KILL_RUNNING
   Sleep 1000
+  ; v0.2.6 live defect (2026-12-13): uninstall kiya, app phir bhi
+  ; reh gayi aur OFFLINE dikhati rahi. Wajah: koi process (orphan
+  ; backend / .old renamed exe / AV scan) file lock rakhe to Tauri
+  ; template ka Delete khamoshi se fail ho jata hai, registry aur
+  ; shortcut nikal jate hain lekin exe folder mein reh jati hai.
+  ; Install wala hi hathiyaar yahan bhi: exes ko rename karke asal
+  ; naam se hata do (chalti exe bhi rename ho jati hai), phir
+  ; POSTUNINSTALL .old saaf karega, lock reh jaye to reboot par.
+  ; Is se uninstall kabhi aadha nahi rehta: asal naam wali exe
+  ; har haal mein gayab hogi.
+  !insertmacro PC_AGENT_MOVE_ASIDE "pc-agent-backend.exe" unbackend
+  !insertmacro PC_AGENT_MOVE_ASIDE "PC Agent.exe" unmainapp
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; Template asal naam wali files, shortcuts aur registry hata
+  ; chuka hota hai. Yahan sirf rename-shuda .old aur agar koi exe
+  ; phir bhi reh gayi ho to woh saaf karo; lock ho to reboot par.
+  ; User data/settings/history ko haath nahi lagta.
+  Delete /REBOOTOK "$INSTDIR\pc-agent-backend.exe.old"
+  Delete /REBOOTOK "$INSTDIR\PC Agent.exe.old"
+  Delete /REBOOTOK "$INSTDIR\pc-agent-backend.exe"
+  Delete /REBOOTOK "$INSTDIR\PC Agent.exe"
 !macroend

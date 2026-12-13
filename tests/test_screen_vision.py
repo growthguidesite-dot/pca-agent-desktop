@@ -155,9 +155,11 @@ class VerifyLoopTests(unittest.TestCase):
         job, calls = self._run(
             [{"ok": False, "error": "Yaar vision quota khatam hai"}],
             [])
-        # Vision fail = verify nahi hua; job puranay natijay par done,
-        # lekin replan/dawa nahi, wajah event mein hai.
+        # Vision fail = verify nahi hua. Purana fail-open (plan ka
+        # dawa jawab) band: jawab mein tasdeeq na honay ki saaf baat.
         self.assertEqual(job["status"], "done")
+        self.assertFalse(job["_verified"])
+        self.assertIn("tasdeeq nahi ho saki", job["answer"])
         self.assertEqual(calls["replan"], 0)
         events = " ".join(str(e) for e in job.get("events", []))
         self.assertIn("quota", events)
