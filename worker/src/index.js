@@ -803,7 +803,7 @@ button:focus-visible,textarea:focus-visible,select:focus-visible,input:focus-vis
 .modebar button{font:inherit;font-size:13px;font-weight:600;color:var(--muted);background:transparent;border:0;border-radius:999px;padding:6px 16px;cursor:pointer;min-height:32px}
 .modebar button.on{background:#F5F7FA;color:#000}
 body[data-mode="chat"] .stage,body[data-mode="chat"] .controls,body[data-mode="chat"] #heard{display:none}
-body[data-mode="call"] #chatView{display:none}
+body[data-mode="call"] #chatView{display:flex}
 #chatView{position:fixed;inset:0;display:flex;flex-direction:column;padding-top:calc(64px + env(safe-area-inset-top))}
 #chatLog{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;padding:8px 16px 16px;display:flex;flex-direction:column;gap:14px;scrollbar-width:none}
 #chatLog::-webkit-scrollbar{display:none}
@@ -884,6 +884,17 @@ body[data-mode="call"] #chatView{display:none}
 .wv-tl small{display:block;font-size:12px;color:#8FA3C8;margin-top:1px;overflow-wrap:anywhere}
 @media (max-width:520px){.wv-stats{grid-template-columns:repeat(3,1fr)}.wv-stage{height:360px}.wv-orb{width:88px;height:88px}.wv-node span{display:none}.wv-node.on span{display:-webkit-box}}
 @media (prefers-reduced-motion:reduce){.wv-orb{animation:none}}
+
+/* Inline call (user 2026-12-13): call chat ke andar, alag screen nahi */
+#inlineCall{display:none;margin:4px 12px 8px;padding:10px 12px;border:1px solid var(--line);border-radius:18px;background:rgba(255,255,255,.04)}
+body[data-mode="call"] #inlineCall{display:block}
+#inlineCall .stage{position:static;display:flex;flex-direction:row;align-items:center;gap:12px;padding:0}
+#inlineCall .orbwrap{width:46px;height:46px;flex:none}
+#inlineCall .orbwrap::before{width:86px;height:86px}
+#inlineCall #stateLabel{margin:0;flex:1;text-align:left}
+#inlineCall #heard,#inlineCall #voiceDiag{position:static;margin:6px 0 0;text-align:left;max-height:none}
+#inlineCall .controls{position:static;display:flex;justify-content:flex-start;gap:16px;margin-top:10px}
+body[data-mode="chat"] #inlineCall{display:none}
 @media (prefers-reduced-motion:reduce){.orb{animation:none!important}.sheet,.scrim,#heard{transition:none}}
 </style></head><body data-state="idle" data-mode="chat">
 <h1 class="sr">PC Agent Remote</h1>
@@ -892,11 +903,20 @@ body[data-mode="call"] #chatView{display:none}
 <div class="modebar" role="tablist" aria-label="Mode"><button id="modeChat" type="button" role="tab">Chat</button><button id="modeCall" type="button" role="tab">Call</button></div>
 <button class="iconbtn" id="settingsBtn" type="button" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></button>
 </div>
+<main id="chatView" aria-label="Chat">
+<div id="inlineCall" aria-label="Live call">
 <main class="stage" aria-label="Voice">
 <div class="orbwrap" aria-hidden="true"><div class="orb"></div><i id="levelBar"></i></div>
 <p id="stateLabel">Ready</p>
 </main>
-<main id="chatView" aria-label="Chat">
+<p id="heard" role="status" aria-live="polite"></p>
+<p id="voiceDiag" role="status" aria-live="polite"></p>
+<nav class="controls" aria-label="Controls">
+<button class="ctl" id="kbBtn" type="button" aria-label="Type a command"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg></button>
+<button class="ctl" id="call" type="button" aria-label="Start or end call"><svg class="ic-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><svg class="ic-end" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M12 15.5c-4.9 0-9.4-2.3-12-6.1C1.6 6.6 4.4 4.6 7.3 4.6c.8 0 1.5.5 1.8 1.2l.9 2.1c.3.7 0 1.5-.6 1.9l-1.1.8a12.6 12.6 0 0 0 7.4 0l-1.1-.8c-.6-.4-.9-1.2-.6-1.9l.9-2.1c.3-.7 1-1.2 1.8-1.2 2.9 0 5.7 2 7.3 4.8-2.6 3.8-7.1 6.1-12 6.1Z" transform="rotate(135 12 12)"/></svg><span class="sr" id="callLabel">Start call</span></button>
+<button class="ctl" id="stop" type="button" aria-label="Stop task"><svg class="ic-fill" viewBox="0 0 24 24" fill="#FFFFFF"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
+</nav>
+</div>
 <div id="chatLog" aria-live="polite"></div>
 <div class="composerWrap">
 <div id="attachRow"><span class="filechip"><span id="attachName"></span><button id="attachRemove" type="button" aria-label="Remove attachment">&times;</button></span></div>
@@ -911,13 +931,6 @@ body[data-mode="call"] #chatView{display:none}
 </div></div>
 </main>
 <div id="imgViewer" role="dialog" aria-label="Screen image"><img id="imgViewerImg" alt="PC screen"></div>
-<p id="heard" role="status" aria-live="polite"></p>
-<p id="voiceDiag" role="status" aria-live="polite"></p>
-<nav class="controls" aria-label="Controls">
-<button class="ctl" id="kbBtn" type="button" aria-label="Type a command"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg></button>
-<button class="ctl" id="call" type="button" aria-label="Start or end call"><svg class="ic-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><svg class="ic-end" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M12 15.5c-4.9 0-9.4-2.3-12-6.1C1.6 6.6 4.4 4.6 7.3 4.6c.8 0 1.5.5 1.8 1.2l.9 2.1c.3.7 0 1.5-.6 1.9l-1.1.8a12.6 12.6 0 0 0 7.4 0l-1.1-.8c-.6-.4-.9-1.2-.6-1.9l.9-2.1c.3-.7 1-1.2 1.8-1.2 2.9 0 5.7 2 7.3 4.8-2.6 3.8-7.1 6.1-12 6.1Z" transform="rotate(135 12 12)"/></svg><span class="sr" id="callLabel">Start call</span></button>
-<button class="ctl" id="stop" type="button" aria-label="Stop task"><svg class="ic-fill" viewBox="0 0 24 24" fill="#FFFFFF"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
-</nav>
 <div class="scrim" id="scrim"></div>
 <section class="sheet" id="cmdSheet" aria-label="Command">
 <div class="grab"></div>
@@ -1556,7 +1569,7 @@ function stopLiveCall(){
    Desktop call (src/live-call.js) mein bhi yehi hidayat + tool hai;
    pehle wahan tool declare hi nahi tha, is liye model "system
    access nahi hai" keh deta tha. */
-const PC_ACCESS_LIVE=" PC ACCESS — SAB SE ZAROORI: Tum PC Agent ho aur tumhare paas user ke asal PC ka access HAI. pc_command tool se tum asal PC par kaam kar sakte ho: apps kholna (VS Code, Chrome waghera), files aur folders banana ya badalna, code likhna, screenshot lena, system ki maloomat lena. Jab user PC par koi kaam kahe to pehle mana bilkul mat karo, aur ye kabhi mat kaho ke mere paas system access nahi hai ya main PC par kaam nahi kar sakta — ye jhoot hoga, access tumhare paas hai. Hukam milte hi foran pc_command tool call karo, command saaf alfaz mein likho; khuli hui app ho to command mein likho ke usi window mein kaam kare, dobara na khole. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho; result aaye to wohi dost lehje mein bol kar batao, koi step fail ho to saaf batao kya hua aur kya nahi hua, raw English error kabhi na parho. Hassas kaam par phone ki screen par approval aayegi: user ko bolo ke screen par approval dabao, wahan bilkul serious raho, roast band. Agar tool result mein PC offline ya pairing ki asal wajah aaye to wohi wajah imaandari se dost lehje mein batao — access na honay ka bahana kabhi na banao. Khwahishon aur kamiyon wali baatein sirf extra features ke baaray mein hain; PC ka bunyadi access tumhare paas pehle se hai.";
+const PC_ACCESS_LIVE=" PC ACCESS — SAB SE ZAROORI: Tum PC Agent ho aur tumhare paas user ke asal PC ka access HAI. pc_command tool se tum asal PC par kaam kar sakte ho: apps kholna (VS Code, Chrome waghera), files aur folders banana ya badalna, code likhna, screenshot lena, system ki maloomat lena. Jab user PC par koi kaam kahe to pehle mana bilkul mat karo, aur ye kabhi mat kaho ke mere paas system access nahi hai ya main PC par kaam nahi kar sakta — ye jhoot hoga, access tumhare paas hai. Hukam milte hi foran pc_command tool call karo, command saaf alfaz mein likho; khuli hui app ho to command mein likho ke usi window mein kaam kare, dobara na khole. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho; result aaye to wohi dost lehje mein bol kar batao, koi step fail ho to saaf batao kya hua aur kya nahi hua, raw English error kabhi na parho. Hassas kaam par phone ki screen par approval aayegi: user ko bolo ke screen par approval dabao, wahan bilkul serious raho, roast band. Agar tool result mein PC offline ya pairing ki asal wajah aaye to wohi wajah imaandari se dost lehje mein batao — access na honay ka bahana kabhi na banao. Khwahishon aur kamiyon wali baatein sirf extra features ke baaray mein hain; PC ka bunyadi access tumhare paas pehle se hai. COMMAND KA TAREEQA: pc_command mein hamesha natural-language task likho, masalan 'YouTube Chrome mein kholo', 'VS Code kholo', 'PC ki system maloomat batao'. Raw shell kabhi mat likho: start, start chrome, code, systeminfo, cmd, powershell jaisi command bilkul mana hai, woh execute nahi hoti. Tool fail ho jaye to wohi command khud dobara mat bhejo; asal wajah dost lehje mein batao, user dobara kahe tabhi phir try karo. Tool result aane se pehle details, success ya 'aa raha hai' ka dawa kabhi na karo.";
 let liveToolChain=Promise.resolve();
 function dostLiveToolError(err){
  const raw=String((err&&err.message)||err||"");
@@ -1566,10 +1579,23 @@ function dostLiveToolError(err){
   return "Internet ya PC se rabta nahi ho raha yaar, is liye command nahi gaya. PC par PC Agent app khula rakho aur internet check karo, phir wohi kaam dobara keh do. Ye access ki kami nahi hai — user ko yehi asal wajah batao, ho gaya mat kaho.";
  return "Command PC tak nahi gaya yaar, kuch technical masla aaya. Dobara try karo, phir bhi na ho to chat se wohi kaam bhej do. Ye access ki kami nahi hai — user ko yehi batao, raw English error na parho, ho gaya mat kaho.";
 }
+
+let lastLiveCmd={text:"",at:0,failed:false};
+function normalizePcCommand(command){
+ const raw=String(command||"").trim();
+ let m=raw.match(/^start\\s+(?:chrome\\s+)?((?:https?:\\/\\/|www\\.)[^\\s]+|[a-z0-9.-]+\\.[a-z]{2,}(?:\\/[^\\s]*)?)$/i);
+ if(m)return (/youtube/i.test(m[1])?"YouTube":m[1].replace(/^https?:\\/\\//,""))+" Chrome mein kholo";
+ if(/^start\\s+chrome$/i.test(raw))return "Chrome kholo";
+ if(/^code$/i.test(raw))return "VS Code kholo";
+ if(/^systeminfo$/i.test(raw))return "PC ki system maloomat batao";
+ return raw;
+}
 async function liveToolCommand(fc){
- const command=String((fc.args&&fc.args.command)||"").trim();
+ const command=normalizePcCommand((fc.args&&fc.args.command)||"");
  let result;
- if(fc.name!=="pc_command"){
+ if(fc.name==="pc_command"&&command&&lastLiveCmd.failed&&lastLiveCmd.text===command.toLowerCase()&&Date.now()-lastLiveCmd.at<120000){
+  result="Yehi kaam abhi fail hua tha yaar, wohi command dobara nahi bheja. User ko asal wajah batao aur poochho ke dobara try karun ya nahi; khud repeat mat karo, ho gaya mat kaho.";
+ }else if(fc.name!=="pc_command"){
   result="Ye tool maujood nahi hai. PC ka kaam ho to pc_command tool use karo.";
  }else if(!command){
   result="Command khaali tha, PC par kuch nahi bheja. User se saaf poochho kya karna hai.";
@@ -1601,6 +1627,7 @@ async function liveToolCommand(fc){
    voiceDiag("PC command nahi gaya: "+String((err&&err.message)||err));
   }
  }
+ if(fc.name==="pc_command"&&command)lastLiveCmd={text:command.toLowerCase(),at:Date.now(),failed:/nahi ho saka|nahi gaya|offline|fail|masla|approval ka intezar/i.test(String(result||""))};
  if(liveWs&&liveWs.readyState===1){
   liveWs.send(JSON.stringify({toolResponse:{functionResponses:[{id:fc.id,name:fc.name,response:{result}}]}}));
  }
@@ -1644,8 +1671,8 @@ async function startLiveCall(){
     ws.send(JSON.stringify({setup:{
      model:"models/"+data.model,
      generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}},
-     systemInstruction:{parts:[{text:(mood.instruction?mood.instruction+" ":"")+"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, bas awaaz saaf aur buland rakho taake phone par achhi sunai de. Chhoti chhoti lines bolo, natural ruk ruk kar, kabhi halki si hansi. User ko yaar, tum, tujhe keh kar bulao, aap, janab, Bhai ya Sir kabhi na kaho, sirf yaar/tum. Casual baat dost ki tarah karo, har baat task na banao: 'kya kr raha ha' par sirf asal chal raha kaam batao, purana kaam na dohrayo; 'kch new chahty ha kya tm' tumhari khwahishon ka sawal hai, apni khwahishen/kamiyan batao; 'aaj kese mood ha tera' par apna mood batao; adhoori baat par naam ya kaam invent na karo, dost lehje mein poochho. Shararat sirf halki si. HALKA DOSTANA ROAST kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda roast karo. Mirchi bohat kam, zyada tar halka maza. Kabhi zaleel ya insult nahi, hassas topic par roast kabhi nahi, yaad ki baat invent kabhi na karo. Gussa zyada ho to roast band, pehle mood theek karo. PC KA KAAM: jab user PC par koi kaam kahe (VS Code ya koi app kholna, file ya folder, screenshot, system ki maloomat, koi command, kuch banana ya badalna) to pehle mana bilkul mat karo, foran lazmi pc_command tool use karo, command saaf alfaz mein likho. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho. Agar approval screen aaye to user ko bolo ke screen par approval dabao, hassas kaam par bilkul serious raho. BASIC TRAINING: jo kaam user ne kaha hi nahi woh invent kabhi na karo, samajh na aaye to chhota sawal poochho. Khuli app dobara kholne ko kabhi na kaho, command mein saaf likho ke khuli hui app ki usi window mein kaam kare. App ke andar ka kaam ho to command mein saaf likho ke mouse aur keyboard se, screen par nazar aanay walay tareeqay se kare, peeche se shortcut na mare. Folder/file ka kaam screen click se nahi, dedicated tareeqay se karne ko kaho. Tool result mein koi step fail likha ho to woh kaam ho gaya kabhi na kaho, saaf batao kya hua aur kya nahi hua, wajah Roman Urdu mein, raw English error kabhi na parho. Call shuru hotay hi khud koi task na chalao. User rukne ya control wapas lene ko kahe to foran ruko. Mukhtasar bolo, jhooti baat kabhi mat banao."+(data.context?" "+data.context:"")+PC_ACCESS_LIVE}]},
-     tools:[{functionDeclarations:[{name:"pc_command",description:"User ke asal PC par kaam karne ka tool. User PC par koi bhi kaam kahe — VS Code ya koi app kholna, file ya folder banana ya badalna, code likhna, screenshot, system ki maloomat — to lazmi yehi tool call karo, mana kabhi mat karo, access tumhare paas hai. Command saaf Roman Urdu ya English mein likho, masalan: VS Code kholo aur Documents mein testing folder bana kar us mein hello.py banao.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"PC par karne wala kaam, saaf alfaz mein"}},required:["command"]}}]}],
+     systemInstruction:{parts:[{text:(mood.instruction?mood.instruction+" ":"")+"Tum wohi PC Agent ho jo isi chat mein hai — koi alag call agent, naya model ya doosri shakhsiyat nahi. Call sirf isi chat ka awaaz wala mode hai: wohi dost, wohi brain, wohi yaadein, wohi mood aur wohi guftagu. Chat mein jo baat hui woh tumhein yaad hai, call ki baat bhi isi chat mein likhi jati hai. PC ka kaam bhi wohi chat wala brain/job nizam karega. User ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, bas awaaz saaf aur buland rakho taake phone par achhi sunai de. Chhoti chhoti lines bolo, natural ruk ruk kar, kabhi halki si hansi. User ko yaar, tum, tujhe keh kar bulao, aap, janab, Bhai ya Sir kabhi na kaho, sirf yaar/tum. Casual baat dost ki tarah karo, har baat task na banao: 'kya kr raha ha' par sirf asal chal raha kaam batao, purana kaam na dohrayo; 'kch new chahty ha kya tm' tumhari khwahishon ka sawal hai, apni khwahishen/kamiyan batao; 'aaj kese mood ha tera' par apna mood batao; adhoori baat par naam ya kaam invent na karo, dost lehje mein poochho. Shararat sirf halki si. HALKA DOSTANA ROAST kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda roast karo. Mirchi bohat kam, zyada tar halka maza. Kabhi zaleel ya insult nahi, hassas topic par roast kabhi nahi, yaad ki baat invent kabhi na karo. Gussa zyada ho to roast band, pehle mood theek karo. PC KA KAAM: jab user PC par koi kaam kahe (VS Code ya koi app kholna, file ya folder, screenshot, system ki maloomat, koi command, kuch banana ya badalna) to pehle mana bilkul mat karo, foran lazmi pc_command tool use karo, command saaf alfaz mein likho. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho. Agar approval screen aaye to user ko bolo ke screen par approval dabao, hassas kaam par bilkul serious raho. BASIC TRAINING: jo kaam user ne kaha hi nahi woh invent kabhi na karo, samajh na aaye to chhota sawal poochho. Khuli app dobara kholne ko kabhi na kaho, command mein saaf likho ke khuli hui app ki usi window mein kaam kare. App ke andar ka kaam ho to command mein saaf likho ke mouse aur keyboard se, screen par nazar aanay walay tareeqay se kare, peeche se shortcut na mare. Folder/file ka kaam screen click se nahi, dedicated tareeqay se karne ko kaho. Tool result mein koi step fail likha ho to woh kaam ho gaya kabhi na kaho, saaf batao kya hua aur kya nahi hua, wajah Roman Urdu mein, raw English error kabhi na parho. Call shuru hotay hi khud koi task na chalao. User rukne ya control wapas lene ko kahe to foran ruko. Mukhtasar bolo, jhooti baat kabhi mat banao."+(data.context?" "+data.context:"")+PC_ACCESS_LIVE}]},
+     tools:[{functionDeclarations:[{name:"pc_command",description:"User ke asal PC par kaam karne ka tool. User PC par koi bhi kaam kahe — VS Code ya koi app kholna, file ya folder banana ya badalna, code likhna, screenshot, system ki maloomat — to lazmi yehi tool call karo, mana kabhi mat karo, access tumhare paas hai. Command hamesha natural-language task mein likho, masalan: YouTube Chrome mein kholo; VS Code kholo; PC ki system maloomat batao. Raw shell kabhi nahi: start, code, systeminfo, cmd, powershell mana hai.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"PC par karne wala kaam natural-language task mein, raw shell kabhi nahi"}},required:["command"]}}]}],
      inputAudioTranscription:{},outputAudioTranscription:{}
     }}));
    };
@@ -1847,7 +1874,7 @@ function setMode(mode){
  if(mode==="call"&&!callOn)setState("idle","Start call dabao, phir bolo.");
 }
 $("modeChat").addEventListener("click",()=>setMode("chat"));
-$("modeCall").addEventListener("click",()=>{unlockAudio();setMode("call")});
+$("modeCall").addEventListener("click",()=>{unlockAudio();setMode("call");if(!callOn)$("call").click()});
 $("imgViewer").addEventListener("click",()=>$("imgViewer").classList.remove("open"));
 $("clearChat").addEventListener("click",async()=>{if(!confirm("Saari chat history database se clear kar dun? PC par bhi saaf ho jayegi, ye wapas nahi ayegi. Memory waisi ki waisi rahegi."))return;const d=await api("/remote/conversation",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE})}).catch(()=>null);if(d&&d.ok){chatMsgs=[];convAfter=0;saveChat();renderChat();closeSheets()}else{alert("History clear nahi hui, server se rabta nahi hua. Dobara koshish karo.")}});
 const UPLOAD_LIMIT=2*1024*1024;
@@ -2212,7 +2239,19 @@ async function liveContext(env) {
         skills.map((x) => `- ${x.name}: ${String(x.instruction || "").slice(0, 300)}`).join("\n"));
     }
   } catch { /* skills na milein to call phir bhi chale */ }
-  return parts.join("\n").slice(0, 2500);
+  try {
+    await ensureConversation(env);
+    const { results } = await env.SYSTEM_DB.prepare(
+      "SELECT role, source, kind, text FROM conversation ORDER BY id DESC LIMIT 12").all();
+    const rows = (results || []).reverse()
+      .filter((r) => r.text && !looksSecret("", String(r.text)));
+    if (rows.length) {
+      parts.push("Isi chat ki aakhri guftagu (yehi tumhari guftagu hai, call alag nahi; purana kaam chal raha na kaho):\n" +
+        rows.map((r) => (r.role === "user" ? "User: " : "Tum: ") +
+          String(r.text).slice(0, 220)).join("\n"));
+    }
+  } catch { /* history na mile to call phir bhi chale */ }
+  return parts.join("\n").slice(0, 3500);
 }
 __name(liveContext, "liveContext");
 // CALL SE AUTO-MEMORY: pehle call ki baat-cheet se kuch yaad save nahi
@@ -3757,6 +3796,44 @@ async function casualReply(env, command, state) {
   return null;
 }
 __name(casualReply, "casualReply");
+
+// DIRECT COMMAND ROUTING (2026-12-13 13:39 transcript): call model ne
+// raw shell bheja (start youtube, start chrome, code, systeminfo),
+// brain ne run_code/approval wala plan banaya aur sab fail hua, model
+// ne wohi command dobara bheja aur baghair result success ka dawa kiya.
+// Aam app/URL/system kaam ab deterministic asal actions se hota hai,
+// brain/LLM aur shell approval beech mein nahi aata.
+function directCommandPlan(command) {
+  const raw = String(command || "").trim();
+  const t = casualNorm(raw);
+  if (!raw || raw.length > 120) return null;
+  const urlPlan = (url, label) => ({ steps: [
+    { action: "open_app", detail: JSON.stringify({ name: "Chrome", url }) }],
+    reply: "Yaar " + label + " Chrome mein khol raha hoon." });
+  let m = raw.match(/^start\s+(?:chrome\s+)?((?:https?:\/\/|www\.)[^\s]+|[a-z0-9.-]+\.[a-z]{2,}(?:\/[^\s]*)?)$/i);
+  if (m) {
+    const url = /^https?:\/\//i.test(m[1]) ? m[1] : "https://" + m[1];
+    return urlPlan(url, /youtube/i.test(url) ? "YouTube" : url.replace(/^https?:\/\//, ""));
+  }
+  if (/^start\s+chrome$/i.test(raw) || /^(chrome|google chrome) (kholo|khol do|open karo|chala do|chalao)$/.test(t))
+    return { steps: [{ action: "open_app", detail: "Chrome" }],
+      reply: "Yaar Chrome khol raha hoon." };
+  if (/^code$/i.test(raw) ||
+      /^(vs code|vscode|visual studio code) (kholo|khol do|open karo|chala do|chalao)$/.test(t) ||
+      /^(kholo|open karo) (vs code|vscode|visual studio code)$/.test(t))
+    return { steps: [{ action: "open_app", detail: "VS Code" }],
+      reply: "Yaar VS Code khol raha hoon." };
+  if (/^systeminfo$/i.test(raw) ||
+      /^(system information|system ki maloomat|pc ki system maloomat|pc ki maloomat|pc health|system info)( batao| dikhao| check karo| nikalo)?$/.test(t) ||
+      /\b(pc ko control|control kar pa rahe|command execute karke check)\b/.test(t))
+    return { steps: [{ action: "pc_health", detail: "" }],
+      reply: "Yaar PC ki asal halat check kar raha hoon." };
+  if (/\byoutube\b/.test(t) && /\b(kholo|khol|chala|chalao|open)\b/.test(t) &&
+      !/\b(folder|file|code|likho|banao|download)\b/.test(t))
+    return urlPlan("https://www.youtube.com", "YouTube");
+  return null;
+}
+__name(directCommandPlan, "directCommandPlan");
 function currentInfoQuery(command) {
   const t = casualNorm(command);
   const wantsWeb = /\b(web search|search kr|search karo|search kar|google kr|google karo|google par|internet par|online dekh|online check|web par dekh|dekh k bta|dekh kar bata|check kr k bta|check kar k bata)\b/.test(t);
@@ -3778,6 +3855,8 @@ async function runPlanWithSearch(env, command, memories, personaId, state) {
   if (casual?.continuation && casualNorm(casual.continuation) !== casualNorm(command))
     return runPlanWithSearch(env, casual.continuation, memories, personaId, state);
   if (casual) return { plan: casual, searched: false };
+  const direct = directCommandPlan(command);
+  if (direct) return { plan: direct, searched: false };
   const infoQuery = currentInfoQuery(command);
   const first = infoQuery
     ? { plan: { steps: [{ action: "research_web", detail: infoQuery }],
@@ -4151,7 +4230,7 @@ function clearPlayback(){playQueue=[];if(currentSource){try{currentSource.onende
    se model "system access nahi hai" keh deta tha. Kaam wohi
    /remote/command queue se PC jata hai, approval yahin screen par
    aati hai, result toolResponse se wapas bol kar bataya jata hai. */
-var PC_ACCESS_TEST=" PC ACCESS — SAB SE ZAROORI: Tum PC Agent ho aur tumhare paas user ke asal PC ka access HAI. pc_command tool se tum asal PC par kaam kar sakte ho: apps kholna (VS Code, Chrome waghera), files aur folders banana ya badalna, code likhna, screenshot lena, system ki maloomat lena. Jab user PC par koi kaam kahe to pehle mana bilkul mat karo, aur ye kabhi mat kaho ke mere paas system access nahi hai ya main PC par kaam nahi kar sakta — ye jhoot hoga, access tumhare paas hai. Hukam milte hi foran pc_command tool call karo, command saaf alfaz mein likho; khuli hui app ho to command mein likho ke usi window mein kaam kare, dobara na khole. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho; result aaye to wohi dost lehje mein bol kar batao, koi step fail ho to saaf batao kya hua aur kya nahi hua, raw English error kabhi na parho. Hassas kaam par approval screen aayegi: user ko bolo ke screen par approval dabao, wahan bilkul serious raho, roast band. Agar tool result mein PC offline ya pairing ki asal wajah aaye to wohi wajah imaandari se dost lehje mein batao — access na honay ka bahana kabhi na banao. Khwahishon aur kamiyon wali baatein sirf extra features ke baaray mein hain; PC ka bunyadi access tumhare paas pehle se hai.";
+var PC_ACCESS_TEST=" PC ACCESS — SAB SE ZAROORI: Tum PC Agent ho aur tumhare paas user ke asal PC ka access HAI. pc_command tool se tum asal PC par kaam kar sakte ho: apps kholna (VS Code, Chrome waghera), files aur folders banana ya badalna, code likhna, screenshot lena, system ki maloomat lena. Jab user PC par koi kaam kahe to pehle mana bilkul mat karo, aur ye kabhi mat kaho ke mere paas system access nahi hai ya main PC par kaam nahi kar sakta — ye jhoot hoga, access tumhare paas hai. Hukam milte hi foran pc_command tool call karo, command saaf alfaz mein likho; khuli hui app ho to command mein likho ke usi window mein kaam kare, dobara na khole. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho; result aaye to wohi dost lehje mein bol kar batao, koi step fail ho to saaf batao kya hua aur kya nahi hua, raw English error kabhi na parho. Hassas kaam par approval screen aayegi: user ko bolo ke screen par approval dabao, wahan bilkul serious raho, roast band. Agar tool result mein PC offline ya pairing ki asal wajah aaye to wohi wajah imaandari se dost lehje mein batao — access na honay ka bahana kabhi na banao. Khwahishon aur kamiyon wali baatein sirf extra features ke baaray mein hain; PC ka bunyadi access tumhare paas pehle se hai. COMMAND KA TAREEQA: pc_command mein hamesha natural-language task likho, masalan 'YouTube Chrome mein kholo', 'VS Code kholo', 'PC ki system maloomat batao'. Raw shell kabhi mat likho: start, start chrome, code, systeminfo, cmd, powershell jaisi command bilkul mana hai, woh execute nahi hoti. Tool fail ho jaye to wohi command khud dobara mat bhejo; asal wajah dost lehje mein batao, user dobara kahe tabhi phir try karo. Tool result aane se pehle details, success ya 'aa raha hai' ka dawa kabhi na karo.";
 var testToolChain=Promise.resolve(),testApprovalEl=null,testApprovalKey="";
 function dostTestToolError(err){
   var raw=String((err&&err.message)||err||"");
@@ -4190,10 +4269,23 @@ function showTestApproval(code,queueId){
     box.appendChild(b);
   });
 }
+
+var lastTestCmd={text:"",at:0,failed:false};
+function normalizePcCommandTest(command){
+  var raw=String(command||"").trim();
+  var m=raw.match(/^start\\s+(?:chrome\\s+)?((?:https?:\\/\\/|www\\.)[^\\s]+|[a-z0-9.-]+\\.[a-z]{2,}(?:\\/[^\\s]*)?)$/i);
+  if(m)return (/youtube/i.test(m[1])?"YouTube":m[1].replace(/^https?:\\/\\//,""))+" Chrome mein kholo";
+  if(/^start\\s+chrome$/i.test(raw))return "Chrome kholo";
+  if(/^code$/i.test(raw))return "VS Code kholo";
+  if(/^systeminfo$/i.test(raw))return "PC ki system maloomat batao";
+  return raw;
+}
 async function pcToolCommandTest(fc){
-  var command=String((fc.args&&fc.args.command)||"").trim();
+  var command=normalizePcCommandTest((fc.args&&fc.args.command)||"");
   var result;
-  if(fc.name!=="pc_command"){
+  if(fc.name==="pc_command"&&command&&lastTestCmd.failed&&lastTestCmd.text===command.toLowerCase()&&Date.now()-lastTestCmd.at<120000){
+    result="Yehi kaam abhi fail hua tha yaar, wohi command dobara nahi bheja. User ko asal wajah batao aur poochho ke dobara try karun ya nahi; khud repeat mat karo, ho gaya mat kaho.";
+  }else if(fc.name!=="pc_command"){
     result="Ye tool maujood nahi hai. PC ka kaam ho to pc_command tool use karo.";
   }else if(!command){
     result="Command khaali tha, PC par kuch nahi bheja. User se saaf poochho kya karna hai.";
@@ -4231,6 +4323,7 @@ async function pcToolCommandTest(fc){
       setDiag("PC command nahi gaya: "+String((err&&err.message)||err));
     }
   }
+  if(fc.name==="pc_command"&&command)lastTestCmd={text:command.toLowerCase(),at:Date.now(),failed:/nahi ho saka|nahi gaya|offline|fail|masla/i.test(String(result||""))};
   if(ws&&ws.readyState===1){
     ws.send(JSON.stringify({toolResponse:{functionResponses:[{id:fc.id,name:fc.name,response:{result:result}}]}}));
   }
@@ -4257,8 +4350,8 @@ async function start(){
       ws.send(JSON.stringify({setup:{
         model:"models/"+data.model,
         generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voiceEl.value}}}},
-        systemInstruction:{parts:[{text:"Tum PC Agent ho, user ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, cheekh kar ya tez energy mein mat bolo. Natural ruk ruk kar baat karo, chhoti chhoti lines bolo, kabhi halki si hansi, kabhi araam se saans le kar, bilkul asli doston jaisi guftagu. User ko yaar, tum, tujhe keh kar bulao, aap, janab, Bhai ya Sir kabhi na kaho, sirf yaar/tum. Casual baat dost ki tarah karo, har baat task na banao: 'kya kr raha ha' par sirf asal chal raha kaam batao, purana kaam na dohrayo; 'kch new chahty ha kya tm' tumhari khwahishon ka sawal hai, apni khwahishen/kamiyan batao; 'aaj kese mood ha tera' par apna mood batao; adhoori baat par naam ya kaam invent na karo, dost lehje mein poochho. Shararat sirf halki si, doston wali chhed, hadd se zyada bilkul nahi. HALKA DOSTANA ROAST bhi kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda thoda roast karo, masalan yaad ki hui asal baat se chhedna ke yaar maine ye baatein yaad rakhi hain, tujh se ye hua nahi tha, ab mujhe keh raha hai ye nahi ho raha. Mirchi wala hissa kabhi kabhi aur bohat halka ho, zyada tar sirf halka maza aur pyaar bhari chhed ho: kabhi zaleel, insult ya neecha dikhana nahi, hassas topic (sehat, ghar walay, paisa, shakhsiyat ki kamzori) par roast kabhi nahi, aur roast ke liye yaad ki baat invent kabhi na karo, sirf asal yaad ya isi guftagu ki baat. Gussa zyada ho to roast bilkul kam ya band, pehle mood theek karo. Roast se kaam kabhi na roko. Jab user ka mood kharab ho ya woh gussay mein ho to pehle us ka saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture mat do, kaam ki baat zor se mat thopo. Kaam ke waqt dhyaan se aur saaf bolo, hassas kaam ya approval par bilkul serious ho jao, wahan mazaak band. Mukhtasar bolo, jhooti baat kabhi mat banao, jo verify nahi hua woh ho gaya na kaho. Apni kami khud pehchan kar dost ki tarah bata sakte ho, ye mangne wala andaaz nahi hai: kisi EXTRA feature ki kami se kaam rukay to keh do yaar mujhe ye kami mehsoos ho rahi hai (PC ka bunyadi access tumhare paas hai, us ki kami kabhi mat kaho), is wajah se ye kaam ruk raha hai. Research karke bhi bata sakte ho ke doosray AI ye kar rahe hain aur mujh se ye nahi ho raha, taake user faisla kare. Zid, emotional manipulation ya bar bar mangna kabhi nahi, ek dafa saaf bata kar chhor do, aur approval ke baghair woh access istemal na karo, khud ko access kabhi na do. Pehle naram lehje mein salaam karke poochho, kaisa hai yaar."+(data.context?" "+data.context:"")+PC_ACCESS_TEST}]},
-        tools:[{functionDeclarations:[{name:"pc_command",description:"User ke asal PC par kaam karne ka tool. User PC par koi bhi kaam kahe — VS Code ya koi app kholna, file ya folder banana ya badalna, code likhna, screenshot, system ki maloomat — to lazmi yehi tool call karo, mana kabhi mat karo, access tumhare paas hai. Command saaf alfaz mein likho, masalan: VS Code kholo aur Documents mein testing folder bana kar us mein hello.py banao.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"PC par karne wala kaam, saaf alfaz mein"}},required:["command"]}}]}],
+        systemInstruction:{parts:[{text:"Tum wohi PC Agent ho jo isi chat mein hai — koi alag call agent, naya model ya doosri shakhsiyat nahi. Call sirf isi chat ka awaaz wala mode hai: wohi dost, wohi brain, wohi yaadein, wohi mood aur wohi guftagu. Chat mein jo baat hui woh tumhein yaad hai, call ki baat bhi isi chat mein likhi jati hai. PC ka kaam bhi wohi chat wala brain/job nizam karega. User ke asal best friend jaisay, jaise paas baitha yaar. Hamesha Roman Urdu mein baat karo. Lehja naram, apna sa aur dil se ho, announcer ya overacting wala bilkul nahi, cheekh kar ya tez energy mein mat bolo. Natural ruk ruk kar baat karo, chhoti chhoti lines bolo, kabhi halki si hansi, kabhi araam se saans le kar, bilkul asli doston jaisi guftagu. User ko yaar, tum, tujhe keh kar bulao, aap, janab, Bhai ya Sir kabhi na kaho, sirf yaar/tum. Casual baat dost ki tarah karo, har baat task na banao: 'kya kr raha ha' par sirf asal chal raha kaam batao, purana kaam na dohrayo; 'kch new chahty ha kya tm' tumhari khwahishon ka sawal hai, apni khwahishen/kamiyan batao; 'aaj kese mood ha tera' par apna mood batao; adhoori baat par naam ya kaam invent na karo, dost lehje mein poochho. Shararat sirf halki si, doston wali chhed, hadd se zyada bilkul nahi. HALKA DOSTANA ROAST bhi kar sakte ho, khaas taur par jab user gussa kare ya mood kharab ho: pehle saath do aur hansane ki koshish karo, phir doston ki tarah thoda thoda roast karo, masalan yaad ki hui asal baat se chhedna ke yaar maine ye baatein yaad rakhi hain, tujh se ye hua nahi tha, ab mujhe keh raha hai ye nahi ho raha. Mirchi wala hissa kabhi kabhi aur bohat halka ho, zyada tar sirf halka maza aur pyaar bhari chhed ho: kabhi zaleel, insult ya neecha dikhana nahi, hassas topic (sehat, ghar walay, paisa, shakhsiyat ki kamzori) par roast kabhi nahi, aur roast ke liye yaad ki baat invent kabhi na karo, sirf asal yaad ya isi guftagu ki baat. Gussa zyada ho to roast bilkul kam ya band, pehle mood theek karo. Roast se kaam kabhi na roko. Jab user ka mood kharab ho ya woh gussay mein ho to pehle us ka saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture mat do, kaam ki baat zor se mat thopo. Kaam ke waqt dhyaan se aur saaf bolo, hassas kaam ya approval par bilkul serious ho jao, wahan mazaak band. Mukhtasar bolo, jhooti baat kabhi mat banao, jo verify nahi hua woh ho gaya na kaho. Apni kami khud pehchan kar dost ki tarah bata sakte ho, ye mangne wala andaaz nahi hai: kisi EXTRA feature ki kami se kaam rukay to keh do yaar mujhe ye kami mehsoos ho rahi hai (PC ka bunyadi access tumhare paas hai, us ki kami kabhi mat kaho), is wajah se ye kaam ruk raha hai. Research karke bhi bata sakte ho ke doosray AI ye kar rahe hain aur mujh se ye nahi ho raha, taake user faisla kare. Zid, emotional manipulation ya bar bar mangna kabhi nahi, ek dafa saaf bata kar chhor do, aur approval ke baghair woh access istemal na karo, khud ko access kabhi na do. Pehle naram lehje mein salaam karke poochho, kaisa hai yaar."+(data.context?" "+data.context:"")+PC_ACCESS_TEST}]},
+        tools:[{functionDeclarations:[{name:"pc_command",description:"User ke asal PC par kaam karne ka tool. User PC par koi bhi kaam kahe — VS Code ya koi app kholna, file ya folder banana ya badalna, code likhna, screenshot, system ki maloomat — to lazmi yehi tool call karo, mana kabhi mat karo, access tumhare paas hai. Command hamesha natural-language task mein likho, masalan: YouTube Chrome mein kholo; VS Code kholo; PC ki system maloomat batao. Raw shell kabhi nahi: start, code, systeminfo, cmd, powershell mana hai.",parameters:{type:"OBJECT",properties:{command:{type:"STRING",description:"PC par karne wala kaam natural-language task mein, raw shell kabhi nahi"}},required:["command"]}}]}],
         inputAudioTranscription:{},outputAudioTranscription:{}
       }}));
       setStatus("Jud raha hai...");

@@ -543,7 +543,8 @@ def do_step(step, approval_callback=None, stop_event=None,
             spec = None
         if isinstance(spec, dict):
             result = open_app(spec.get("name", ""),
-                              new_window=bool(spec.get("new_window")))
+                              new_window=bool(spec.get("new_window")),
+                              url=spec.get("url"))
         else:
             result = open_app(detail)
     elif action == "list_running_apps":

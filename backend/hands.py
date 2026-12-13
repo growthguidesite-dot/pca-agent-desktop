@@ -14,6 +14,7 @@ import re
 import platform
 import subprocess
 import sys
+import time
 
 import control_overlay
 
@@ -262,13 +263,32 @@ def focus_app(name, _windows=None, _focus=None):
             "verified_foreground": True}
 
 
-def open_app(name, new_window=False, _windows=None, _focus=None, _popen=None):
+def _verify_opened(clean, _windows=None, timeout=8.0):
+    """Launch ke baad asal window nazar aaye tab hi kamyabi.
+    Baghair tasdeeq ke "done/khul gaya" jhoot hai (user 2026-12-13).
+    Test injection (_windows diya gaya) par verify skip."""
+    if _windows is not None or not IS_WINDOWS:
+        return True
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if _find_window(clean, _running_windows()):
+                return True
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def open_app(name, new_window=False, url=None, _windows=None, _focus=None, _popen=None):
     """Open an app by name — lekin agar woh pehle se khuli hai to usi
     window ko samne lao, doosri copy mat kholo. Nayi window sirf tab
     jab owner wazeh kahe (new_window=True)."""
     if _windows is None and _popen is None and not IS_WINDOWS:
         _need_windows("open_app")
     clean = _clean_app_name(name)
+    if url:
+        url = validate_browse_url(url)
     if not new_window:
         windows = _windows
         if windows is None and IS_WINDOWS:
@@ -286,6 +306,16 @@ def open_app(name, new_window=False, _windows=None, _focus=None, _popen=None):
                                      "Windows ne usay samne nahi aanay "
                                      "diya. Doosri copy nahi kholi. Us "
                                      "window par ek click karke phir kaho."}
+                if url:
+                    nav = use_existing_app(
+                        {"app": clean, "op": "navigate", "url": url},
+                        _windows=windows, _focus=_focus)
+                    if not nav.get("ok"):
+                        return nav
+                    return {"ok": True, "opened": clean, "reused": True,
+                            "url": url, "focused": found.get("title", ""),
+                            "verified_foreground": True,
+                            "summary": "%s mein %s khol diya hai." % (clean, url)}
                 return {"ok": True, "opened": clean, "reused": True,
                         "focused": found.get("title", ""),
                         "verified_foreground": True}
@@ -295,12 +325,41 @@ def open_app(name, new_window=False, _windows=None, _focus=None, _popen=None):
         exe = _vscode_exe()
         if exe:
             popen([exe, "--new-window"] if new_window else [exe])
-            return {"ok": True, "opened": clean, "path": exe, "reused": False}
+            if not _verify_opened(clean, _windows):
+                return {"ok": False, "opened": clean,
+                        "error": "'%s' kholne ki koshish ki lekin us ki "
+                                 "window nazar nahi aayi, is liye ho gaya "
+                                 "nahi keh sakta." % clean}
+            return {"ok": True, "opened": clean, "path": exe, "reused": False,
+                    "verified_window": True}
+    if url:
+        # URL sirf validate_browse_url se guzra hai (http/https public),
+        # quotes hata kar start ko do alag hison mein do.
+        safe_url = url.replace('"', "")
+        if _popen is not None:
+            popen(f'start "" "{target}" "{safe_url}"')
+        else:
+            subprocess.Popen(f'start "" "{target}" "{safe_url}"',
+                             shell=True)  # noqa: S602
+        if not _verify_opened(clean, _windows):
+            return {"ok": False, "opened": clean, "url": url,
+                    "error": "'%s' mein %s kholne ki koshish ki lekin "
+                             "window nazar nahi aayi, ho gaya nahi keh "
+                             "sakta." % (clean, url)}
+        return {"ok": True, "opened": clean, "target": target,
+                "url": url, "reused": False, "verified_window": True,
+                "summary": "%s mein %s khol diya hai." % (clean, url)}
     if _popen is not None:
         popen(f'start "" "{target}"')
     else:
         subprocess.Popen(f'start "" "{target}"', shell=True)  # noqa: S602
-    return {"ok": True, "opened": clean, "target": target, "reused": False}
+    if not _verify_opened(clean, _windows):
+        return {"ok": False, "opened": clean,
+                "error": "'%s' kholne ki koshish ki lekin us ki window "
+                         "nazar nahi aayi, is liye ho gaya nahi keh "
+                         "sakta." % clean}
+    return {"ok": True, "opened": clean, "target": target, "reused": False,
+            "verified_window": True}
 
 
 _FOLDER_BASES = {"desktop": "Desktop", "documents": "Documents",

@@ -129,9 +129,11 @@
     if (invoke) invoke("indicator_heartbeat").catch(function () {});
     api("/api/jobs").then(function (d) {
       failCount = 0;
+      /* Overlay SIRF jab asal mouse/keyboard action chal raha ho
+         (job.control). Chat/sochna/research/casual par kabhi nahi. */
       var active = ((d && d.jobs) || []).filter(function (j) {
-        return ["queued", "running", "awaiting_approval"]
-          .indexOf(j.status) >= 0;
+        return j.control === true &&
+          ["running", "awaiting_approval"].indexOf(j.status) >= 0;
       });
       activeIds = active.map(function (j) { return j.id; });
       if (!active.length) { stoppingIds = {}; setMode(null); return; }

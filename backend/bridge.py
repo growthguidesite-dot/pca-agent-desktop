@@ -27,6 +27,7 @@ import io
 import json
 import os
 import platform
+import re
 import secrets
 import shutil
 import socket
@@ -382,6 +383,47 @@ def _failure_answer(done, failures):
     return " ".join(parts)
 
 
+
+def _translate_shell_command(command):
+    """Call model kabhi raw shell bhej de (start/code/systeminfo) to
+    usay natural task mein badal do; shell approval wala rasta nahi.
+    2026-12-13 13:39 transcript: yehi commands fail hui theen."""
+    raw = str(command or "").strip()
+    m = re.match(r"^start\s+(?:chrome\s+)?((?:https?://|www\.)\S+|[a-z0-9.-]+\.[a-z]{2,}(?:/\S*)?)$", raw, re.I)
+    if m:
+        label = "YouTube" if "youtube" in m.group(1).lower() else m.group(1)
+        return "%s Chrome mein kholo" % label
+    if re.match(r"^start\s+chrome$", raw, re.I):
+        return "Chrome kholo"
+    if re.match(r"^code$", raw, re.I):
+        return "VS Code kholo"
+    if re.match(r"^systeminfo$", raw, re.I):
+        return "PC ki system maloomat batao"
+    return raw
+
+
+def _result_summary(action, result):
+    """Step ke asal natijay ki ek line, taake jawab dawa na ho."""
+    if not isinstance(result, dict) or not result.get("ok"):
+        return ""
+    if result.get("summary"):
+        return str(result["summary"])
+    if action == "pc_health":
+        r = result.get("readings") or {}
+        def fmt(v, suffix="%"):
+            return ("%s%s" % (v, suffix)) if v is not None else "maloom nahi"
+        parts = ["CPU %s" % fmt(r.get("cpu")), "RAM %s" % fmt(r.get("ram")),
+                 "Disk %s" % fmt(r.get("disk"))]
+        if r.get("uptime"):
+            parts.append("Uptime %s" % r["uptime"])
+        if result.get("battery"):
+            parts.append("Battery %s%%" % result["battery"].get("percent"))
+        return "PC ki asal halat: " + ", ".join(parts) + ". " + str(result.get("summary") or "")
+    if action == "open_app" and result.get("opened"):
+        return "%s khul gaya hai%s." % (
+            result["opened"], " (khuli window samne la di)" if result.get("reused") else "")
+    return ""
+
 SCREEN_COMMAND = "__pc_agent_screen__"
 
 # GUI step fail ho to foran haar nahi: pehle screen dobara parho
@@ -590,11 +632,15 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
         action = str(step.get("action", "")).strip() \
             if isinstance(step, dict) else ""
         _event(job, "step", "Running: %s" % (action or "step"))
+        # Overlay sirf is lamhay: asal GUI input chal raha hai.
+        job["control"] = action.lower() in _GUI_ACTIONS
         try:
             result = pc_agent.do_step(step, approval_callback=ask,
                                       stop_event=job["_stop_event"])
         except Exception as exc:  # noqa: BLE001
             result = {"ok": False, "error": str(exc)}
+        finally:
+            job["control"] = False
         if result.get("stopped") or job["_stop_event"].is_set():
             failures.append({"step": step, "reason": "stopped by Owner"})
             break
@@ -608,6 +654,9 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
                 if att:
                     attachments.append(att)
             done.append(step)
+            _summ = _result_summary(action, result)
+            if _summ:
+                job.setdefault("_summaries", []).append(_summ)
             features.save_checkpoint(job["command"], steps,
                                      step_index + 1, task_id)
             _event(job, "step", "Done: %s" % action)
@@ -619,7 +668,11 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
             _event(job, "step",
                    "GUI step nahi hua, screen dobara parh kar doosra "
                    "tareeqa try kar raha hoon")
-            retry, _t = _gui_recovery(step, ask, job["_stop_event"])
+            job["control"] = True
+            try:
+                retry, _t = _gui_recovery(step, ask, job["_stop_event"])
+            finally:
+                job["control"] = False
             tried.append("UI dobara parh kar")
             if retry.get("stopped") or job["_stop_event"].is_set():
                 failures.append({"step": step,
@@ -636,7 +689,11 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
                 or "not found" in str(result.get("error", "")).lower()):
             _event(job, "step",
                    "Element nahi mila, tasveer dekh kar dhoond raha hoon")
-            vres = _vision_locate_click(job, step, ask)
+            job["control"] = True
+            try:
+                vres = _vision_locate_click(job, step, ask)
+            finally:
+                job["control"] = False
             if vres is not None:
                 tried.append("tasveer dekh kar")
                 if vres.get("stopped") or job["_stop_event"].is_set():
@@ -685,6 +742,7 @@ def _run_job(job):
             return
         job["status"] = "running"
         job["_gui"] = False
+        job["control"] = False
         job["started_at"] = time.time(); job["timings"]["pc_started_at"] = int(job["started_at"]*1000)
         _event(job, "step", "Thinking…")
         task_id = None
@@ -701,7 +759,7 @@ def _run_job(job):
                 steps = plan["steps"]
             else:
                 shortcut = features.get_shortcut(job["command"])
-                effective = shortcut["command"] if shortcut.get("ok") else job["command"]
+                effective = _translate_shell_command(shortcut["command"] if shortcut.get("ok") else job["command"])
                 reply = pc_agent._req(
                     "POST", "/command",
                     {"command": effective, "source": job["source"],
@@ -713,11 +771,12 @@ def _run_job(job):
                 steps = plan.get("steps") or []
             if not isinstance(steps, list) or len(steps) > 50:
                 raise RuntimeError("Worker plan had too many steps.")
+            # Control overlay/Esc sirf asal mouse/keyboard action par.
+            # Chat, sochna, research, app kholna, screenshot: kabhi nahi
+            # (user 2026-12-13: "kya kar raha hai" par bhi control liya).
             job["_gui"] = any(
                 isinstance(st, dict) and str(st.get("action", "")).lower()
-                in _GUI_ACTIONS | {"open_app", "open_vscode_folder",
-                                   "focus_app", "use_existing_app",
-                                   "screenshot", "screen_vision"}
+                in _GUI_ACTIONS
                 for st in steps)
             if job["_gui"]:
                 control_overlay.remember_foreground()
@@ -783,7 +842,10 @@ def _run_job(job):
                 job["answer"] = _failure_answer(done, failures)
             else:
                 outcome = "done"
-                job["answer"] = answer or "Done."
+                job["answer"] = answer or "Yaar kaam ka natija saaf nahi mila, ho gaya nahi keh sakta."
+                _sums = job.get("_summaries") or []
+                if _sums and not any(x in job["answer"] for x in _sums):
+                    job["answer"] = " ".join(_sums)
             if outcome == "done": features.clear_checkpoint()
             job["status"] = outcome
             try:

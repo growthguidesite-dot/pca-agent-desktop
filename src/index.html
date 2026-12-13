@@ -1375,6 +1375,25 @@
     .worldmain{padding-top:12px}
     .worldmain .wv-stage{height:min(460px,calc(100dvh - 252px));min-height:330px}
   }
+
+  /* Inline call (user 2026-12-13): call chat ke andar hi, naya panel nahi */
+  .chatmain .calloverlay{position:static;inset:auto;z-index:auto;display:none;
+    flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px;
+    margin:10px 16px 0;padding:12px 14px;overflow:visible;
+    background:linear-gradient(135deg,rgba(0,217,255,.10),rgba(135,60,255,.10)),var(--panel);
+    border:1px solid var(--border);border-radius:18px;backdrop-filter:none}
+  .chatmain .calloverlay.on{display:flex}
+  .chatmain .callident{display:none}
+  .chatmain .callorb{width:46px;height:46px;margin:0;flex:none}
+  .chatmain .callwave{height:24px;margin:0}
+  .chatmain .callstatus{font-size:14px;min-height:0;text-align:left;flex:1 1 140px}
+  .chatmain .calldiag{flex:1 1 100%;text-align:left;margin:0;max-width:none;font-size:12px;min-height:0}
+  .chatmain .calldiag:empty{display:none}
+  .chatmain .callrow{margin:0;gap:8px;flex-wrap:wrap;justify-content:flex-start}
+  .chatmain .callrow select{max-width:170px;padding:8px 10px;font-size:13px}
+  .chatmain .callstart,.chatmain .callclose{padding:9px 16px;font-size:14px;min-height:40px}
+  .chatmain .calllog{flex:1 1 100%;max-width:none;max-height:150px;overflow-y:auto;font-size:14px}
+  .chatmain .calllog:empty{display:none}
 </style>
 </head>
 <body data-perf="balanced" data-agent-state="idle">
@@ -1526,6 +1545,26 @@
             <button class="btn-clearchat" id="btnClearChat" type="button" title="Clear chat only — memory stays">Clear</button>
           </div>
 
+          <div class="calloverlay" id="callOverlay" role="dialog" aria-label="Live call">
+            <div class="callident">PC Agent · Dost AI</div>
+            <div class="callorb" id="callOrb"></div>
+            <div class="callwave" id="callWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="callstatus" id="callStatus">Call start dabao, dost se baat karo</div>
+            <div class="calldiag" id="callDiag" role="status" aria-live="polite"></div>
+            <div class="callrow">
+              <select id="callVoice" aria-label="Awaaz chuno">
+                <option value="Puck">Jawan dost, khush aur pur-josh (Puck)</option>
+                <option value="Achird">Dostana, naram aur apna sa (Achird)</option>
+                <option value="Fenrir" selected>Tez, full energy wala (Fenrir)</option>
+                <option value="Sadachbia">Zinda dil, hans mukh jawan (Sadachbia)</option>
+                <option value="Zubenelgenubi">Casual, be-takalluf dost jaisa (Zubenelgenubi)</option>
+                <option value="Umbriel">Pur-sukoon, easy-going jawan (Umbriel)</option>
+              </select>
+              <button class="callstart" id="btnCallToggle" type="button">Call start</button>
+              <button class="callclose" id="btnCallClose" type="button">Band karo</button>
+            </div>
+            <div class="calllog" id="callLog"></div>
+          </div>
           <div class="chatlog" id="chatlog">
             <div class="chatempty" id="chatempty">
               <svg class="ic" viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
@@ -1860,7 +1899,7 @@
         <p class="sub">Tumhara dost AI — baat bhi karta hai, PC par kaam bhi, approval hamesha tumhari.</p>
         <div class="insgrid">
           <section class="ds-card inscard"><h3>Version</h3>
-            <div class="big">0.2.3</div>
+            <div class="big">0.2.4</div>
             <p id="aboutUpd">Update ki haalat Settings mein dikhti hai.</p>
             <button class="btn btn-ghost" id="btnAboutUpdate" type="button">Update settings</button></section>
           <section class="ds-card inscard"><h3>Technology</h3>
@@ -1887,26 +1926,6 @@
   <button class="updx" id="updDismiss" type="button" aria-label="Band karo">✕</button>
 </div>
 
-<div class="calloverlay" id="callOverlay" role="dialog" aria-label="Live call">
-  <div class="callident">PC Agent · Dost AI</div>
-  <div class="callorb" id="callOrb"></div>
-  <div class="callwave" id="callWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-  <div class="callstatus" id="callStatus">Call start dabao, dost se baat karo</div>
-  <div class="calldiag" id="callDiag" role="status" aria-live="polite"></div>
-  <div class="callrow">
-    <select id="callVoice" aria-label="Awaaz chuno">
-      <option value="Puck">Jawan dost, khush aur pur-josh (Puck)</option>
-      <option value="Achird">Dostana, naram aur apna sa (Achird)</option>
-      <option value="Fenrir" selected>Tez, full energy wala (Fenrir)</option>
-      <option value="Sadachbia">Zinda dil, hans mukh jawan (Sadachbia)</option>
-      <option value="Zubenelgenubi">Casual, be-takalluf dost jaisa (Zubenelgenubi)</option>
-      <option value="Umbriel">Pur-sukoon, easy-going jawan (Umbriel)</option>
-    </select>
-    <button class="callstart" id="btnCallToggle" type="button">Call start</button>
-    <button class="callclose" id="btnCallClose" type="button">Band karo</button>
-  </div>
-  <div class="calllog" id="callLog"></div>
-</div>
 <div class="toast" id="toast" role="status"></div>
 
 <script>

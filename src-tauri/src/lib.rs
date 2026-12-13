@@ -226,8 +226,16 @@ async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
         .ok_or_else(|| "Koi update available nahi hai".to_string())?;
     let app2 = app.clone();
     let mut downloaded: u64 = 0;
-    update
-        .download_and_install(
+    // Download pehle, install baad mein — alag alag. Pehle
+    // download_and_install tha aur stop_backend us ke BAAD chalta tha,
+    // lekin Windows par installer download_and_install ke andar hi
+    // chal jata hai: chalti hui pc-agent-backend.exe file lock kar
+    // deti thi aur installer "Error opening file for writing" par
+    // ruk jata tha (2026-12-13). Ab package download + verify honay
+    // ke baad, installer chalanay se pehle backend band hota hai.
+    // Download fail ho to backend chalta rehta hai, app tooti nahi.
+    let bytes = update
+        .download(
             move |chunk, total| {
                 downloaded += chunk as u64;
                 let _ = app2.emit(
@@ -239,9 +247,23 @@ async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
         )
         .await
         .map_err(|e| e.to_string())?;
-    // Stop the sidecar before restart so the installer can replace files
-    // and no orphan backend keeps running.
     stop_backend(&app);
+    if let Err(e) = update.install(&bytes) {
+        // Install na ho saka to backend dobara chala do, warna app
+        // baghair backend ke khuli reh jayegi.
+        if let Some(state) = app.try_state::<BridgeState>() {
+            let token = state.info.lock().unwrap().token.clone();
+            match spawn_backend(&token) {
+                Ok(child) => watch_backend(app.clone(), child),
+                Err(message) => {
+                    state.info.lock().unwrap().error = Some(message);
+                }
+            }
+        }
+        return Err(e.to_string());
+    }
+    // Windows par install() installer chala kar app khud band kar
+    // deta hai; restart doosray platforms ke liye hai.
     app.restart();
 }
 

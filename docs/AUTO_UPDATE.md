@@ -109,3 +109,24 @@ nahi jata.
   Update signature sirf update ki asaliyat sabit karta hai; SmartScreen
   warning pehli install par phir bhi aayegi jab tak code-signing
   certificate na ho.
+
+## Installer lock fix (2026-12-13)
+
+v0.2.3 haath se install karte waqt NSIS ne "Error opening file for
+writing: ...\PC Agent\pc-agent-backend.exe" diya tha, kyunke purani
+app aur backend sidecar chal rahe thay aur file lock thi. Fix:
+
+- `src-tauri/windows/hooks.nsh` (Tauri `installerHooks`): install aur
+  uninstall se pehle sirf "PC Agent.exe" aur "pc-agent-backend.exe"
+  band hotay hain — pehle narmi se (window close), phir force, retry
+  aur intezar ke saath taake file unlock ho jaye. User data
+  (%APPDATA%\PC Agent) ko haath nahi lagta.
+- Auto-update (`install_update` Rust mein): package pehle download
+  aur verify hota hai, phir backend band hota hai, phir installer
+  chalta hai. Pehle backend installer ke baad band hota tha, jo
+  Windows par bohat dair thi. Install fail ho to backend dobara
+  chala diya jata hai.
+- Regression test: `tests/test_installer_hooks.py`.
+
+Ye fix agli desktop release se lagega; tab tak manual install se
+pehle PC Agent app band kar lena chahiye.

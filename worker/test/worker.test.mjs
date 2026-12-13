@@ -776,7 +776,7 @@ test("brain: invented worker-stop blocked, [natija] never leaks, Roman Urdu clar
     // Annotation in an otherwise fine reply is stripped, steps kept.
     plan = { steps: [{ action: "open_app", detail: "Chrome" }],
              reply: "Theek hai yaar, Chrome khol raha hoon. [natija: pending] [status: running]" };
-    body = await brain("Chrome kholo");
+    body = await brain("Notepad kholo");
     assert.deepEqual(body.plan.steps.map(s => s.action), ["open_app"]);
     assert.equal(body.plan.reply, "Theek hai yaar, Chrome khol raha hoon.");
     // Correction turn with planned steps: nothing runs, clarification.
@@ -2297,4 +2297,37 @@ test("ui bundle: kill switch manifest serve hota hai, bundle nahi", async () => 
   const man3 = await (await worker.fetch(req("/ui/manifest.json"), e)).json();
   assert.equal(man3.ui_version, 3);
   assert.equal(man3.disabled, true);
+});
+
+test("call commands: transcript shell seedha action, brain nahi, inline unified chat", async () => {
+  const e = env(); let llm = 0; const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { llm++; return Response.json({ choices: [{ message: { content: '{"steps":[],"reply":"x"}' } }] }); };
+  const brain = async (prompt) => (await (await worker.fetch(req("/brain", {
+    method: "POST", headers: owner, body: JSON.stringify({ prompt }) }), e)).json());
+  try {
+    for (const [cmd, action, detail] of [
+      ["start https://www.youtube.com", "open_app", /youtube/],
+      ["start chrome https://www.youtube.com", "open_app", /Chrome.*youtube/],
+      ["YouTube Chrome mein kholo", "open_app", /Chrome.*youtube/],
+      ["code", "open_app", /VS Code/],
+      ["VS Code kholo", "open_app", /VS Code/],
+      ["systeminfo", "pc_health", /^$/],
+      ["PC ki system maloomat batao", "pc_health", /^$/],
+    ]) {
+      const b = await brain(cmd);
+      assert.equal(b.plan.steps.length, 1, cmd);
+      assert.equal(b.plan.steps[0].action, action, cmd);
+      assert.match(b.plan.steps[0].detail, detail, cmd);
+      assert.equal(b.needs_approval, false, cmd + ": approval nahi");
+      assert.ok(!/ho gaya|details aa/.test(b.plan.reply), cmd + ": result se pehle daawa nahi");
+    }
+    assert.equal(llm, 0, "deterministic: LLM call nahi");
+  } finally { globalThis.fetch = realFetch; }
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  assert.ok(html.includes('id="inlineCall"'), "mobile call chat ke andar");
+  assert.ok(!html.includes('body[data-mode="call"] #chatView{display:none}'), "chat call mein chhupta nahi");
+  assert.ok(html.includes("wohi PC Agent ho jo isi chat"), "ek hi agent shakhsiyat");
+  assert.ok(html.includes("normalizePcCommand"), "shell natural task mein badla");
+  assert.ok(html.includes("dobara nahi bheja"), "fail command dobara nahi");
+  assert.ok(html.includes("RAW SHELL") || html.includes("raw shell"), "shell mana hidayat");
 });
