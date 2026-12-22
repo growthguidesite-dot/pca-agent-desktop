@@ -49,6 +49,15 @@ import threading
 import time
 
 OVERLAY_TITLE = "PC Agent Control Overlay"
+# PC Agent ki apni main window (tauri.conf.json title). Approval
+# Approve dabane se yehi foreground ho jati hai; typing is mein
+# kabhi nahi jani chahiye (audit 2026-12-22).
+MAIN_TITLE = "PC Agent"
+
+
+class InputBlockedError(RuntimeError):
+    """Foreground verify na ho to input bhejna hi nahi: ghalat
+    window mein typing se behtar hai saaf fail."""
 
 # Sirf asal mouse/keyboard input walay actions. Screenshot, screen
 # parhna, app kholna/focus karna, chat/research/casual is mein NAHI
@@ -96,6 +105,10 @@ _state = {
     "visible_since": None,
     "capture_depth": 0,
     "refocus_gen": 0,
+    # Approval sawal se pehle wala foreground: Approve dabane ke
+    # baad typing/click usi asal window mein wapas jaye, PC Agent
+    # ki apni window mein nahi.
+    "approval_target_hwnd": None,
 }
 _refocus_timer = [None]
 _watchdog_started = [False]
@@ -114,6 +127,7 @@ def _reset_state():
             "target_hwnd": None, "pass_through": False, "depth": 0,
             "job_active": False, "last_activity": 0.0,
             "visible_since": None, "capture_depth": 0,
+            "approval_target_hwnd": None,
         })
         _state["refocus_gen"] += 1
     timer = _refocus_timer[0]
@@ -141,6 +155,22 @@ def _overlay_hwnd(user32):
         return hwnd or None
     except Exception:
         return None
+
+
+def _main_hwnd(user32):
+    try:
+        hwnd = user32.FindWindowW(None, MAIN_TITLE)
+        return hwnd or None
+    except Exception:
+        return None
+
+
+def _is_own_window(user32, hwnd):
+    """Overlay ya PC Agent ki apni main window: agent ka input
+    in mein kabhi target nahi banta."""
+    if not hwnd:
+        return False
+    return hwnd == _overlay_hwnd(user32) or hwnd == _main_hwnd(user32)
 
 
 def _is_visible(user32, hwnd):
@@ -301,20 +331,56 @@ def remember_foreground():
         return
     try:
         fg = user32.GetForegroundWindow()
-        overlay = _overlay_hwnd(user32)
         with _lock:
-            if fg and fg != overlay:
+            # PC Agent ki apni window/overlay target kabhi nahi:
+            # job aksar apni hi chat se shuru hota hai, aur purana
+            # code usi ko target maan kar typing wapas apni window
+            # mein bhej sakta tha (audit 2026-12-22).
+            if fg and not _is_own_window(user32, fg):
                 _state["target_hwnd"] = fg
+            elif fg:
+                _state["target_hwnd"] = None
     except Exception:
         pass
 
 
-def before_gui_step():
-    """Agent ka asal input: overlay lamha bhar click-through + asal app
-    ko focus (verify ke saath). Nested input (maslan navigate ke andar
-    ctrl+l, type, enter) depth gin kar sirf sab se bahar walay par
-    band hota hai. Deferred overlay-refocus yahan cancel ho jata hai,
-    is liye sequence ke beech focus nahi chhinta."""
+def pin_approval_target():
+    """Approval sawal dikhanay se pehle asal foreground yaad rakho.
+    User Approve PC Agent window mein dabata hai, is liye us ke
+    baad foreground apni window hoti hai; agla GUI input pehle
+    is pinned window ko wapas focus karega, warna typing apni
+    window mein chali jati thi (audit 2026-12-22)."""
+    user32 = _user32()
+    if user32 is None:
+        return None
+    try:
+        fg = user32.GetForegroundWindow()
+    except Exception:
+        return None
+    if fg and not _is_own_window(user32, fg):
+        with _lock:
+            _state["approval_target_hwnd"] = fg
+            _state["target_hwnd"] = fg
+        return fg
+    return None
+
+
+def clear_approval_target():
+    with _lock:
+        _state["approval_target_hwnd"] = None
+
+
+def before_gui_step(kind="mouse"):
+    """Agent ka asal input: overlay lamha bhar click-through + asal
+    app ko focus, VERIFY ke saath. Nested input (navigate sequence)
+    depth gin kar sirf sab se bahar walay par band hota hai.
+
+    kind="keyboard" (type/hotkey/paste) par foreground verify
+    lazmi hai: asal target samne na ho aur wapas focus bhi na ho
+    sakay to InputBlockedError, ghalat window mein typing kabhi
+    nahi. kind="mouse" par coordinates absolute hain, is liye
+    target maloom na ho to bhi click chalta hai, lekin approval
+    pin ho to pehle wohi window focus hogi."""
     _cancel_refocus()
     with _lock:
         _state["job_active"] = True
@@ -322,32 +388,60 @@ def before_gui_step():
     _start_watchdog()
     user32 = _user32()
     if user32 is None:
-        return
+        return True
     with _lock:
         _state["depth"] += 1
         if _state["depth"] > 1:
-            return
+            return True
         target = _state["target_hwnd"]
+        pin = _state["approval_target_hwnd"]
     overlay = _overlay_hwnd(user32)
     try:
         fg = user32.GetForegroundWindow()
     except Exception:
         fg = None
-    if fg and fg != overlay:
+    own = _is_own_window(user32, fg)
+    if pin:
+        # Approval ke baad pehla input: asal target pinned window
+        # hai, chahe foreground ab PC Agent/overlay/kuch aur ho.
+        desired = pin
+    elif fg and not own:
         # Jo app asal mein samne hai (maslan abhi khuli hui, ya
         # navigate sequence mein Chrome) wohi target hai; purani
-        # yaad wali app par typing nahi jayegi, aur focus chheenay
-        # ki zaroorat bhi nahi.
-        target = fg
+        # yaad wali app par typing nahi jayegi.
+        desired = fg
         with _lock:
             _state["target_hwnd"] = fg
+    else:
+        desired = target
     if overlay:
         _set_pass_through(user32, overlay, True)
     with _lock:
         _state["pass_through"] = True
-    if fg == overlay or not fg:
-        if target and _focus_window(user32, target):
-            _wait_foreground(user32, target)
+    verified = bool(desired) and fg == desired
+    if desired and fg != desired:
+        if _focus_window(user32, desired):
+            verified = _wait_foreground(user32, desired)
+        else:
+            verified = _wait_foreground(user32, desired, timeout=0.05)
+    if verified:
+        with _lock:
+            _state["target_hwnd"] = desired
+            # Pin ek dafa kaam kar gaya, ab khatam: is ke baad
+            # dialog/nayi window foreground le to wohi asal hai.
+            _state["approval_target_hwnd"] = None
+        return True
+    if kind == "keyboard":
+        with _lock:
+            _state["depth"] = max(0, _state["depth"] - 1)
+            _state["pass_through"] = False
+        if overlay:
+            _set_pass_through(user32, overlay, False)
+        raise InputBlockedError(
+            "Yaar asal window samne nahi aa saki, is liye typing "
+            "nahi ki taake ghalat window mein na chali jaye. Us "
+            "window par ek click karke phir kaho.")
+    return False
 
 
 def after_gui_step():
@@ -370,7 +464,7 @@ def after_gui_step():
     try:
         fg = user32.GetForegroundWindow()
         with _lock:
-            if fg and fg != overlay:
+            if fg and not _is_own_window(user32, fg):
                 _state["target_hwnd"] = fg
             _state["pass_through"] = False
     except Exception:
@@ -423,9 +517,11 @@ def hidden_for_capture():
 
 
 @contextlib.contextmanager
-def agent_input():
-    """Sirf asal mouse/keyboard injection ke gird pass-through."""
-    before_gui_step()
+def agent_input(kind="mouse"):
+    """Sirf asal mouse/keyboard injection ke gird pass-through.
+    kind="keyboard" par foreground verify fail ho to
+    InputBlockedError uthta hai aur input hota hi nahi."""
+    before_gui_step(kind=kind)
     try:
         yield
     finally:
@@ -565,6 +661,7 @@ def end_job():
         _state["pass_through"] = False
         _state["depth"] = 0
         _state["visible_since"] = None
+        _state["approval_target_hwnd"] = None
     user32 = _user32()
     if user32 is None:
         return

@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ur"><head><meta charset="utf-8"/>
+<title>PC Agent</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#030714;color:#eef6ff;font-family:Inter,system-ui,"Segoe UI",sans-serif}
+.app{display:grid;grid-template-columns:78px 1fr 348px;height:100vh;background:radial-gradient(900px 620px at 46% 42%,#0a2a52 0%,#06122e 42%,#030714 78%)}
+.side{border-right:1px solid rgba(120,220,255,.12);background:rgba(5,12,32,.66);backdrop-filter:blur(18px);display:flex;flex-direction:column;align-items:center;padding:22px 0;gap:26px;z-index:5}
+.logo{width:42px;height:42px;border-radius:50%;border:1px solid rgba(0,217,255,.7);box-shadow:0 0 24px rgba(0,217,255,.55),inset 0 0 18px rgba(0,217,255,.35);display:grid;place-items:center;color:#bffcff;font-weight:700}
+.nav{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;color:#8fb6dd;font-size:19px}
+.nav.on{color:#dffbff;background:linear-gradient(145deg,rgba(0,217,255,.22),rgba(135,60,255,.18));box-shadow:inset 0 0 0 1px rgba(0,217,255,.35),0 0 22px rgba(0,150,255,.25)}
+.side .sp{flex:1}.dot{width:9px;height:9px;border-radius:50%;background:#00e6a0;box-shadow:0 0 14px #00e6a0}
+.stage{position:relative;min-width:0}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+.vignette{position:absolute;inset:0;pointer-events:none;background:radial-gradient(70% 62% at 50% 42%,transparent 55%,rgba(1,4,14,.72) 100%)}
+.top{position:absolute;top:26px;left:34px;z-index:4}
+.top .name{font-size:15px;letter-spacing:.34em;color:#c9f4ff;text-transform:uppercase}
+.top .status{margin-top:7px;font-size:13px;color:#8fd8f2;display:flex;align-items:center;gap:8px}
+.pulse{width:7px;height:7px;border-radius:50%;background:#00e6ff;box-shadow:0 0 12px #00e6ff;animation:p 1.8s infinite}
+@keyframes p{50%{opacity:.35;transform:scale(.75)}}
+.caption{position:absolute;left:50%;bottom:104px;transform:translateX(-50%);z-index:4;text-align:center;width:min(620px,86%)}
+.caption .line{font-size:21px;line-height:1.45;color:#f2fbff;text-shadow:0 2px 24px rgba(0,180,255,.45)}
+.controls{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);z-index:4;display:flex;gap:12px;align-items:center;padding:10px 12px;border-radius:999px;background:rgba(7,18,44,.58);border:1px solid rgba(120,220,255,.18);backdrop-filter:blur(18px);box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.btn{width:46px;height:46px;border-radius:50%;border:1px solid rgba(140,225,255,.22);background:rgba(16,38,80,.65);color:#dff6ff;font-size:18px;cursor:pointer}
+.btn.main{width:58px;height:58px;background:radial-gradient(circle at 35% 30%,#8ff4ff,#009dff 58%,#5b2ee5);border:none;box-shadow:0 0 34px rgba(0,190,255,.65);font-size:22px}
+.btn.end{background:rgba(120,20,45,.55);color:#ffd7df}
+.states{position:absolute;left:34px;bottom:34px;z-index:4;display:flex;gap:7px}
+.states button{padding:7px 11px;border-radius:999px;border:1px solid rgba(120,220,255,.18);background:rgba(7,18,44,.5);color:#9fc6e8;font-size:11px;letter-spacing:.08em;cursor:pointer;text-transform:uppercase}
+.states button.on{color:#eaffff;border-color:rgba(0,217,255,.65);box-shadow:0 0 16px rgba(0,190,255,.35)}
+.panel{border-left:1px solid rgba(120,220,255,.12);background:linear-gradient(180deg,rgba(8,18,46,.78),rgba(4,9,26,.86));backdrop-filter:blur(22px);display:flex;flex-direction:column;z-index:5}
+.panel header{padding:26px 24px 16px;border-bottom:1px solid rgba(120,220,255,.1)}
+.panel h2{margin:0;font-size:16px;font-weight:600;letter-spacing:.02em}
+.panel header p{margin:6px 0 0;color:#84a9cf;font-size:12.5px}
+.chat{flex:1;padding:20px 20px 8px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.msg{max-width:88%;padding:12px 14px;border-radius:17px;font-size:13.5px;line-height:1.55}
+.msg.me{align-self:flex-end;background:linear-gradient(145deg,#0b5f9e,#123a86);border-bottom-right-radius:5px}
+.msg.ai{align-self:flex-start;background:rgba(20,42,88,.62);border:1px solid rgba(120,220,255,.14);border-bottom-left-radius:5px}
+.msg small{display:block;margin-top:6px;color:#7fa8cc;font-size:10.5px;letter-spacing:.06em}
+.task{margin:4px 20px 16px;padding:14px;border-radius:16px;background:rgba(0,217,255,.06);border:1px solid rgba(0,217,255,.16);font-size:12.5px;color:#b9dcf5}
+.task b{color:#eaffff}.bar{height:4px;border-radius:99px;background:rgba(120,220,255,.16);margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;width:68%;background:linear-gradient(90deg,#00d9ff,#873cff);box-shadow:0 0 12px #00d9ff}
+.input{margin:0 18px 20px;display:flex;gap:9px;align-items:center;padding:8px 8px 8px 16px;border-radius:999px;background:rgba(10,24,58,.72);border:1px solid rgba(120,220,255,.18);color:#7fa8cc;font-size:13px}
+.input span{flex:1}.send{width:38px;height:38px;border-radius:50%;border:none;background:linear-gradient(145deg,#00cfff,#5b2ee5);color:white;font-size:16px}
+@media(max-width:1050px){.app{grid-template-columns:64px 1fr}.panel{display:none}}
+</style></head>
+<body><div class="app">
+  <aside class="side"><div class="logo">◉</div><div class="nav on">⌂</div><div class="nav">◐</div><div class="nav">◎</div><div class="nav">▦</div><div class="nav">⚙</div><div class="sp"></div><div class="dot"></div></aside>
+  <main class="stage">
+    <canvas id="gl"></canvas><div class="vignette"></div>
+    <div class="top"><div class="name">PC Agent</div><div class="status"><span class="pulse"></span><span id="statusText">Sun raha hoon, yaar</span></div></div>
+    <div class="caption"><div class="line" id="caption">Batao yaar, aaj kya karna hai? Main sun raha hoon.</div></div>
+    <div class="states" id="states">
+      <button data-s="idle">Idle</button><button data-s="listening" class="on">Listening</button>
+      <button data-s="thinking">Thinking</button><button data-s="speaking">Speaking</button>
+    </div>
+    <div class="controls"><button class="btn">⌨</button><button class="btn main">🎙</button><button class="btn end">✕</button></div>
+  </main>
+  <aside class="panel">
+    <header><h2>Guftagu</h2><p>Wahi dost, chat aur call ek hi</p></header>
+    <div class="chat">
+      <div class="msg me">Yaar kal wali presentation khol do<small>PC · abhi</small></div>
+      <div class="msg ai">Khol raha hoon, ek second. Screen par la kar dikha deta hoon, phir batao kahan se shuru karna hai.<small>PC Agent · abhi</small></div>
+      <div class="msg me">Aur gold rate bhi check kar lena source ke saath<small>PC · abhi</small></div>
+    </div>
+    <div class="task"><b>Kaam chal raha hai</b> · presentation dhoondh raha hoon<div class="bar"><i></i></div></div>
+    <div class="input"><span>Yahan likho ya bolo…</span><button class="send">↑</button></div>
+  </aside>
+</div>
+<script type="importmap">{"imports":{"three":"../src/vendor/three.module.min.js","three/addons/":"../src/vendor/addons/"}}</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+const q = new URLSearchParams(location.search);
+let state = q.get("state") || "listening";
+const shot = q.has("shot");
+const canvas = document.getElementById("gl");
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true, alpha:true});
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.25;
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x04102a, 0.16);
+const camera = new THREE.PerspectiveCamera(27, 1, 0.1, 40);
+camera.position.set(0.06, 1.48, 1.34);
+camera.lookAt(0, 1.40, 0);
+
+function resize(){ const r=canvas.parentElement.getBoundingClientRect();
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  renderer.setSize(r.width,r.height,false); camera.aspect=r.width/r.height; camera.updateProjectionMatrix(); }
+addEventListener("resize",resize);
+
+/* Roshni: chehray par naram key, peeche purple rim, neeche cyan bounce */
+scene.add(new THREE.AmbientLight(0x8fd8ff, 0.55));
+const key = new THREE.DirectionalLight(0xeaf7ff, 2.4); key.position.set(1.4,2.4,2.2); scene.add(key);
+const rim = new THREE.DirectionalLight(0x873cff, 3.2); rim.position.set(-2.2,1.9,-1.8); scene.add(rim);
+const rim2 = new THREE.DirectionalLight(0x00c8ff, 2.0); rim2.position.set(2.0,1.2,-1.6); scene.add(rim2);
+const face = new THREE.PointLight(0xbfefff, 6, 4, 1.8); face.position.set(0,1.55,0.85); scene.add(face);
+const under = new THREE.PointLight(0x0088ff, 5, 3, 2); under.position.set(0,0.72,0.35); scene.add(under);
+
+/* Peeche bara naram glow + energy rings */
+function glowTexture(){ const c=document.createElement("canvas"); c.width=c.height=256;
+  const g=c.getContext("2d"); const gr=g.createRadialGradient(128,128,0,128,128,128);
+  gr.addColorStop(0,"rgba(120,230,255,.85)"); gr.addColorStop(.35,"rgba(0,150,255,.34)");
+  gr.addColorStop(.7,"rgba(90,40,220,.14)"); gr.addColorStop(1,"rgba(0,0,0,0)");
+  g.fillStyle=gr; g.fillRect(0,0,256,256); return new THREE.CanvasTexture(c); }
+const glow = new THREE.Sprite(new THREE.SpriteMaterial({map:glowTexture(),transparent:true,opacity:.55,blending:THREE.AdditiveBlending,depthWrite:false}));
+glow.scale.set(1.9,1.9,1); glow.position.set(0,1.38,-0.55); scene.add(glow);
+
+const rings=[];
+[[0.66,0.0035,0x00d9ff,.5],[0.78,0.0022,0x873cff,.38],[0.92,0.0016,0x1677ff,.28]].forEach(([r,t,c,o],i)=>{
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(r,t,8,180),
+    new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:o,blending:THREE.AdditiveBlending,depthWrite:false}));
+  ring.position.set(0,1.40,-0.34-i*0.09); ring.rotation.x=0.10+i*0.05; scene.add(ring); rings.push(ring);
+});
+/* Projection base */
+[0.34,0.46,0.58].forEach((r,i)=>{
+  const d=new THREE.Mesh(new THREE.TorusGeometry(r,0.004-i*0.0008,8,120),
+    new THREE.MeshBasicMaterial({color:i?0x1677ff:0x00e6ff,transparent:true,opacity:.55-i*.13,blending:THREE.AdditiveBlending,depthWrite:false}));
+  d.rotation.x=Math.PI/2; d.position.y=0.86-i*0.012; scene.add(d); rings.push(d);
+});
+/* Particles */
+const PN=900, ppos=new Float32Array(PN*3);
+for(let i=0;i<PN;i++){ const a=Math.random()*Math.PI*2, rad=.35+Math.pow(Math.random(),1.6)*1.15;
+  ppos[i*3]=Math.cos(a)*rad; ppos[i*3+1]=0.55+Math.random()*1.55; ppos[i*3+2]=-0.25+Math.sin(a)*rad*0.55; }
+const pgeo=new THREE.BufferGeometry(); pgeo.setAttribute("position",new THREE.BufferAttribute(ppos,3));
+const points=new THREE.Points(pgeo,new THREE.PointsMaterial({color:0x9feaff,size:0.008,transparent:true,opacity:.75,blending:THREE.AdditiveBlending,depthWrite:false}));
+scene.add(points);
+
+const uniforms={ uTime:{value:0}, uGlow:{value:1}, uColor:{value:new THREE.Color(0x00d9ff)} };
+function hologramify(mat, kind){
+  const m = new THREE.MeshPhysicalMaterial({
+    map: mat.map||null, normalMap: mat.normalMap||null,
+    color: kind==="hair" ? new THREE.Color(0x2a4d8f) : new THREE.Color(0xcfeeff),
+    transparent:true, opacity: kind==="hair"?0.88:0.86,
+    roughness:0.16, metalness:0.0, clearcoat:0.7, clearcoatRoughness:0.25,
+    emissive:new THREE.Color(0x0a4d7a), emissiveIntensity:0.35,
+    side:THREE.FrontSide, depthWrite:true });
+  m.onBeforeCompile = sh=>{
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = "varying vec3 vWp; varying vec3 vNw;\n" + sh.vertexShader.replace(
+      "#include <worldpos_vertex>",
+      "#include <worldpos_vertex>\n vWp=(modelMatrix*vec4(transformed,1.0)).xyz;\n vNw=normalize(mat3(modelMatrix)*objectNormal);");
+    sh.fragmentShader = ("varying vec3 vWp; varying vec3 vNw; uniform float uTime; uniform float uGlow; uniform vec3 uColor;\n"
+      + sh.fragmentShader).replace("#include <map_fragment>", `#include <map_fragment>
+      { float lum = dot(diffuseColor.rgb, vec3(0.299,0.587,0.114));
+        vec3 holo = mix(vec3(0.02,0.10,0.22), vec3(0.55,0.95,1.0), lum);
+        diffuseColor.rgb = mix(diffuseColor.rgb, holo, ${kind==="body"?0.88:kind==="hair"?0.70:0.58}); }`).replace("#include <dithering_fragment>", `
+      { vec3 V = normalize(cameraPosition - vWp);
+        float fres = pow(1.0 - abs(dot(normalize(vNw), V)), 2.4);
+        float scan = 0.5 + 0.5*sin(vWp.y*260.0 - uTime*2.2);
+        float fade = smoothstep(0.86, 1.20, vWp.y);
+        gl_FragColor.rgb += uColor * (fres*1.15 + scan*0.045) * uGlow;
+        gl_FragColor.a *= mix(0.05, 1.0, fade);
+        gl_FragColor.a = clamp(gl_FragColor.a + fres*0.35*uGlow, 0.0, 1.0);
+      }
+      #include <dithering_fragment>`);
+  };
+  return m;
+}
+
+const gltf = await new GLTFLoader().loadAsync("models/rocketbox-female.glb");
+const model = gltf.scene; model.traverse(o=>{o.frustumCulled=false;}); scene.add(model);
+const bones={}; model.traverse(o=>{ if(o.isBone) bones[o.name]=o; });
+let morphs=[];
+model.traverse(o=>{
+  if(!o.isSkinnedMesh) return;
+  const mats = Array.isArray(o.material)?o.material:[o.material];
+  const kind = /opacity/i.test(mats[0].name||"") ? "hair" : (/head/i.test(mats[0].name||"") ? "head" : "body");
+  const mapped = mats.map(m=>hologramify(m, kind));
+  o.material = mapped.length===1 ? mapped[0] : mapped;
+  morphs.push(o);
+});
+/* Pose: baahein naram neeche, kandhay relaxed */
+function rot(name,x,y,z){ const b=bones[name]; if(b){ b.rotation.x+=x; b.rotation.y+=y; b.rotation.z+=z; } }
+rot("LeftArm",0.08,0,0.16); rot("RightArm",0.08,0,-0.16);
+rot("LeftForeArm",-0.22,0,0.05); rot("RightForeArm",-0.22,0,-0.05);
+rot("LeftShoulder",0,0,0.05); rot("RightShoulder",0,0,-0.05);
+const headBase = bones.Head ? bones.Head.rotation.clone() : null;
+const neckBase = bones.Neck ? bones.Neck.rotation.clone() : null;
+
+/* Aankhon ki chamak */
+model.updateMatrixWorld(true);
+const eyeSprites=[];
+["Bip01 LEye","Bip01 REye"].forEach(n=>{ const b=bones[n]; if(!b) return;
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTexture(),color:0xaef4ff,transparent:true,opacity:.85,blending:THREE.AdditiveBlending,depthWrite:false}));
+  s.scale.set(0.055,0.055,1); const p=new THREE.Vector3(); b.getWorldPosition(p);
+  s.position.copy(p).add(new THREE.Vector3(0,0.002,0.035)); scene.add(s); eyeSprites.push(s); });
+
+function setMorph(name,v){ morphs.forEach(o=>{ const d=o.morphTargetDictionary||{};
+  if(name in d) o.morphTargetInfluences[d[name]]=v; }); }
+function resetFace(){ morphs.forEach(o=>o.morphTargetInfluences.fill(0)); }
+
+const COPY={ idle:["PC Agent","Yahin hoon, yaar"],
+  listening:["Sun raha hoon, yaar","Batao yaar, aaj kya karna hai? Main sun raha hoon."],
+  thinking:["Soch raha hoon…","Ek second, behtareen tareeqa dhoondh raha hoon."],
+  speaking:["Bol raha hoon","Ho gaya yaar, presentation khul gayi hai. Ab batao, pehle slide se shuru karoon?"] };
+const COLORS={idle:0x00b8e6,listening:0x00e6c8,thinking:0x9a5cff,speaking:0x00d9ff};
+function setState(s){ state=s;
+  document.querySelectorAll("#states button").forEach(b=>b.classList.toggle("on",b.dataset.s===s));
+  document.getElementById("statusText").textContent=COPY[s][0];
+  document.getElementById("caption").textContent=COPY[s][1];
+}
+document.getElementById("states").addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(b) setState(b.dataset.s); });
+setState(state); resize();
+
+const clock=new THREE.Clock(); let t=shot?2.35:0;
+function frame(){
+  const dt=Math.min(clock.getDelta(),0.05); if(!shot) t+=dt;
+  uniforms.uTime.value=t;
+  const target=new THREE.Color(COLORS[state]);
+  uniforms.uColor.value.lerp(target, shot?1:0.06);
+  uniforms.uGlow.value = state==="thinking"?1.25:state==="speaking"?1.15:1.0;
+  /* Saans aur float */
+  model.position.y = Math.sin(t*1.15)*0.008;
+  model.rotation.y = Math.sin(t*0.32)*0.045;
+  if(bones.Head&&headBase){ bones.Head.rotation.set(
+    headBase.x + Math.sin(t*0.7)*0.018 + (state==="thinking"?0.05:0),
+    headBase.y + Math.sin(t*0.45)*0.07 + (state==="listening"?Math.sin(t*0.9)*0.03:0),
+    headBase.z + Math.sin(t*0.55)*0.02); }
+  if(bones.Neck&&neckBase) bones.Neck.rotation.y = neckBase.y + Math.sin(t*0.4)*0.03;
+  /* Chehra */
+  resetFace();
+  const blinkPhase = t % 3.7, blink = blinkPhase>3.52 ? Math.sin((blinkPhase-3.52)/0.18*Math.PI) : 0;
+  setMorph("eyeBlinkLeft",blink); setMorph("eyeBlinkRight",blink);
+  setMorph("mouthSmileLeft",0.28); setMorph("mouthSmileRight",0.28);
+  setMorph("cheekSquintLeft",0.12); setMorph("cheekSquintRight",0.12);
+  if(state==="listening"){ setMorph("browInnerUp",0.22);
+    setMorph("eyeLookOutLeft",0.18); setMorph("eyeLookInRight",0.18); }
+  if(state==="thinking"){ setMorph("browInnerUp",0.4);
+    setMorph("eyeLookUpLeft",0.45); setMorph("eyeLookUpRight",0.45);
+    setMorph("mouthPucker",0.18); }
+  if(state==="speaking"){ /* Preview parameter — asal lipsync awaaz se ayega */
+    const m=0.32+0.30*Math.abs(Math.sin(t*7.3))*Math.abs(Math.sin(t*2.1));
+    setMorph("viseme_aa",m); setMorph("jawOpen",m*0.55);
+    setMorph("viseme_E",0.16*Math.abs(Math.sin(t*5.1))); }
+  rings.forEach((r,i)=>{ r.rotation.z += dt*(state==="thinking"?0.35:0.10)*(i%2? -1:1);
+    r.material.opacity = (0.34+0.16*Math.sin(t*1.4+i))*(state==="idle"?0.7:1); });
+  points.rotation.y += dt*(state==="thinking"?0.10:0.035);
+  points.position.y = Math.sin(t*0.5)*0.02;
+  glow.material.opacity = 0.68+0.14*Math.sin(t*1.3);
+  eyeSprites.forEach(s=>s.material.opacity = 0.75*(1-blink*0.85));
+  renderer.render(scene,camera);
+  if(shot){ window.__previewReady=true; return; }
+  requestAnimationFrame(frame);
+}
+frame();
+</script></body></html>

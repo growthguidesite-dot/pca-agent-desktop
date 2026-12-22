@@ -33,17 +33,44 @@ def sensitive_screen(items):
     return None
 
 
+def _grab_screen():
+    """Saari screens ek tasveer mein (multi-monitor), origin ke
+    saath. ImageGrab all_screens na chale to primary monitor,
+    origin (0,0). Returns (image, (left, top))."""
+    try:
+        from PIL import ImageGrab
+        import control_overlay
+        with control_overlay.hidden_for_capture():
+            img = ImageGrab.grab(all_screens=True)
+        # Virtual screen ka origin: doosra monitor left par ho to
+        # left negative hota hai; click coordinates mein ye offset
+        # lazmi hai warna click ghalat monitor par jayega.
+        origin = (0, 0)
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            origin = (int(user32.GetSystemMetrics(76)),   # SM_XVIRTUALSCREEN
+                      int(user32.GetSystemMetrics(77)))   # SM_YVIRTUALSCREEN
+        except Exception:
+            pass
+        return img, origin
+    except Exception:
+        pass
+    import pyautogui
+    try:
+        import control_overlay
+        with control_overlay.hidden_for_capture():
+            return pyautogui.screenshot(), (0, 0)
+    except Exception:
+        return pyautogui.screenshot(), (0, 0)
+
+
 def capture_jpeg(_shot=None):
     """Screenshot memory mein, chhota JPEG. Disk par kuch nahi likha jata.
-    Returns (base64, orig_w, orig_h)."""
+    Returns (base64, orig_w, orig_h, (origin_left, origin_top))."""
+    origin = (0, 0)
     if _shot is None:
-        import pyautogui
-        try:
-            import control_overlay
-            with control_overlay.hidden_for_capture():
-                _shot = pyautogui.screenshot()
-        except Exception:
-            _shot = pyautogui.screenshot()
+        _shot, origin = _grab_screen()
     from PIL import Image
     img = _shot.convert("RGB")
     orig_w, orig_h = img.size
@@ -56,7 +83,8 @@ def capture_jpeg(_shot=None):
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=55)
         data = buf.getvalue()
-    return base64.b64encode(data).decode("ascii"), orig_w, orig_h
+    return (base64.b64encode(data).decode("ascii"), orig_w, orig_h,
+            origin)
 
 
 def ask_vision(mode, question="", target="", _capture=None, _req=None,
@@ -74,11 +102,23 @@ def ask_vision(mode, question="", target="", _capture=None, _req=None,
         mode = "describe"
     items = _ui_items
     if items is None:
+        # Fail-closed (audit 2026-12-22): UI list parh na sakay to
+        # hassas field ki jaanch ho hi nahi sakti, is liye screenshot
+        # vision ko bhejna hi nahi. Pehle khaali list maan kar
+        # tasveer chali jati thi.
         try:
             import hands
-            items = hands.read_ui_list().get("items", [])
-        except Exception:
-            items = []
+            listing = hands.read_ui_list()
+            if not listing.get("ok"):
+                raise RuntimeError(listing.get("error")
+                                   or "screen list nahi mili")
+            items = listing.get("items", [])
+        except Exception as exc:
+            return {"ok": False, "vision": False,
+                    "error": "Yaar screen list parh nahi saka (%s), "
+                             "is liye tasveer dekhna band rakha hai "
+                             "taake hassas field ghalti se na chala "
+                             "jaye." % type(exc).__name__}
     bad = sensitive_screen(items)
     if bad:
         return {"ok": False, "vision": False, "sensitive_screen": True,
@@ -86,7 +126,10 @@ def ask_vision(mode, question="", target="", _capture=None, _req=None,
                          "tasveer dekhna band rakha hai. Woh hissa tum "
                          "khud kar lo, baqi main kar dun ga." % bad}
     try:
-        image, orig_w, orig_h = (_capture or capture_jpeg)()
+        captured = (_capture or capture_jpeg)()
+        image, orig_w, orig_h = captured[0], captured[1], captured[2]
+        origin = captured[3] if len(captured) > 3 else (0, 0)
+        origin_x, origin_y = int(origin[0]), int(origin[1])
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "vision": False,
                 "error": "Yaar screenshot nahi le saka (%s), is liye "
@@ -121,12 +164,28 @@ def ask_vision(mode, question="", target="", _capture=None, _req=None,
            "sensitive": bool(reply.get("sensitive")),
            "description": str(reply.get("description") or "")[:1000],
            "confidence": reply.get("confidence")}
-    # Worker coordinates 0-1000 normalized deta hai; asal pixels banao.
+    # Confidence kam ho to locate par click nahi: andaza lagana
+    # ghalat jagah click kar sakta hai (audit 2026-12-22).
+    try:
+        confidence = float(reply.get("confidence"))
+    except Exception:
+        confidence = None
+    if out["found"] and confidence is not None and confidence < 0.5:
+        out["found"] = False
+        out["description"] = (
+            "Vision ko jagah ka pakka yaqeen nahi tha "
+            "(confidence %.2f), is liye click nahi kiya. %s"
+            % (confidence, out["description"])).strip()
+    # Worker coordinates 0-1000 normalized deta hai; asal pixels
+    # banao, virtual-screen origin jod kar, aur screen ke andar
+    # clamp karke (x=1000 pehle screen se bahar pixel banta tha).
     try:
         nx, ny = float(reply["x"]), float(reply["y"])
         if out["found"] and 0 <= nx <= 1000 and 0 <= ny <= 1000:
-            out["x"] = int(round(nx / 1000.0 * orig_w))
-            out["y"] = int(round(ny / 1000.0 * orig_h))
+            out["x"] = origin_x + min(
+                max(0, int(round(nx / 1000.0 * orig_w))), orig_w - 1)
+            out["y"] = origin_y + min(
+                max(0, int(round(ny / 1000.0 * orig_h))), orig_h - 1)
         elif out["found"]:
             out["found"] = False
     except Exception:

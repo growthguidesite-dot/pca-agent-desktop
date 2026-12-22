@@ -29,7 +29,17 @@ import zipfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SRC = os.path.join(ROOT, "src")
 # Fonts bundled rehte hain; indicator overlay kabhi remote nahi hota.
-UI_FILES = ["index.html", "bridge.js", "live-call.js", "perf.js", "fonts.css"]
+# Avatar ka JS/CSS remote ja sakta hai, lekin vendor libraries (three,
+# three-vrm) aur model (dost.vrm) sirf installer mein hain: signed bundle
+# bara na ho, aur purani app par module fail ho to fallback orb chalega.
+# Nayi interface app.html hai; index.html purani UI backup/rollback
+# ke tor par bundle mein rehti hai. Model/vendor installer mein hain.
+UI_FILES = ["app.html", "app.css", "app.js", "index.html",
+            "bridge.js", "live-call.js", "perf.js",
+            "avatar-state.js", "avatar3d.js", "avatar-hologram.js",
+            "avatar-holo3d.js", "avatar-lipsync.js", "avatar.css",
+            "particle-human.js",
+            "fonts.css"]
 FORBIDDEN = {"indicator.html"}
 DEFAULT_WORKER_URL = "https://pc-agent-office.pcagent-qudoos-4827.workers.dev"
 

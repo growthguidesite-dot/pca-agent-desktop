@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="ur">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PC Agent</title>
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="fonts.css" />
+<link rel="stylesheet" href="app.css" />
+</head>
+<body data-perf="balanced" data-agent-state="idle">
+<script>
+/* Pehli jhalak se pehle saved perf profile (index.html jaisa);
+   asal Auto jaanch perf.js karta hai. */
+(function(){try{
+  var m=localStorage.getItem("pcagent_ui_perf_mode");
+  if(m!=="auto"&&m!=="high"&&m!=="balanced"&&m!=="low"){
+    var legacy=localStorage.getItem("pcagent_ui_perf");
+    m=(legacy==="high"||legacy==="balanced"||legacy==="low")?legacy:"auto";
+  }
+  var p=m;
+  if(m==="auto"){
+    p=localStorage.getItem("pcagent_ui_perf_auto");
+    if(p!=="high"&&p!=="balanced"&&p!=="low") p="balanced";
+    if(window.matchMedia("(prefers-reduced-motion: reduce)").matches) p="low";
+  }
+  document.body.dataset.perf=p;
+  document.body.dataset.perfMode=m;
+}catch(e){document.body.dataset.perf="balanced"}})();
+</script>
+
+<div class="app">
+
+  <!-- ===== Slim sidebar: har nav asal panel kholta hai ===== -->
+  <nav class="side" aria-label="Main">
+    <div class="logo" aria-hidden="true"><span></span></div>
+    <button class="nav on" type="button" data-view="home" aria-label="Home" title="Home" aria-current="page">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M4 11.5 12 4l8 7.5"/><path d="M6.5 9.5V20h11V9.5"/></svg><span>Home</span>
+    </button>
+    <button class="nav" type="button" data-view="memory" aria-label="Memory" title="Memory">
+      <svg class="ic" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v6c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-6"/><path d="M4.5 11.5v6c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-6"/></svg><span>Memory</span>
+    </button>
+    <button class="nav" type="button" data-view="skills" aria-label="Skills" title="Skills">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M13 3 4.5 13.5H11L9.8 21 18.5 10H12L13 3Z"/></svg><span>Skills</span>
+    </button>
+    <button class="nav" type="button" data-view="character" aria-label="Character" title="Character">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c1.2-3.4 3.8-5 7-5s5.8 1.6 7 5"/></svg><span>Character</span>
+    </button>
+    <button class="nav" type="button" data-view="town" aria-label="Agent Town" title="Agent Town">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M4 20V9l5-3v14M9 20V5l6 3v12M15 20v-8l5 2v6M2.5 20h19"/></svg><span>Town</span>
+    </button>
+    <button class="nav" type="button" data-view="phone" aria-label="Phone" title="Phone">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.8 18.6h2.4"/></svg><span>Phone</span>
+    </button>
+    <button class="nav" type="button" data-view="insights" aria-label="World Monitor" title="World Monitor">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.4"/><ellipse cx="12" cy="12" rx="10" ry="4.4"/><ellipse cx="12" cy="12" rx="10" ry="4.4" transform="rotate(60 12 12)"/></svg><span>World</span>
+    </button>
+    <div class="sp"></div>
+    <button class="nav" type="button" data-view="settings" aria-label="Settings" title="Settings">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span>
+    </button>
+    <div class="orbwrap" id="orbwrap" data-state="idle" aria-hidden="true">
+      <i class="ring r1"></i><i class="ring r2"></i><i class="orb"></i>
+    </div>
+  </nav>
+
+  <!-- ===== Center: hologram stage / panels ===== -->
+  <main class="center">
+
+    <section class="view active" id="view-home" aria-label="Home">
+      <div class="avatar-stage" id="avatarStage" data-avatar-state="idle" data-avatar-mode="fallback" data-avatar-quality="balanced">
+        <canvas class="avatar-canvas" id="avatarCanvas" hidden></canvas>
+        <div class="avatar-fallback-note">3D hologram load ho raha hai ya is machine par nahi chala, yaar — ye fallback orb hai. Call aur kaam par asar nahi.</div>
+        <div class="avatar-state-label">Ready</div>
+      </div>
+      <div class="vignette" aria-hidden="true"></div>
+
+      <div class="top">
+        <div class="name">PC Agent</div>
+        <div class="status"><span class="pulse" aria-hidden="true"></span><span class="orbstate" id="orbstate"><b>Ready</b></span></div>
+        <div class="moodchip" id="moodChip">Normal Dost · dost lehja</div>
+      </div>
+
+      <div class="sysmini" aria-label="System">
+        <span>CPU <b data-num="cpu">—</b></span>
+        <span>RAM <b data-num="ram">—</b></span>
+        <span>DISK <b data-num="disk">—</b></span>
+        <span>UP <b id="uptime">—</b></span>
+        <span class="quota" title="Aaj ka brain quota">
+          <span class="qbar"><span class="qfill" id="qfill"></span></span>
+          <span class="mono"><span id="qused">—</span>/1000</span>
+        </span>
+      </div>
+
+      <nav class="circuits" aria-label="Circuits">
+        <button class="circuit" type="button" data-circuit="memory">Memory</button>
+        <button class="circuit" type="button" data-circuit="skills">Skills</button>
+        <button class="circuit" type="button" data-circuit="character">Character</button>
+        <button class="circuit" type="button" data-circuit="settings">Settings</button>
+      </nav>
+
+      <div class="caption"><div class="line" id="stageCaption">Batao yaar, aaj kya karna hai? Main sun raha hoon.</div></div>
+
+      <div class="controls">
+        <button class="ctl" id="btnPhone" type="button" aria-label="Phone remote" title="Phone remote">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.8 18.6h2.4"/></svg>
+        </button>
+        <button class="ctl main" id="btnCall" type="button" aria-label="Live call shuru karo" title="Live call">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>
+          <span id="btnCallLabel">Call</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Call: wahi dost, usi chat mein — overlay center stage par -->
+    <div class="calloverlay" id="callOverlay" role="dialog" aria-label="Live call">
+      <div class="callorb" id="callOrb" aria-hidden="true"></div>
+      <div class="callwave" id="callWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="callstatus" id="callStatus">Call start dabao, dost se baat karo</div>
+      <div class="calldiag" id="callDiag" role="status" aria-live="polite"></div>
+      <div class="calllog" id="callLog"></div>
+      <div class="callrow">
+        <select id="callVoice" aria-label="Awaaz chuno">
+          <option value="Puck">Jawan dost, khush aur pur-josh (Puck)</option>
+          <option value="Achird">Dostana, naram aur apna sa (Achird)</option>
+          <option value="Fenrir" selected>Tez, full energy wala (Fenrir)</option>
+          <option value="Sadachbia">Zinda dil, hans mukh jawan (Sadachbia)</option>
+          <option value="Zubenelgenubi">Casual, be-takalluf dost jaisa (Zubenelgenubi)</option>
+          <option value="Umbriel">Pur-sukoon, easy-going jawan (Umbriel)</option>
+        </select>
+        <button class="callstart" id="btnCallToggle" type="button">Call start</button>
+        <button class="callclose" id="btnCallClose" type="button">Band karo</button>
+      </div>
+    </div>
+
+    <section class="view panelview" id="view-memory" aria-label="Memory">
+      <div class="panel">
+        <h2>Memory</h2>
+        <p class="sub">Jo maine tumhare baray mein yaad rakha hai. Wahi key dobara save karo to purani update ho jayegi.</p>
+        <div class="formgrid">
+          <input id="memKey" placeholder="Memory key, maslan favourite-folder" aria-label="Memory key">
+          <textarea id="memValue" placeholder="Memory likho…" aria-label="Memory value"></textarea>
+          <button class="btn-ghost" id="btnSaveMemory" type="button">Memory save karo</button>
+        </div>
+        <div id="memlist"><div class="memitem"><span class="grow">Loading…</span></div></div>
+      </div>
+    </section>
+
+    <section class="view panelview" id="view-skills" aria-label="Skills">
+      <div class="panel">
+        <h2>Skills</h2>
+        <p class="sub">Apni skill ya shortcut yahan add karo — enabled skill ko main har command mein istemal karoon ga.</p>
+        <div class="formgrid">
+          <input id="skillName" placeholder="Skill name, maslan morning-work" aria-label="Skill name">
+          <textarea id="skillInstruction" placeholder="Skill ki hidayat likho…" aria-label="Skill instruction"></textarea>
+          <label class="check"><input id="skillEnabled" type="checkbox" checked> Enabled</label>
+          <button class="btn-ghost" id="btnSaveSkill" type="button">Skill save karo</button>
+        </div>
+        <div id="skilllist"></div>
+      </div>
+    </section>
+
+    <section class="view panelview" id="view-phone" aria-label="Phone remote">
+      <div class="panel">
+        <h2>Phone remote</h2>
+        <p class="sub">Phone se scan karo, phir kahin se bhi bolo ya likho. Pairing code thodi dair ka hota hai — token QR ya link mein kabhi nahi jata.</p>
+        <div class="qrwrap">
+          <div class="qr" id="qrbox" aria-label="Pairing QR code"></div>
+          <div class="qrinfo">
+            <small class="kicker">PAIRING CODE</small>
+            <div class="paircode" id="paircode">— — —</div>
+            <p class="sub">Waqt baqi: <span class="mono" id="pairtimer">—</span> · steps dono screens par live dikhenge.</p>
+            <div class="btnrow">
+              <button class="btn-ghost" id="btnNewCode" type="button">Naya code</button>
+              <button class="btn-ghost danger" id="btnRevoke" type="button">Phone revoke karo</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view panelview" id="view-insights" aria-label="Meri Duniya">
+      <div class="panel">
+        <h2>World Monitor</h2>
+        <p class="sub">Meri duniya, research aur roz ki sargarmi — ye sab asal record se hai, andaza ya nakli globe data nahi.</p>
+        <div id="worldmonitor"><div class="memitem"><span class="grow">Loading…</span></div></div>
+        <div id="worldside"><div class="memitem"><span class="grow">Loading…</span></div></div>
+
+        <div class="insgrid">
+          <section class="card"><h3>Haalat</h3>
+            <div class="insstats" id="insStats"><span class="chip">Loading…</span></div>
+            <p id="insNow">Haalat loading…</p></section>
+          <section class="card"><h3>Meri khwahishen</h3>
+            <div id="insWishes"><p>Loading…</p></div></section>
+          <section class="card"><h3>Seekhay sabak</h3>
+            <div id="insLessons"><p>Loading…</p></div></section>
+          <section class="card"><h3>Diary</h3>
+            <div id="insDiary"><p>Loading…</p></div></section>
+          <section class="card"><h3>Brain quota</h3>
+            <div class="big" id="insQuota">—</div>
+            <p>Aaj ke brain requests.</p></section>
+        </div>
+
+        <div class="srow">
+          <div class="grow"><b>Khwahishen</b><small>Main apni kami khud pehchan kar dost ki tarah batata hoon. Access sirf tumhari approval se badhta hai, mana karo to dobara zor nahi.</small></div>
+          <button class="btn-ghost" id="btnWishReview" type="button">Khud jaiza lo</button>
+        </div>
+        <div id="wishlist"><div class="memitem"><span class="grow">Loading…</span></div></div>
+
+        <div class="srow">
+          <div class="grow"><b>Diary</b><small>Diary asal record se banti hai, secret ya hassas baat kabhi nahi.</small></div>
+          <button class="btn-ghost" id="btnDiaryToggle" type="button">Diary band karo</button>
+          <button class="btn-ghost" id="btnDiaryRefresh" type="button">Aaj ki diary taza karo</button>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Background research</b><small id="researchStatus">PC on rahe to main khud research karke seekhta rahoon ga. Tumhara kaam chal raha ho to ruk jayegi.</small></div>
+          <select class="sel" id="researchInterval" aria-label="Research waqt ki hadd">
+            <option value="3">Har 3 ghantay</option><option value="6">Har 6 ghantay</option>
+            <option value="12">Har 12 ghantay</option><option value="24">Roz ek dafa</option>
+          </select>
+          <button class="btn-ghost" id="btnResearchToggle" type="button">Research band karo</button>
+          <button class="btn-ghost" id="btnResearchNow" type="button">Abhi research karo</button>
+        </div>
+        <div id="worldbox"><div class="memitem"><span class="grow">Loading…</span></div></div>
+      </div>
+    </section>
+
+
+    <section class="view panelview" id="view-character" aria-label="Character">
+      <div class="panel">
+        <h2>Character</h2>
+        <p class="sub">Meri shakhsiyat, awaaz aur mood — PC aur phone dono par ek hi dost, ek hi lehja.</p>
+        <div class="srow">
+          <div class="grow"><b>Awaaz ka character</b><small id="personaStatus">Dost wala lehja, halki shararat aur roast on hai</small></div>
+          <select class="sel" id="personaSelect" aria-label="Voice character">
+            <option value="jarvis">Daniel awaaz</option><option value="dost">Hannah awaaz</option>
+            <option value="manager">Troy awaaz</option><option value="funny">Austin awaaz</option>
+            <option value="serious">Diana awaaz</option><option value="teacher">Autumn awaaz</option>
+          </select>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Dost ka mood</b><small id="moodStatus">Normal Dost · PC aur phone dono par ek hi mood</small></div>
+          <select class="sel" id="moodSelect" aria-label="Dost ka mood">
+            <option value="normal">Normal Dost</option><option value="mazak">Mazak Wala</option>
+            <option value="shararat">Shararat Wala</option><option value="gussa">Gussa Wala Dost</option>
+            <option value="serious">Serious Kaam Wala</option>
+          </select>
+        </div>
+
+      </div>
+    </section>
+
+    <section class="view panelview" id="view-town" aria-label="Agent Town">
+      <div class="panel">
+        <h2>Agent Town</h2>
+        <p class="sub">Asal jobs ki live status board — jo kaam chal raha hai, ruk gaya hai ya approval mang raha hai, sab yahan asal record se hai. Nakli agents nahi hain.</p>
+        <div class="btnrow"><button class="btn-ghost" id="btnTownRefresh" type="button">Taza karo</button></div>
+        <div id="townlist"><div class="memitem"><span class="grow">Loading…</span></div></div>
+      </div>
+    </section>
+
+    <section class="view panelview" id="view-settings" aria-label="Settings">
+      <div class="panel">
+        <h2>Settings</h2>
+        <p class="sub">Connection, awaaz, mood aur performance — sab yahin.</p>
+
+        <div class="srow">
+          <div class="grow"><b>Worker</b><small id="workerStatus">checking…</small><small id="liveStatus">Live connection checking…</small></div>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Worker URL</b><small>Office ka address</small></div>
+          <input id="setWorkerUrl" type="url" aria-label="Worker URL">
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Owner token</b><small id="tokenStatus">not set</small></div>
+          <input id="setOwnerToken" type="password" autocomplete="off" placeholder="Paste karke save karo" aria-label="Owner token">
+          <button class="btn-ghost" id="btnSaveSettings" type="button">Save karo</button>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Start with Windows</b><small>Tray mein khul kar tayyar rahega</small></div>
+          <button class="switch" type="button" role="switch" aria-checked="true" aria-label="Start with Windows"></button>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Keep PC awake</b><small>Plug laga ho to laptop soye ga nahi</small></div>
+          <button class="switch" type="button" role="switch" aria-checked="true" aria-label="Keep PC awake"></button>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Notification</b><small id="notifyStatus">Kaam ho jaye, fail ho ya approval chahiye ho to Windows notification ayega</small></div>
+          <button class="switch" id="notifySwitch" type="button" role="switch" aria-checked="true" aria-label="Notification"></button>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Chat history</b><small id="historyStatus">Guftagu database mein save hoti hai, main wahan se parh kar seekhta hoon; PC aur phone dono par ek hi history</small></div>
+          <button class="btn-ghost" id="btnClearHistory" type="button">History clear karo</button>
+        </div>
+
+        <h3 class="sect">Awaaz aur mood</h3>
+        <div class="srow">
+          <div class="grow"><b>Voice commands</b><small>Mic sirf tab sunega jab tum dabao ge</small></div>
+          <button class="switch" type="button" role="switch" aria-checked="true" aria-label="Voice commands"></button>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Spoken replies</b><small>Main apni report bol kar bhi suna doon ga</small></div>
+          <button class="switch" type="button" role="switch" aria-checked="false" aria-label="Spoken replies"></button>
+        </div>
+        <h3 class="sect">Character look</h3>
+        <p class="sub">Wohi male dost, do andaz — choice yaad rahegi.</p>
+        <div class="perfmodes" role="group" aria-label="Character look">
+          <button class="perfmode" type="button" data-avatar-mode-btn="solid" aria-pressed="true">Male dost<small>Realistic chehra, gird floating particles, baal breeze</small></button>
+          <button class="perfmode" type="button" data-avatar-mode-btn="particle" aria-pressed="false">Particle<small>Roshni ke zarron wala digital human</small></button>
+        </div>
+        <h3 class="sect">Performance</h3>
+        <p class="sub">Manzar premium rahega, bojh PC ki taqat ke hisaab se hoga.</p>
+        <div class="perfmodes" role="group" aria-label="Performance mode">
+          <button class="perfmode" type="button" data-perf-mode-btn="auto" aria-pressed="false">Auto<small>PC dekh kar khud chune</small></button>
+          <button class="perfmode" type="button" data-perf-mode-btn="high" aria-pressed="false">High<small>Poora glow aur harkat</small></button>
+          <button class="perfmode" type="button" data-perf-mode-btn="balanced" aria-pressed="false">Balanced<small>Premium, darmiyana bojh</small></button>
+          <button class="perfmode" type="button" data-perf-mode-btn="low" aria-pressed="false">Low<small>Halka, sab se tez jawab</small></button>
+        </div>
+        <div class="srow">
+          <div class="grow"><b id="perfStatus">Active profile: Balanced</b><small id="perfReason">Jaanch ho rahi hai</small></div>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Animation</b><small>Hologram aur halqon ki sajawati harkat</small></div>
+          <button class="switch" id="perfAnimSwitch" type="button" role="switch" aria-checked="true" aria-label="Animation"></button>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Particles</b><small>Chamaktay chhotay sitaaray</small></div>
+          <button class="switch" id="perfParticlesSwitch" type="button" role="switch" aria-checked="true" aria-label="Particles"></button>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Glow</b><small>Chamak aur gehri parchaaiyan</small></div>
+          <button class="switch" id="perfGlowSwitch" type="button" role="switch" aria-checked="true" aria-label="Glow"></button>
+        </div>
+        <div class="srow">
+          <div class="grow"><b>Kam harkat</b><small>Sajawati harkat band; Windows ki ye setting on ho to woh bhi lagegi</small></div>
+          <button class="switch" id="perfMotionSwitch" type="button" role="switch" aria-checked="false" aria-label="Kam harkat"></button>
+        </div>
+        <h3 class="sect">About</h3>
+        <div class="srow">
+          <div class="grow"><b>PC Agent</b><small>Avatar model by VTubeMe (https://vtubeme.com) — "Nova" male model, CC BY 4.0 licence. Three.js MIT licence.</small></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===== Right: chat hamesha ===== -->
+  <aside class="chatpanel" aria-label="Guftagu">
+    <header>
+      <div class="grow">
+        <h2>Guftagu</h2>
+        <p>Wahi dost — chat aur call ek hi</p>
+      </div>
+      <span class="agentstate" id="chatAgentState">READY</span>
+      <button class="btn-clearchat" id="btnClearChat" type="button" title="Sirf chat clear hogi — memory rahegi">Clear</button>
+    </header>
+
+    <div class="chatlog" id="chatlog">
+      <div class="chatempty" id="chatempty">
+        <span>Neeche command likho ya mic dabaa kar bolo, yaar. Kaam chalte hue us ke steps yahin chhoti live lines mein dikhenge.</span>
+      </div>
+
+      <div id="syncHistory" aria-label="Phone aur PC ki mushtaraka guftagu"></div>
+
+      <div class="activity" id="activity" hidden>
+        <div class="msg user" id="usermsg" hidden>
+          <div class="bubble" id="userbubble"></div>
+          <span class="usermeta"><span class="srclabel">Tum · PC</span><span class="msgtime" id="usertime"></span></span>
+        </div>
+        <div class="typingrow" id="typingRow" hidden aria-live="polite">
+          <span class="typingbubble"><span class="typingdots" aria-hidden="true"><i></i><i></i><i></i></span><span class="typinglabel" id="typingLabel">Thinking…</span></span>
+        </div>
+        <div class="act-head">
+          <span class="act-spin" aria-hidden="true"></span>
+          <span id="actLabel">Thinking…</span>
+        </div>
+        <div class="act-plan mono" id="actPlan"></div>
+        <ul class="act-steps" id="actSteps"></ul>
+        <div class="approval" id="approval" role="alertdialog" aria-label="Approval needed">
+          <div class="a-head">APPROVAL</div>
+          <p id="approvalText">Is step ke liye tumhari OK chahiye.</p>
+          <p class="a-note">Ye kaam sirf yahan Approve dabane se chalega. Bol kar "haan" kehna approval nahi gina jata.</p>
+          <div class="a-btns">
+            <button type="button" class="btn-reject" id="btnReject">Reject</button>
+            <button type="button" class="btn-approve" id="btnApprove">Approve</button>
+          </div>
+        </div>
+        <p class="act-report" id="reportBody"></p>
+        <div class="stopped" id="stopped">Rok diya — approval reject ho gayi. Kuch change nahi hua.</div>
+      </div>
+    </div>
+
+    <form class="cmdbox" id="cmdform">
+      <div class="voicewave" id="voiceWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><span class="wavelabel">Sun raha hoon</span></div>
+      <div class="cmdrow">
+        <button type="button" class="micbtn" id="micbtn" aria-label="Voice command, hold to talk" title="Dabaa kar bolo">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="9" y="2.8" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.8 21h6.4"/></svg>
+        </button>
+        <textarea id="cmdinput" rows="1" placeholder="Yahan likho ya bolo…" aria-label="Command"></textarea>
+        <button type="submit" class="sendbtn" id="btnSend" aria-label="Send command" title="Send">
+          <svg class="ic send-ic" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
+          <svg class="ic stop-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>
+        </button>
+      </div>
+      <div class="cmdhint">Enter = bhejo · Shift+Enter = nayi line · Esc = kaam roko</div>
+    </form>
+  </aside>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script src="perf.js"></script>
+<script src="avatar-state.js"></script>
+<script src="avatar-lipsync.js"></script>
+<script type="importmap">
+{"imports":{
+  "three":"./vendor/three.module.min.js",
+  "three/addons/":"./vendor/addons/",
+  "@pixiv/three-vrm":"./vendor/three-vrm.module.min.js"
+}}
+</script>
+<script type="module" src="avatar-holo3d.js"></script>
+<script src="bridge.js"></script>
+<script src="live-call.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

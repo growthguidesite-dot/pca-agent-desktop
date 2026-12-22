@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ur">
+<head>
+<meta charset="utf-8" />
+<title>PC Agent — Hologram Avatar Preview</title>
+<style>
+  body{margin:0;background:#050B1C;color:#F4F7FF;
+    font-family:system-ui,Segoe UI,Arial,sans-serif;padding:24px}
+  h1{font-size:22px;margin:0 0 6px}
+  p{color:#91A4CC;max-width:900px;line-height:1.5;margin:0 0 18px}
+  .grid{display:grid;grid-template-columns:repeat(4,300px);gap:16px}
+  .card{background:rgba(11,23,51,.72);border:1px solid rgba(0,217,255,.18);
+    border-radius:18px;padding:12px;text-align:center}
+  .card h2{font-size:14px;margin:4px 0 2px}
+  .card .state{font-size:11px;letter-spacing:.14em;text-transform:uppercase;
+    color:#91A4CC}
+  canvas{width:276px;height:276px;display:block;margin:0 auto}
+</style>
+</head>
+<body>
+<h1>PC Agent — Futuristic Hologram Dost (Preview)</h1>
+<p>Ye sirf preview hai, app mein abhi nahi laga. Teen look variants hain,
+har ek Listening, Speaking aur Thinking rang ke saath. Speaking mein munh
+khula dikhaya gaya hai sirf parameter demo ke liye — asal lipsync
+(awaaz ke saath munh) Phase 3 mein ayega, ye us ka dawa nahi.
+Jo variant pasand aye, wohi app mein lagega.</p>
+<div class="grid" id="grid"></div>
+<script src="../src/avatar-state.js"></script>
+<script type="importmap">
+{"imports":{"three":"../src/vendor/three.module.min.js"}}
+</script>
+<script type="module">
+import { createHologram, VARIANTS } from "../src/avatar-hologram.js";
+const grid = document.getElementById("grid");
+const states = ["listening", "speaking", "thinking", "approval"];
+for (const [key, v] of Object.entries(VARIANTS)) {
+  for (const state of states) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `<canvas width="552" height="552"></canvas>
+      <h2>${v.label}</h2><div class="state">${state}</div>`;
+    grid.appendChild(card);
+    const canvas = card.querySelector("canvas");
+    canvas.style.width = "276px"; canvas.style.height = "276px";
+    createHologram(canvas, {
+      variant: key, state, quality: "high", still: true,
+      fixedState: true, fixedSize: true,
+      mouthOpen: state === "speaking" ? 0.55 : 0,
+      speakingLevel: state === "speaking" ? 0.6 : 0
+    });
+  }
+}
+window.__previewReady = true;
+</script>
+</body>
+</html>

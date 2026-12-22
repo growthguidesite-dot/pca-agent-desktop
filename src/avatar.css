@@ -1,0 +1,31 @@
+/* PC Agent avatar stage (Phase 1). Glass stage, asal state rang,
+   loading/fallback saaf. 3D canvas Phase 2 mein isi stage mein ayega.
+   Low profile / reduced-motion par sajawati animation band. */
+.avatar-stage{position:relative;display:flex;flex-direction:column;
+  align-items:center;gap:6px;margin:10px 0 4px;padding:14px 18px 10px;
+  border-radius:18px;background:var(--panel-glass,rgba(11,23,51,.72));
+  border:1px solid rgba(0,217,255,.18);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.avatar-stage .callorb{margin:0}
+.avatar-canvas{width:240px;height:240px;max-width:100%;display:block}
+.avatar-canvas[hidden]{display:none}
+.avatar-stage[data-avatar-quality="low"] .avatar-canvas{display:none}
+.avatar-state-label{font-size:12px;font-weight:600;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--dim,#91A4CC)}
+.avatar-fallback-note{font-size:11px;line-height:1.45;text-align:center;
+  color:var(--faint,#5f719e);max-width:300px}
+.avatar-stage[data-avatar-state="listening"]{border-color:rgba(0,230,160,.45)}
+.avatar-stage[data-avatar-state="listening"] .avatar-state-label{color:var(--green,#00E6A0)}
+.avatar-stage[data-avatar-state="speaking"]{border-color:rgba(0,217,255,.55)}
+.avatar-stage[data-avatar-state="speaking"] .avatar-state-label{color:var(--cyan,#00D9FF)}
+.avatar-stage[data-avatar-state="thinking"]{border-color:rgba(135,60,255,.5)}
+.avatar-stage[data-avatar-state="working"]{border-color:rgba(22,119,255,.55)}
+.avatar-stage[data-avatar-state="approval"]{border-color:rgba(255,183,3,.6)}
+.avatar-stage[data-avatar-state="approval"] .avatar-state-label{color:#FFB703}
+.avatar-stage[data-avatar-state="done"]{border-color:rgba(0,230,160,.6)}
+.avatar-stage[data-avatar-state="offline"]{filter:grayscale(.7) brightness(.75)}
+.avatar-stage[data-avatar-quality="low"] .callorb{animation:none !important}
+body[data-perf="low"] .avatar-stage{box-shadow:none}
+@media (prefers-reduced-motion:reduce){
+  .avatar-stage .callorb{animation:none !important}
+}

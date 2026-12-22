@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ur">
+<head>
+<meta charset="utf-8" />
+<title>PC Agent — Female Hologram Avatar Preview</title>
+<style>
+  body{margin:0;background:#050B1C;color:#F4F7FF;
+    font-family:system-ui,Segoe UI,Arial,sans-serif;padding:24px}
+  h1{font-size:22px;margin:0 0 6px}
+  p{color:#91A4CC;max-width:980px;line-height:1.5;margin:0 0 18px}
+  .grid{display:grid;grid-template-columns:repeat(4,300px);gap:16px}
+  .card{background:rgba(11,23,51,.72);border:1px solid rgba(0,217,255,.18);
+    border-radius:18px;padding:12px;text-align:center}
+  .card h2{font-size:14px;margin:4px 0 2px}
+  .card .state{font-size:11px;letter-spacing:.14em;text-transform:uppercase;
+    color:#91A4CC}
+  canvas{width:276px;height:330px;display:block;margin:0 auto}
+</style>
+</head>
+<body>
+<h1>PC Agent — Futuristic Female Hologram (Preview)</h1>
+<p>Ye sirf preview hai, app mein abhi nahi laga — faisla tumhara hoga.
+Model Microsoft Rocketbox Female_Adult_07 hai, MIT licence, asal female
+chehra aur 67 facial blendshapes (visemes sameet) par hologram material
+lagaya gaya hai. Teen look variants hain, har ek Listening, Speaking,
+Thinking aur Approval rang ke saath. Speaking mein munh blendshape se
+khula dikhaya hai sirf preview ke liye — asal lipsync assistant ki
+awaaz se Phase 3 mein ayega.</p>
+<div class="grid" id="grid"></div>
+<script src="../src/avatar-state.js"></script>
+<script type="importmap">
+{"imports":{
+  "three":"../src/vendor/three.module.min.js",
+  "three/addons/":"../src/vendor/addons/"
+}}
+</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { clone as skeletonClone } from "three/addons/utils/SkeletonUtils.js";
+
+const VARIANTS = {
+  cyan:   { label: "Cyan hologram, rings ke saath", base: "#00D9FF",
+            opacity: 0.52, emissive: 0.55, wire: 0.035, rings: true,
+            particles: 500 },
+  purple: { label: "Purple-blue premium sci-fi", base: "#7A5CFF",
+            opacity: 0.46, emissive: 0.7, wire: 0.06, rings: true,
+            particles: 700 },
+  glass:  { label: "Soft glass hologram, minimal", base: "#9BE8FF",
+            opacity: 0.34, emissive: 0.32, wire: 0.015, rings: false,
+            particles: 140 }
+};
+const STATES = ["listening", "speaking", "thinking", "approval"];
+const loader = new GLTFLoader();
+const gltf = await loader.loadAsync("models/rocketbox-female.glb");
+const grid = document.getElementById("grid");
+
+function makeCard(variantKey, state) {
+  const v = VARIANTS[variantKey];
+  const profile = window.PCAgentAvatarState.hologramFor(state);
+  const card = document.createElement("div");
+  card.className = "card";
+  card.innerHTML = `<canvas width="552" height="660"></canvas>
+    <h2>${v.label}</h2><div class="state">${state}</div>`;
+  grid.appendChild(card);
+  const canvas = card.querySelector("canvas");
+  canvas.style.width = "276px"; canvas.style.height = "330px";
+
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true,
+    antialias: true, preserveDrawingBuffer: true });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.setSize(552, 660, false);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(30, 552 / 660, 0.1, 30);
+  camera.position.set(0, 1.48, 1.28);
+  camera.lookAt(0, 1.40, 0);
+  scene.add(new THREE.AmbientLight(0xffffff, 1.6));
+  const key = new THREE.DirectionalLight(0xd8f4ff, 2.6);
+  key.position.set(1.2, 2.2, 1.8); scene.add(key);
+  const rim = new THREE.DirectionalLight(0x873cff, 1.4);
+  rim.position.set(-1.6, 1.6, -1.2); scene.add(rim);
+
+  const model = skeletonClone(gltf.scene);
+  const dstBones = [];
+  model.traverse(o => { if (o.isBone) dstBones.push(o); });
+  const color = new THREE.Color(state === "idle" ? v.base : profile.color);
+  const baseColor = new THREE.Color(v.base);
+  const mix = baseColor.clone().lerp(color, 0.55);
+
+  const skinned = [];
+  model.traverse(o => { if (o.isSkinnedMesh) skinned.push(o); });
+  skinned.forEach(o => {
+    if (o.isSkinnedMesh) {
+      const m = Array.isArray(o.material) ? o.material[0] : o.material;
+      o.material = new THREE.MeshPhysicalMaterial({
+        map: m.map || null, color: mix.clone().lerp(
+          new THREE.Color(0xffffff), 0.45),
+        transparent: true, opacity: Math.min(0.94, v.opacity + 0.42),
+        roughness: 0.22, metalness: 0.0,
+        emissive: mix, emissiveIntensity: v.emissive * 0.8 * profile.glow,
+        side: THREE.FrontSide, depthWrite: true });
+      const wireMesh = new THREE.SkinnedMesh(o.geometry,
+        new THREE.MeshBasicMaterial({ color: mix, wireframe: true,
+          transparent: true, opacity: v.wire,
+          blending: THREE.AdditiveBlending, depthWrite: false }));
+      wireMesh.skeleton = o.skeleton;
+      wireMesh.bindMode = o.bindMode;
+      wireMesh.bindMatrix.copy(o.bindMatrix);
+      wireMesh.bindMatrixInverse.copy(o.bindMatrixInverse);
+      wireMesh.morphTargetInfluences = o.morphTargetInfluences;
+      wireMesh.morphTargetDictionary = o.morphTargetDictionary;
+      o.parent.add(wireMesh);
+      /* Blendshapes: speaking mein viseme + jaw, done/listening smile. */
+      const dict = o.morphTargetDictionary || {};
+      const set = (name, val) => {
+        if (name in dict) o.morphTargetInfluences[dict[name]] = val;
+      };
+      if (state === "speaking") {
+        set("viseme_aa", 0.65); set("jawOpen", 0.4);
+        set("mouthSmileLeft", 0.2); set("mouthSmileRight", 0.2);
+      } else if (state === "listening") {
+        set("mouthSmileLeft", 0.35); set("mouthSmileRight", 0.35);
+        set("browInnerUp", 0.25);
+      } else if (state === "thinking") {
+        set("browInnerUp", 0.45); set("eyeLookUpLeft", 0.5);
+        set("eyeLookUpRight", 0.5);
+      } else if (state === "approval") {
+        set("browInnerUp", 0.6); set("eyeWideLeft", 0.4);
+        set("eyeWideRight", 0.4);
+      }
+    }
+  });
+  /* Baahein neeche, sar ka jhukao state se. */
+  const bone = name => dstBones.find(b => b.name === name);
+  const armL = bone("LeftArm"), armR = bone("RightArm");
+  
+  
+  const head = bone("Head");
+  /* Sar ka jhukao preview mein band hai: bone local axis ki wajah se
+     sar peeche gir raha tha, asal app mein nap kar lagega. */
+  scene.add(model);
+
+  if (v.rings) {
+    [[0.62, 0.4, 0.4], [0.72, -0.3, -0.3]].forEach(r => {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(r[0], 0.006, 8, 96),
+        new THREE.MeshBasicMaterial({ color: mix, transparent: true,
+          opacity: 0.55, blending: THREE.AdditiveBlending,
+          depthWrite: false }));
+      ring.position.y = 1.32;
+      ring.rotation.set(r[1], r[2], 0);
+      scene.add(ring);
+    });
+  }
+  const pGeo = new THREE.BufferGeometry();
+  const pos = new Float32Array(v.particles * 3);
+  for (let i = 0; i < v.particles; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const rad = 0.45 + Math.random() * 0.65;
+    pos[i * 3] = Math.cos(a) * rad;
+    pos[i * 3 + 1] = 0.75 + Math.random() * 1.25;
+    pos[i * 3 + 2] = Math.sin(a) * rad * 0.7;
+  }
+  pGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  scene.add(new THREE.Points(pGeo, new THREE.PointsMaterial({
+    color: mix, size: 0.012, transparent: true, opacity: 0.7,
+    blending: THREE.AdditiveBlending, depthWrite: false })));
+  /* Projection base */
+  [0.42, 0.58].forEach(r => {
+    const disc = new THREE.Mesh(new THREE.TorusGeometry(r, 0.008, 8, 72),
+      new THREE.MeshBasicMaterial({ color: mix, transparent: true,
+        opacity: 0.6, blending: THREE.AdditiveBlending,
+        depthWrite: false }));
+    disc.rotation.x = Math.PI / 2;
+    disc.position.y = 0.78;
+    scene.add(disc);
+  });
+
+  for (let k = 0; k < 6; k++) renderer.render(scene, camera);
+  renderer.dispose();
+}
+
+for (const key of Object.keys(VARIANTS))
+  for (const state of STATES) makeCard(key, state);
+window.__previewReady = true;
+</script>
+</body>
+</html>
