@@ -23,3 +23,8 @@ screenshots/pc-agent-web-desktop-shot.html
 # Updater signing private key — NEVER commit
 updater-private-key.txt
 *.key
+
+# v0.2.8 bundle: binary model assets-base64 se restore hota hai, preview/screenshot binary repo mein nahi
+src/assets/avatar/*.glb
+preview/models/*.glb
+screenshots/*.png

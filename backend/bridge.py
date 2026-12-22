@@ -402,7 +402,7 @@ def _redact_approval_question(question, fallback=""):
 
 
 def _queue_update(queue_id, status, task_id=None,
-                  approval_question=None):
+                  approval_question=None, approval_round=None):
     body = {"queue_id": queue_id, "status": status}
     if task_id:
         body["task_id"] = task_id
@@ -411,23 +411,90 @@ def _queue_update(queue_id, status, task_id=None,
         # na ho to Worker phone Approve 409 se rok deta hai.
         body["approval_question"] = _redact_approval_question(
             approval_question)
+        if approval_round:
+            # Round identity: purani approval aglay sensitive step
+            # par na lagay (audit 2026-12-22).
+            body["approval_round"] = approval_round
+            body["approval_id"] = approval_round
     return pc_agent._req("POST", "/queue/update", body)
 
 
-def _phone_approval(queue_id):
-    """Return True/False if the phone recorded a decision, else None."""
+def _stopped_ids_from_reply(reply):
+    """Worker GET /queue ki dono shaklein: stopped row, ya
+    stopped_ids/stopped list (hissa B contract)."""
+    ids = set()
+    if not isinstance(reply, dict):
+        return ids
+    for key in ("stopped_ids", "stopped", "stop_ids",
+                "stopped_queue_ids", "expired_queue_ids"):
+        value = reply.get(key)
+        if isinstance(value, (list, tuple, set)):
+            ids.update(str(v) for v in value if v is not None)
+        elif value is not None and not isinstance(value, bool):
+            ids.add(str(value))
+    if reply.get("stopped_id") is not None:
+        ids.add(str(reply["stopped_id"]))
+    for row in reply.get("queue") or []:
+        if isinstance(row, dict) and row.get("status") in (
+                "stopped", "expired") \
+                and row.get("id") is not None:
+            ids.add(str(row["id"]))
+    return ids
+
+
+def _apply_queue_stops(reply):
+    """Phone Stop asal mein chal raha job rokay: matching job ka
+    stop event set karo, approval wait bhi foran khatam."""
+    stopped = _stopped_ids_from_reply(reply)
+    if not stopped:
+        return []
+    hit = []
+    with _jobs_lock:
+        jobs = list(_jobs.values())
+    for job in jobs:
+        if job.get("queue_id") is not None \
+                and str(job["queue_id"]) in stopped \
+                and job.get("status") in (
+                    "queued", "running", "awaiting_approval"):
+            job["_stop_event"].set()
+            job["_approval_value"] = False
+            job["_approval_event"].set()
+            hit.append(job["id"])
+    return hit
+
+
+def _queue_snapshot(queue_id, approval_round=None):
+    """Ek GET /queue se (stopped, phone_approval) dono.
+    approval sirf tab jab round match kare ya Worker round echo
+    hi na karta ho (purana Worker); ghalat round = purani
+    approval, kabhi istemal nahi."""
     try:
-        rows = pc_agent._req("GET", "/queue").get("queue", [])
+        reply = pc_agent._req("GET", "/queue")
     except Exception:
-        return None
-    for row in rows:
-        if str(row.get("id")) == str(queue_id):
-            value = str(row.get("approval") or "").strip().lower()
-            if value == "approved":
-                return True
-            if value == "denied":
-                return False
-    return None
+        return False, None
+    if not isinstance(reply, dict):
+        return False, None
+    stopped = str(queue_id) in _stopped_ids_from_reply(reply)
+    approval = None
+    for row in reply.get("queue") or []:
+        if not isinstance(row, dict) \
+                or str(row.get("id")) != str(queue_id):
+            continue
+        row_round = row.get("approval_round") or row.get("approval_id")
+        if approval_round and row_round is not None \
+                and str(row_round) != str(approval_round):
+            continue
+        value = str(row.get("approval") or "").strip().lower()
+        if value == "approved":
+            approval = True
+        elif value == "denied":
+            approval = False
+    return stopped, approval
+
+
+def _phone_approval(queue_id, approval_round=None):
+    """Return True/False if the phone recorded a decision, else None."""
+    return _queue_snapshot(queue_id, approval_round)[1]
 
 
 def _make_approval_callback(job):
@@ -439,19 +506,43 @@ def _make_approval_callback(job):
         question_text = str(question or "").strip() or (
             "Sensitive step approval chahiye. Asal command: %s"
             % job.get("command", ""))
-        job["approval"] = {"question": question_text}
+        # Approval se pehle wala foreground pin karo: Approve PC
+        # Agent window mein dabega, lekin typing/click asal target
+        # window mein hi jaye (audit 2026-12-22).
+        try:
+            control_overlay.pin_approval_target()
+        except Exception:
+            pass
+        # Har approval round ki apni pehchan: purani approval
+        # aglay sensitive step par kabhi na lagay.
+        job["_approval_seq"] = int(job.get("_approval_seq") or 0) + 1
+        round_id = "%s:%d:%s" % (
+            job.get("uid", job.get("id")), job["_approval_seq"],
+            hashlib.sha256(question_text.encode(
+                "utf-8", "replace")).hexdigest()[:8])
+        job["_approval_round_id"] = round_id
+        job["approval"] = {"question": question_text,
+                           "round": round_id}
         job["status"] = "awaiting_approval"
         _event(job, "approval", question_text)
+        phone_allowed = job["queue_id"] is not None
         if job["queue_id"] is not None:
             try:
                 reply = _queue_update(
                     job["queue_id"], "awaiting_approval",
-                    approval_question=question_text)
+                    approval_question=question_text,
+                    approval_round=round_id)
                 if isinstance(reply, dict) and not reply.get("ok", True):
+                    # Queue update fail: row par purani approval
+                    # pari ho sakti hai, is round mein phone
+                    # approval bilkul qabool nahi (desktop phir
+                    # bhi chalega).
+                    phone_allowed = False
                     _event(job, "step",
                            "Phone approval signal failed: %s"
                            % reply.get("error", "worker ne mana kiya"))
             except Exception as exc:  # phone YES/NO just will not show
+                phone_allowed = False
                 _event(job, "step", "Phone approval signal failed: %s" % exc)
         deadline = time.time() + 600
         while time.time() < deadline:
@@ -461,15 +552,27 @@ def _make_approval_callback(job):
             if job["_approval_event"].wait(0.5):
                 break
             if job["queue_id"] is not None:
-                phone = _phone_approval(job["queue_id"])
-                if phone is not None:
+                stopped, phone = _queue_snapshot(
+                    job["queue_id"], round_id)
+                if stopped:
+                    # Phone Stop approval wait bhi foran rokay.
+                    job["_stop_event"].set()
+                    job["_approval_value"] = False
+                    break
+                if phone_allowed and phone is not None:
                     job["_approval_value"] = phone
                     break
-        approved = job["_approval_value"] is True
+        approved = job["_approval_value"] is True \
+            and not job["_stop_event"].is_set()
         job["approval"] = None
         job["_approval_event"].clear()
         job["_approval_value"] = None
         job["status"] = "running"
+        if not approved:
+            try:
+                control_overlay.clear_approval_target()
+            except Exception:
+                pass
         _event(job, "step", "Approved on screen." if approved
                else "Not approved — step skipped.")
         return approved
@@ -523,7 +626,7 @@ def _friendly_reason(reason):
     return "woh step mukammal nahi ho saka."
 
 
-def _failure_answer(done, failures):
+def _failure_answer(done, failures, summaries=None):
     """Fail par plan wala dawa kabhi na dohao.
 
     Asal ghalti (2026-12-13): plan ka reply pehle se 'hello.py likh diya'
@@ -533,6 +636,8 @@ def _failure_answer(done, failures):
     """
     failed = failures[0] if failures else {}
     parts = []
+    if summaries:
+        parts.extend(summaries)
     if done:
         parts.append("Yaar, " + ", ".join(_step_label(s) for s in done)
                      + " ho gaya.")
@@ -565,11 +670,23 @@ def _translate_shell_command(command):
     return raw
 
 
+def _clip(text, limit=1200):
+    text = str(text or "").strip()
+    if len(text) <= limit:
+        return text
+    return text[:limit].rstrip() + " …(baqi kata hua hai)"
+
+
 def _result_summary(action, result):
-    """Step ke asal natijay ki ek line, taake jawab dawa na ho."""
+    """Step ke asal natijay ki report, taake jawab plan ka dawa na
+    ho (audit 2026-12-22: read_file/find_file/browser/search ka
+    asal natija final jawab tak jata hi nahi tha)."""
     if not isinstance(result, dict) or not result.get("ok"):
         return ""
-    if result.get("summary"):
+    action = str(action or "").strip().lower()
+    if result.get("summary") and action not in (
+            "read_file", "read_document", "find_file", "search_web",
+            "browse_open", "browse_read", "browser_task"):
         return str(result["summary"])
     if action == "pc_health":
         r = result.get("readings") or {}
@@ -585,7 +702,154 @@ def _result_summary(action, result):
     if action == "open_app" and result.get("opened"):
         return "%s khul gaya hai%s." % (
             result["opened"], " (khuli window samne la di)" if result.get("reused") else "")
+    if action in ("read_file", "read_document"):
+        name = os.path.basename(str(result.get("path") or "")) or "file"
+        text = _clip(result.get("text"))
+        if text:
+            return "%s mein ye likha hai:\n%s" % (name, text)
+        return "%s khaali hai ya us mein parhnay ko kuch nahi mila." % name
+    if action == "find_file":
+        files = result.get("files") or []
+        if not files:
+            return "Yaar woh file nahi mili."
+        lines = ["%d file mili:" % len(files)]
+        for f in files[:10]:
+            if isinstance(f, dict):
+                lines.append("- %s" % (f.get("path") or f.get("name")))
+        if len(files) > 10:
+            lines.append("…aur %d mazeed" % (len(files) - 10))
+        return "\n".join(lines)
+    if action == "search_web":
+        text = _clip(result.get("text"))
+        return ("Web search ka asal natija:\n" + text) if text else ""
+    if action in ("browse_open", "browse_read", "browser_task"):
+        title = str(result.get("title") or "").strip()
+        text = _clip(result.get("text"))
+        head = ("Page '%s' parha. " % title) if title else ""
+        return (head + "Asal text:\n" + text).strip() if text else head.strip()
+    if action == "list_running_apps":
+        apps = result.get("apps") or []
+        names = [str(a.get("title") or a.get("process") or "")
+                 for a in apps if isinstance(a, dict)]
+        names = [n for n in names if n]
+        return ("Khuli apps: " + ", ".join(names[:15]) + ".") if names \
+            else "Koi app khuli nazar nahi aayi."
+    if action in ("create_file", "write_file", "write_code",
+                  "edit_file") and result.get("path"):
+        return "%s likh di hai aur disk par verify bhi ho gayi." \
+            % os.path.basename(str(result["path"]))
+    if action == "screenshot" and result.get("path"):
+        note = str(result.get("note") or "").strip()
+        return ("Screenshot le liya hai." + (" " + note if note else ""))
+    if action in ("click_text", "use_existing_app"):
+        clicked = result.get("clicked") or {}
+        if isinstance(clicked, dict) and clicked.get("name"):
+            return "'%s' daba diya hai." % clicked["name"]
+        if result.get("url"):
+            return "%s khol diya hai." % result["url"]
+    if action == "screen_understand" and result.get("summary"):
+        return str(result["summary"])
+    if action == "list_shortcuts":
+        shortcuts = result.get("shortcuts") or {}
+        return ("Shortcuts: " + ", ".join(sorted(shortcuts)[:15]) + ".") \
+            if shortcuts else "Koi shortcut save nahi hai."
+    if result.get("summary"):
+        return str(result["summary"])
     return ""
+
+
+# Brain plan ki jaanch (audit 2026-12-22): JSON parse fail,
+# unknown action, ya khaali steps par dawa wala reply — teeno
+# surat mein pehle job done ban jata tha. Worker hissa B contract
+# bana raha hai; backend defensive hai: invalid/error flag ho,
+# steps kharab hon, ya steps khaali aur reply dawa jaisa ho to
+# done nahi, saaf wajah ke saath fail. Casual chat jawab bina
+# steps ke bilkul chalega.
+_DAWA_RE = re.compile(
+    r"\b(ho gaya|ho gayi|ho gaye|kar diya|kar di|bana diya|bana di|"
+    r"khol diya|khol di|bhej diya|bhej di|likh diya|likh di|"
+    r"delete kar diya|daba diya|chala diya|done|completed|finished|"
+    r"i have|i've|i opened|i created|i sent|i saved|opened|created|"
+    r"sent|saved)\b", re.I)
+
+
+def _validate_plan(plan, worker_reply=None):
+    """Returns (steps, answer, invalid_reason).
+    invalid_reason ho to job done kabhi nahi banta."""
+    if isinstance(worker_reply, dict) \
+            and worker_reply.get("ok") is False:
+        return [], "", (
+            "Yaar brain se kaam ka plan nahi ban saka: %s Is liye "
+            "kaam nahi hua, ho gaya nahi keh raha."
+            % _clip(worker_reply.get("error") or "worker ne mana kiya",
+                    200))
+    for source in (worker_reply, plan):
+        if isinstance(source, dict):
+            for key in ("invalid", "plan_invalid", "invalid_plan",
+                        "parse_error", "plan_error"):
+                if source.get(key):
+                    return [], "", (
+                        "Yaar brain ka plan kharab aaya tha (%s), is "
+                        "liye kaam shuru hi nahi kiya aur ho gaya "
+                        "nahi keh raha. Wohi baat dobara keh do."
+                        % str(source.get(key))[:120]
+                        if not isinstance(source.get(key), bool)
+                        else "Yaar brain ka plan kharab aaya tha, is "
+                             "liye kaam shuru hi nahi kiya aur ho "
+                             "gaya nahi keh raha. Wohi baat dobara "
+                             "keh do.")
+            err = source.get("error")
+            if err and source is plan:
+                return [], "", (
+                    "Yaar brain ka plan nahi ban saka: %s Is liye "
+                    "kaam nahi hua, ho gaya nahi keh raha."
+                    % _clip(err, 200))
+    if not isinstance(plan, dict):
+        return [], "", ("Yaar brain ka plan samajh nahi aaya, is "
+                        "liye kaam shuru nahi kiya. Wohi baat dobara "
+                        "keh do.")
+    steps = plan.get("steps")
+    if steps is None:
+        steps = []
+    if not isinstance(steps, list) or len(steps) > 50:
+        return [], "", ("Yaar brain ke plan ke steps kharab thay, "
+                        "is liye kaam shuru nahi kiya.")
+    reply = plan.get("reply")
+    if reply is None:
+        reply = ""
+    if not isinstance(reply, str):
+        # Structured reply object "[object Object]" ban kar user
+        # tak kabhi na jaye.
+        if not steps:
+            return [], "", ("Yaar brain ka jawab kharab format mein "
+                            "aaya, is liye kaam nahi hua. Dobara "
+                            "keh do.")
+        reply = ""
+    for step in steps:
+        if not isinstance(step, dict):
+            return [], "", ("Yaar brain ke plan mein ek step kharab "
+                            "tha, is liye koi step nahi chalaya.")
+        action = str(step.get("action") or "").strip().lower()
+        if action not in pc_agent.ALLOWED_ACTIONS:
+            return [], "", (
+                "Yaar brain ne ek aisa step bheja jo main nahi "
+                "chala sakta ('%s'), is liye kaam wahin rok diya "
+                "aur ho gaya nahi keh raha. Wohi baat doosray "
+                "tareeqay se keh do." % (action or "khaali"))
+    if not steps:
+        casual = (plan.get("kind") == "chat" or plan.get("chat") is True
+                  or plan.get("needs_steps") is False)
+        if not reply.strip():
+            return [], "", ("Yaar brain se jawab khaali aaya, kaam "
+                            "nahi hua. Wohi baat dobara keh do.")
+        if not casual and _DAWA_RE.search(reply):
+            return [], "", (
+                "Yaar brain ne kaam ho janay ka dawa kiya lekin "
+                "asal mein koi step bheja hi nahi, is liye main "
+                "ho gaya nahi keh sakta. Wohi kaam dobara keh do, "
+                "main asal mein karke dunga.")
+    return steps, reply.strip(), None
+
 
 SCREEN_COMMAND = "__pc_agent_screen__"
 
@@ -635,12 +899,24 @@ def _gui_recovery(step, ask, stop_event, do_step=None):
 
 
 def _queue_stopped(queue_id):
+    """Phone Stop: stopped row ya stopped_ids, dono shaklein.
+    Pehle sirf stopped row dhoondta tha jo Worker deta hi nahi
+    tha, is liye phone Stop asal mein rokta hi nahi tha."""
     try:
-        rows = pc_agent._req("GET", "/queue").get("queue", [])
+        reply = pc_agent._req("GET", "/queue")
     except Exception:
         return False
-    return any(str(r.get("id")) == str(queue_id)
-               and r.get("status") == "stopped" for r in rows or [])
+    return str(queue_id) in _stopped_ids_from_reply(reply)
+
+
+def _screenshot_upload_allowed(job):
+    """Screenshot phone store par sirf tab jaye jab phone se manga
+    gaya ho (phone queue job / screen command). Desktop job ki
+    tasveer khud upload ho jana audit wala raasta tha."""
+    if job.get("command", "").strip() == SCREEN_COMMAND:
+        return True
+    return job.get("queue_id") is not None \
+        or job.get("source") == "remote-phone"
 
 
 def _upload_screenshot_to_phone(path):
@@ -806,8 +1082,11 @@ def _replan_steps(job, verdict, done):
             "state": _awareness_state()}, timeout=90)
     except Exception:
         return []
-    steps = ((reply or {}).get("plan") or {}).get("steps") or []
-    return steps if isinstance(steps, list) and 0 < len(steps) <= 50 else []
+    plan = (reply or {}).get("plan") or {}
+    steps, _answer, invalid = _validate_plan(plan, reply)
+    if invalid or not steps:
+        return []
+    return steps
 
 
 def _click_target_text(step):
@@ -841,8 +1120,26 @@ def _vision_locate_click(job, step, ask):
                 "error": "Screen par '%s' tasveer mein bhi nahi mila."
                          % target}
     label = out.get("label") or target
+    if out.get("label") and target:
+        # Vision ka label target se bilkul alag ho to click nahi:
+        # ghalat cheez dab sakti hai (audit 2026-12-22).
+        label_words = {w for w in re.findall(r"[a-z0-9]+",
+                                             label.lower())
+                       if len(w) > 2}
+        target_words = {w for w in re.findall(r"[a-z0-9]+",
+                                              target.lower())
+                        if len(w) > 2}
+        if label_words and target_words \
+                and not (label_words & target_words):
+            return {"ok": False,
+                    "error": "Screen par '%s' ki jagah '%s' mila, "
+                             "ye wohi cheez nahi lagti, is liye "
+                             "click nahi kiya." % (target, label)}
     if out.get("sensitive") or pc_agent._sensitive_gui_label(label) \
-            or pc_agent._sensitive_gui_label(target):
+            or pc_agent._sensitive_gui_label(target) \
+            or not str(out.get("label") or "").strip():
+        # Bina label wala icon: Send/Confirm jaisa hassas kaam ho
+        # sakta hai, approval ke baghair nahi dabega.
         if not ask("screen par '%s' dabana hai, ye hassas kaam hai"
                    % label):
             return {"ok": False, "stopped_by_owner": True,
@@ -879,6 +1176,12 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
             result = {"ok": False, "error": str(exc)}
         finally:
             job["control"] = False
+            # Approval pin sirf usi step ke liye tha; agla step
+            # purani window par focus na yank kare.
+            try:
+                control_overlay.clear_approval_target()
+            except Exception:
+                pass
         if result.get("stopped") or job["_stop_event"].is_set():
             failures.append({"step": step, "reason": "stopped by Owner"})
             break
@@ -887,7 +1190,8 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
                              "reason": "stopped by Owner at approval"})
             break
         if result.get("ok"):
-            if action == "screenshot" and result.get("path"):
+            if action == "screenshot" and result.get("path") \
+                    and _screenshot_upload_allowed(job):
                 att = _upload_screenshot_to_phone(result["path"])
                 if att:
                     attachments.append(att)
@@ -921,6 +1225,9 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
             if retry.get("ok"):
                 _observe_after_gui(job, step, retry)
                 done.append(step)
+                _summ = _result_summary(action, retry)
+                if _summ:
+                    job.setdefault("_summaries", []).append(_summ)
                 _event(job, "step", "Done (doosray tareeqay se): %s"
                        % action)
                 continue
@@ -949,6 +1256,9 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
                 if vres.get("ok"):
                     _observe_after_gui(job, step, vres)
                     done.append(step)
+                    _summ = _result_summary(action, vres)
+                    if _summ:
+                        job.setdefault("_summaries", []).append(_summ)
                     _event(job, "step",
                            "Done (tasveer dekh kar): %s" % action)
                     continue
@@ -961,6 +1271,37 @@ def _execute_steps(job, steps, ask, done, attachments, task_id):
                          "error_detail": result.get("error_detail", "")})
         break
     return failures
+
+
+def _dost_failure_reason(exc):
+    """Exact wajah dost lehje mein (2026-12-13 raat: generic fail ko
+    model "access nahi hai" bana deta tha). Access ki kami kabhi
+    wajah nahi hai; asal wajah auth/network/provider hai."""
+    raw = str(exc or "")
+    low = raw.lower()
+    if "401" in raw or "unauthorized" in low or "owner token" in low:
+        return ("Yaar kaam is liye shuru nahi hua ke server se pehchan "
+                "nahi mili (owner token ka masla lagta hai). Settings "
+                "mein Worker URL aur owner token check karo, phir wohi "
+                "kaam dobara keh do. Ye access ki kami nahi hai.")
+    if "403" in raw or "forbidden" in low:
+        return ("Yaar server ne command rok diya (403), pehchan ya "
+                "ijazat ka masla hai. App dobara kholo, phir wohi kaam "
+                "dobara keh do. Ye access ki kami nahi hai.")
+    if any(x in low for x in ("urlopen", "timed out", "timeout",
+                              "connection", "network", "dns",
+                              "name resolution", "unreachable")):
+        return ("Yaar internet ya server se rabta nahi ho raha, is "
+                "liye kaam shuru nahi hua. Internet check karke wohi "
+                "kaam dobara keh do. Ye access ki kami nahi hai.")
+    if "429" in raw or "quota" in low or "rate" in low:
+        return ("Yaar server ki had (quota/rate) aa gayi hai, is liye "
+                "kaam abhi shuru nahi hua. Thodi dair baad wohi kaam "
+                "dobara keh do. Ye access ki kami nahi hai.")
+    return ("Yaar ye kaam shuru nahi ho saka, technical masla aaya: "
+            + settings_store.redact_secrets(raw)[:180]
+            + " Dobara koshish karo, phir bhi na ho to mujhe batao. "
+              "Ye access ki kami nahi hai.")
 
 
 def _run_job(job):
@@ -990,6 +1331,7 @@ def _run_job(job):
         _event(job, "step", "Thinking…")
         task_id = None
         attachments = []
+        reply = {}
         try:
             if job["command"].strip() == SCREEN_COMMAND:
                 # Screenshot-on-demand from phone Chat: no Brain round trip.
@@ -1014,10 +1356,17 @@ def _run_job(job):
                      "state": _awareness_state()})
                 task_id = reply.get("task_id"); job["timings"].update(reply.get("timings") or {}); job["timings"]["brain_done_at"] = int(time.time()*1000)
                 job["quota"] = reply.get("quota")
-                plan = reply.get("plan") or {}
-                steps = plan.get("steps") or []
-            if not isinstance(steps, list) or len(steps) > 50:
-                raise RuntimeError("Worker plan had too many steps.")
+                plan = reply.get("plan")
+            # Plan jaanch: invalid/unknown/khaali-steps-dawa ho to
+            # job done nahi, saaf wajah ke saath fail. Casual chat
+            # bina steps ke chalega. Screen command apna plan hai,
+            # woh jaanch se bahar hai.
+            plan_invalid = None
+            if job["command"].strip() == SCREEN_COMMAND:
+                steps = plan["steps"]
+            else:
+                steps, _plan_answer, plan_invalid = _validate_plan(
+                    plan, reply if isinstance(reply, dict) else None)
             # Control overlay/Esc sirf asal mouse/keyboard action par.
             # Chat, sochna, research, app kholna, screenshot: kabhi nahi
             # (user 2026-12-13: "kya kar raha hai" par bhi control liya).
@@ -1033,12 +1382,20 @@ def _run_job(job):
                     lambda: job["_stop_event"].set())
             if job["_stop_event"].is_set():
                 raise _StoppedByOwner()
-            answer = str(plan.get("reply") or "").strip()
+            answer = _plan_answer if job["command"].strip() \
+                != SCREEN_COMMAND else str(
+                    plan.get("reply") or "").strip()
             done, failures = [], []
             ask = _make_approval_callback(job)
-            features.save_checkpoint(job["command"], steps, 0, task_id)
-            failures = _execute_steps(job, steps, ask, done,
-                                      attachments, task_id)
+            if plan_invalid:
+                failures = [{"step": {"action": "plan"},
+                             "reason": plan_invalid}]
+                _event(job, "step", plan_invalid)
+            else:
+                features.save_checkpoint(job["command"], steps, 0,
+                                         task_id)
+                failures = _execute_steps(job, steps, ask, done,
+                                          attachments, task_id)
             # VERIFY LOOP: GUI kaam ke baad shak ho to EK screenshot
             # vision se tasdeeq. Na hua ho to brain asal haalat dekh
             # kar naya plan banaye, zyada se zyada 3 chakkar. Vision
@@ -1093,7 +1450,8 @@ def _run_job(job):
                 outcome = "failed"
                 # Plan ka reply dawa ho sakta hai jo fail ke baad jhoota
                 # hai, is liye fail par jawab asal natijay se banta hai.
-                job["answer"] = _failure_answer(done, failures)
+                job["answer"] = plan_invalid or _failure_answer(
+                    done, failures, job.get("_summaries"))
             else:
                 outcome = "done"
                 if gui_done and not job.get("_verified"):
@@ -1154,9 +1512,7 @@ def _run_job(job):
         except Exception as exc:  # noqa: BLE001 — honest, no traceback to UI
             job["status"] = "failed"
             job["error"] = settings_store.redact_secrets(str(exc))
-            job["answer"] = ("Yaar, ye kaam shuru hi nahi ho saka. "
-                             "Dobara koshish karo, phir bhi na ho to "
-                             "mujhe batao.")
+            job["answer"] = _dost_failure_reason(exc)
             if job["queue_id"] is not None:
                 try:
                     _queue_update(job["queue_id"], "failed", task_id=task_id)
@@ -1171,14 +1527,18 @@ def _run_job(job):
 
 def _check_queue_once():
     reply = pc_agent._req("GET", "/queue")
+    # Phone Stop pehle: chal raha/approval par atka job asal mein
+    # rukay, naya kaam claim karnay se pehle.
+    _apply_queue_stops(reply)
     rows = reply.get("queue", []) if isinstance(reply, dict) else []
     if not isinstance(rows, list):
         return
+    stopped_ids = _stopped_ids_from_reply(reply)
     for row in rows[:100]:
         if not isinstance(row, dict):
             continue
         qid = row.get("id")
-        if row.get("source") != "remote-phone" or row.get("status") != "queued" or qid in _seen_queue_ids:
+        if row.get("source") != "remote-phone" or row.get("status") != "queued" or qid in _seen_queue_ids or str(qid) in stopped_ids:
             continue
         command = str(row.get("command") or "").strip()
         if not command or len(command) > MAX_COMMAND_CHARS:
@@ -1378,15 +1738,33 @@ def _live_ws_loop():
                     continue
                 if event.get("type") in ("queue", "hello"):
                     _queue_wake.set()
+                elif event.get("type") in (
+                        "queue_status", "queue_stop", "stopped") \
+                        and event.get("queue_id") is not None:
+                    # Hub ka stop signal pehle ignore hota tha
+                    # (audit 2026-12-22): chal raha job asal mein
+                    # rukay.
+                    if str(event.get("status") or "stopped") \
+                            == "stopped":
+                        _apply_queue_stops(
+                            {"stopped_ids": [event["queue_id"]]})
+                    _queue_wake.set()
                 elif event.get("type") == "approval" \
                         and isinstance(event.get("approved"), bool) \
                         and event.get("queue_id") is not None:
                     with _jobs_lock:
                         jobs = list(_jobs.values())
                     for job in jobs:
-                        # Only while actually awaiting approval.
+                        # Only while actually awaiting approval,
+                        # aur round match kare to hi (purani
+                        # approval aglay step par na lagay).
+                        event_round = (event.get("approval_round")
+                                       or event.get("approval_id"))
                         if str(job.get("queue_id")) == str(event.get("queue_id")) \
-                                and job.get("status") == "awaiting_approval":
+                                and job.get("status") == "awaiting_approval" \
+                                and (event_round is None
+                                     or str(event_round) == str(
+                                         job.get("_approval_round_id"))):
                             job["_approval_value"] = event["approved"]
                             job["_approval_event"].set()
         except Exception as exc:

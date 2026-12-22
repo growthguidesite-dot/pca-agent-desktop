@@ -435,8 +435,12 @@ mod remote_ui {
     // UI_FILES se match). Fonts bundled rehte hain, indicator.html
     // kabhi remote nahi. Nayi UI file chahiye ho to pehle app release
     // mein ye whitelist barhani hogi.
-    const ALLOWED_FILES: [&str; 5] =
-        ["index.html", "bridge.js", "live-call.js", "perf.js", "fonts.css"];
+    const ALLOWED_FILES: [&str; 14] = [
+        "app.html", "app.css", "app.js", "index.html", "bridge.js",
+        "live-call.js", "perf.js", "avatar-state.js", "avatar3d.js",
+        "avatar-hologram.js", "avatar-holo3d.js", "avatar-lipsync.js",
+        "avatar.css", "particle-human.js",
+    ];
     // tauri.conf.json app.security.csp ka mirror — dono aik saath
     // badlo. Tauri CSP sirf bundled (tauri://) assets par lagata hai,
     // is liye pcui responses par ye header khud lagana lazmi hai,
@@ -446,7 +450,7 @@ mod remote_ui {
     // ka origin kahin nahi. Windows par custom protocol
     // http://pcui.localhost ban jata hai, is liye woh origin bhi hai;
     // document ka apna origin 'self' se bhi cover hota hai.
-    const CSP: &str = "default-src 'self' pcui: http://pcui.localhost; script-src 'self' pcui: http://pcui.localhost 'unsafe-inline'; style-src 'self' pcui: http://pcui.localhost 'unsafe-inline'; font-src 'self' pcui: http://pcui.localhost; img-src 'self' pcui: http://pcui.localhost data:; connect-src http://127.0.0.1:* wss://generativelanguage.googleapis.com";
+    const CSP: &str = "default-src 'self' pcui: http://pcui.localhost; script-src 'self' pcui: http://pcui.localhost 'unsafe-inline'; style-src 'self' pcui: http://pcui.localhost 'unsafe-inline'; font-src 'self' pcui: http://pcui.localhost; img-src 'self' pcui: http://pcui.localhost data: blob:; connect-src 'self' pcui: http://pcui.localhost http://127.0.0.1:* wss://generativelanguage.googleapis.com";
     const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
     const MAX_SIG_BYTES: u64 = 8 * 1024;
     const MAX_BUNDLE_BYTES: u64 = 5 * 1024 * 1024;
@@ -466,17 +470,17 @@ mod remote_ui {
     // map karta hai; navigate bhi usi surat mein karna parta hai.
     fn ui_url() -> &'static str {
         if cfg!(windows) {
-            "http://pcui.localhost/index.html"
+            "http://pcui.localhost/app.html"
         } else {
-            "pcui://localhost/index.html"
+            "pcui://localhost/app.html"
         }
     }
 
     fn bundled_url() -> &'static str {
         if cfg!(windows) {
-            "http://tauri.localhost/index.html"
+            "http://tauri.localhost/app.html"
         } else {
-            "tauri://localhost/index.html"
+            "tauri://localhost/app.html"
         }
     }
 
@@ -596,8 +600,8 @@ mod remote_ui {
             .get("files")
             .and_then(|f| f.as_object())
             .ok_or("manifest.files missing")?;
-        if !files.contains_key("index.html") {
-            return Err("manifest mein index.html nahi".into());
+        if !files.contains_key("app.html") {
+            return Err("manifest mein app.html nahi".into());
         }
         for name in files.keys() {
             if !ALLOWED_FILES.contains(&name.as_str()) {
@@ -883,6 +887,8 @@ mod remote_ui {
             "text/javascript; charset=utf-8"
         } else if path.ends_with(".css") {
             "text/css; charset=utf-8"
+        } else if path.ends_with(".glb") {
+            "model/gltf-binary"
         } else if path.ends_with(".ttf") {
             "font/ttf"
         } else {
@@ -940,7 +946,7 @@ mod remote_ui {
     ) -> tauri::http::Response<Cow<'static, [u8]>> {
         let raw_path = request.uri().path().to_string();
         let trimmed = raw_path.trim_start_matches('/');
-        let path = if trimmed.is_empty() { "index.html" } else { trimmed };
+        let path = if trimmed.is_empty() { "app.html" } else { trimmed };
         if path.contains('%') || path.contains('\\') || path.contains("..") {
             return response(404, "text/plain; charset=utf-8", b"not found".to_vec());
         }
@@ -950,7 +956,11 @@ mod remote_ui {
                     return response(200, mime_for(path), bytes);
                 }
             }
-        } else if !is_font_path(path) {
+        } else if !is_font_path(path)
+            && !path.starts_with("vendor/")
+            && !path.starts_with("assets/avatar/")
+            && path != "fonts.css"
+        {
             return response(404, "text/plain; charset=utf-8", b"not found".to_vec());
         }
         // Bundled fallback (fonts hamesha yahin se).

@@ -1,6 +1,6 @@
 [package]
 name = "pc-agent-web-desktop"
-version = "0.2.7"
+version = "0.2.8"
 description = "PC Agent desktop shell (Tauri v2, system WebView2 on Windows)"
 authors = ["Abdul Qudoos"]
 edition = "2021"

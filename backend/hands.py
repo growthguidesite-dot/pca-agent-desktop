@@ -14,11 +14,56 @@ import re
 import platform
 import subprocess
 import sys
+import threading
 import time
 
 import control_overlay
 
 IS_WINDOWS = platform.system() == "Windows"
+
+
+def ensure_dpi_awareness(_ctypes=None, _is_windows=None):
+    """DPI awareness set karo taake 125/150% scaling par UIA rect,
+    screenshot aur cursor coordinates ek hi scale par hon (audit
+    2026-12-22: ye kahin set hi nahi tha).
+
+    Windows par per-monitor-v2 pehle, phir shcore per-monitor, phir
+    purana SetProcessDPIAware. Linux par khamosh no-op (None).
+    Returns mode string ya None. Process mein ek hi dafa asar karta
+    hai; dobara call par Windows mana kar sakta hai, woh bhi theek
+    hai kyunke pehli call lag chuki hoti hai."""
+    is_windows = IS_WINDOWS if _is_windows is None else _is_windows
+    if not is_windows:
+        return None
+    try:
+        ctypes_mod = _ctypes
+        if ctypes_mod is None:
+            import ctypes as ctypes_mod
+        user32 = ctypes_mod.windll.user32
+        setter = getattr(user32, "SetProcessDpiAwarenessContext", None)
+        if setter is not None:
+            # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+            if setter(-4):
+                return "per-monitor-v2"
+        try:
+            shcore = ctypes_mod.windll.shcore
+            # PROCESS_PER_MONITOR_DPI_AWARE = 2; S_OK/E_ACCESSDENIED
+            # (pehle se set) dono qabool hain.
+            if shcore.SetProcessDpiAwareness(2) in (0, -2147024891):
+                return "per-monitor"
+        except Exception:
+            pass
+        legacy = getattr(user32, "SetProcessDPIAware", None)
+        if legacy is not None and legacy():
+            return "system"
+    except Exception:
+        pass
+    return None
+
+
+# Backend process shuru hotay hi DPI awareness: baad mein set karna
+# aksar asar nahi karta, is liye import par hi (sirf Windows).
+DPI_AWARENESS_MODE = ensure_dpi_awareness()
 
 # Child processes ko agent ke secrets kabhi inherit na hon (audit
 # Phase 0): bridge token mil jaye to koi bhi local process /api drive
@@ -85,6 +130,148 @@ def foreground_window(_windows=None):
     return next((w for w in windows if w.get("foreground")), None)
 
 
+# Elevated (admin) window par SendInput UIPI se khamoshi se ruk
+# jata hai lekin purana code ok:True de deta tha (audit
+# 2026-12-22). UAC (consent.exe) aur lock screen (LogonUI.exe)
+# par bhi input nahi jata. Pehle pehchano, saaf wajah ke saath
+# fail karo, jhoota ok kabhi nahi.
+_UAC_PROCESSES = {"consent.exe", "consent"}
+_LOCK_PROCESSES = {"logonui.exe", "logonui"}
+
+
+def input_block_reason(process, window_level, own_level):
+    """Pure faisla: is window mein input jayega ya nahi.
+    window_level/own_level Windows integrity RID hain
+    (medium 0x2000, high/admin 0x3000, system 0x4000)."""
+    proc = str(process or "").strip().lower()
+    if proc in _UAC_PROCESSES:
+        return ("Yaar screen par UAC (admin ijazat) wala prompt hai, "
+                "wahan mera input Windows nahi janay deta. Woh prompt "
+                "tum khud Yes/No karke hatao, phir main aage badhta "
+                "hoon.")
+    if proc in _LOCK_PROCESSES:
+        return ("Yaar PC lock screen par hai, wahan mera input nahi "
+                "ja sakta. PC unlock karke phir kaho.")
+    if window_level is not None and own_level is not None \
+            and window_level > own_level:
+        return ("Yaar samne wali window admin (elevated) chal rahi "
+                "hai, Windows mera mouse/keyboard input wahan nahi "
+                "janay dega (UIPI). Us window ko aam tareeqay se "
+                "kholo ya woh hissa tum khud kar lo, main ho gaya "
+                "nahi keh sakta.")
+    return None
+
+
+def _process_integrity_level(pid):
+    """Process ki integrity RID, ya None jab parh na sakay.
+    Token khul hi na sakay to aksar wajah elevated hona hai;
+    caller usay elevated maan kar saaf fail karta hai."""
+    if not IS_WINDOWS or not pid:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.windll.kernel32
+        advapi32 = ctypes.windll.advapi32
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        TOKEN_QUERY = 0x0008
+        TOKEN_INTEGRITY_LEVEL = 25
+        handle = kernel32.OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return None
+        try:
+            token = wintypes.HANDLE()
+            if not advapi32.OpenProcessToken(handle, TOKEN_QUERY,
+                                             ctypes.byref(token)):
+                return "denied"
+            try:
+                needed = wintypes.DWORD(0)
+                advapi32.GetTokenInformation(
+                    token, TOKEN_INTEGRITY_LEVEL, None, 0,
+                    ctypes.byref(needed))
+                if not needed.value:
+                    return None
+                buf = ctypes.create_string_buffer(needed.value)
+                if not advapi32.GetTokenInformation(
+                        token, TOKEN_INTEGRITY_LEVEL, buf,
+                        needed.value, ctypes.byref(needed)):
+                    return None
+                # TOKEN_MANDATORY_LABEL: pehla pointer SID ka hai;
+                # SID ke aakhir mein subauthority count, phir RIDs.
+                sid_ptr = ctypes.cast(
+                    buf, ctypes.POINTER(ctypes.c_void_p))[0]
+                sub_count = ctypes.cast(
+                    sid_ptr + 1, ctypes.POINTER(ctypes.c_ubyte))[0]
+                rid = ctypes.cast(
+                    sid_ptr + 8 + 4 * (sub_count - 1),
+                    ctypes.POINTER(ctypes.c_uint32))[0]
+                return int(rid)
+            finally:
+                kernel32.CloseHandle(token)
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return None
+
+
+_own_integrity_cache = [None]
+
+
+def _own_integrity_level():
+    if _own_integrity_cache[0] is None:
+        level = _process_integrity_level(os.getpid())
+        _own_integrity_cache[0] = level if isinstance(level, int) \
+            else 0x2000
+    return _own_integrity_cache[0]
+
+
+def _window_block_reason(handle):
+    """Is window mein input block hoga to saaf wajah, warna None.
+    Windows ke ilawa hamesha None (tests/Linux par no-op)."""
+    if not IS_WINDOWS or not handle:
+        return None
+    try:
+        import win32gui
+        _tid, pid = win32gui.GetWindowThreadProcessId(int(handle))
+        process = ""
+        try:
+            import psutil
+            process = psutil.Process(pid).name()
+        except Exception:
+            pass
+        level = _process_integrity_level(pid)
+        if level == "denied":
+            # Token hi nahi khula: elevated honay ka mazboot ishara.
+            level = _own_integrity_level() + 0x1000
+        return input_block_reason(process, level,
+                                  _own_integrity_level())
+    except Exception:
+        return None
+
+
+def _foreground_block_reason():
+    """Samne wali window elevated/UAC/lock hai to wajah, warna None."""
+    if not IS_WINDOWS:
+        return None
+    fg = foreground_window()
+    if not fg:
+        # Foreground parh hi na sakay: UAC/lock secure desktop par
+        # aksar yehi hota hai, lekin pakka saboot nahi; input
+        # verify wala raasta (control_overlay) isay sambhalta hai.
+        return None
+    return _window_block_reason(fg.get("handle"))
+
+
+def _check_input_allowed(handle=None):
+    """Input se pehle elevated/UAC/lock jaanch; block ho to saaf
+    wajah ke saath RuntimeError (ok:True ka jhoot kabhi nahi)."""
+    reason = _window_block_reason(handle) if handle \
+        else _foreground_block_reason()
+    if reason:
+        raise RuntimeError(reason)
+
+
 def label_matches(requested, label):
     """Label matching exact ya word-boundary phrase par.
 
@@ -117,6 +304,70 @@ def find_label_match(items, text):
     if not bounded:
         return None
     return min(bounded, key=lambda i: len(str(i.get("name", ""))))
+
+
+def item_usable(item):
+    """Element asal mein click ke qabil hai? Hidden/offscreen aur
+    rect 0,0 walay element skip (audit 2026-12-22: hidden element
+    ka center 0,0 hota tha aur click failsafe corner par ja sakta
+    tha). Rect maloom hi na ho (purani list) to item rakho."""
+    if not isinstance(item, dict):
+        return False
+    if item.get("offscreen"):
+        return False
+    if item.get("visible") is False:
+        return False
+    try:
+        left, top = int(item["left"]), int(item["top"])
+        right, bottom = int(item["right"]), int(item["bottom"])
+    except Exception:
+        return True
+    return right > left and bottom > top
+
+
+def select_label_match(items, text, foreground_handle=None):
+    """click_text ka asal target: pehle foreground window mein
+    dhoondo, phir baqi windows mein (audit 2026-12-22: pehle poori
+    desktop par pehla match click hota tha, background window ka
+    Send/OK pehle dab sakta tha). Hidden/offscreen item kabhi
+    target nahi banta."""
+    usable = [i for i in items or [] if item_usable(i)]
+    if foreground_handle is not None:
+        mine = [i for i in usable
+                if i.get("window_handle") == foreground_handle]
+        match = find_label_match(mine, text)
+        if match is not None:
+            return match
+        rest = [i for i in usable
+                if i.get("window_handle") != foreground_handle]
+        return find_label_match(rest, text)
+    return find_label_match(usable, text)
+
+
+def _filter_ui_items(items, foreground_handle=None, cap=2000,
+                     per_window_cap=250):
+    """UI list saaf aur tartib mein: foreground window ke items
+    pehle, hidden/offscreen/rect-0 bahar, cap per-window samajh
+    ke saath (audit 2026-12-22: 500 cap arbitrary kaat deta tha,
+    Chrome/VS Code mein asal target cap se bahar reh jata tha).
+    Returns (items, truncated)."""
+    usable = [i for i in items or [] if item_usable(i)]
+    if foreground_handle is not None:
+        usable.sort(key=lambda i: 0 if i.get("window_handle")
+                    == foreground_handle else 1)
+    out = []
+    per_window = {}
+    truncated = False
+    for item in usable:
+        handle = item.get("window_handle")
+        limit = cap if handle == foreground_handle else min(
+            per_window_cap, cap)
+        if len(out) >= cap or per_window.get(handle, 0) >= limit:
+            truncated = True
+            continue
+        per_window[handle] = per_window.get(handle, 0) + 1
+        out.append(item)
+    return out, truncated
 
 
 # Executable/script files: likhna persistence ka raasta hai, is liye
@@ -201,8 +452,9 @@ def move_mouse(x, y):
 def click(x=None, y=None):
     if not IS_WINDOWS:
         _need_windows("click")
+    _check_input_allowed()
     import pyautogui
-    with control_overlay.agent_input():
+    with control_overlay.agent_input(kind="mouse"):
         if x is not None and y is not None:
             _glide_to(pyautogui, x, y)
         pyautogui.click()
@@ -215,10 +467,11 @@ def type_text(text, stop_event=None):
     Ruk jaye to aadha typed saaf batao, poora dawa nahi."""
     if not IS_WINDOWS:
         _need_windows("type_text")
+    _check_input_allowed()
     import pyautogui
     text = str(text)
     typed = 0
-    with control_overlay.agent_input():
+    with control_overlay.agent_input(kind="keyboard"):
         for i in range(0, len(text), 100):
             if stop_event is not None and stop_event.is_set():
                 return {"ok": False, "stopped": True,
@@ -563,24 +816,53 @@ def open_vscode_folder(spec, _popen=None, _home=None, _exe=None):
             "reused_window": True}
 
 
-def read_ui_list():
-    """Primary eyes: list every button/box/label on screen with name+position.
-    Uses pywinauto's Desktop. Returns a plain list of dicts."""
-    if not IS_WINDOWS:
-        _need_windows("read_ui_list")
-    from pywinauto import Desktop
+UI_LIST_TIMEOUT_S = 8.0
+UI_LIST_CAP = 2000
+
+
+def _collect_ui_items(desktop):
+    """pywinauto Desktop se saaray visible elements. Hung app par
+    ye atak sakta hai, is liye caller isay timeout walay thread
+    mein chalata hai."""
+    # UIA/COM is thread mein: apartment initialize karna lazmi hai
+    # warna pywinauto thread mein fail ho sakta hai.
+    try:
+        import ctypes
+        ctypes.windll.ole32.CoInitializeEx(None, 2)
+    except Exception:
+        pass
     items = []
-    for window in Desktop(backend="uia").windows():
+    for window in desktop.windows():
         try:
+            window_title = window.window_text()
+            window_handle = int(window.handle)
+            window_pid = int(window.process_id())
             for el in window.descendants():
                 try:
                     rect = el.rectangle()
+                    visible = True
+                    offscreen = False
+                    try:
+                        visible = bool(el.is_visible())
+                    except Exception:
+                        pass
+                    try:
+                        offscreen = bool(el.is_offscreen())
+                    except Exception:
+                        try:
+                            offscreen = bool(
+                                el.element_info.element
+                                .CurrentIsOffscreen)
+                        except Exception:
+                            pass
                     items.append({
-                        "window": window.window_text(),
-                        "window_handle": int(window.handle),
-                        "process_id": int(window.process_id()),
+                        "window": window_title,
+                        "window_handle": window_handle,
+                        "process_id": window_pid,
                         "name": el.window_text(),
                         "type": el.element_info.control_type,
+                        "visible": visible,
+                        "offscreen": offscreen,
                         "x": (rect.left + rect.right) // 2,
                         "y": (rect.top + rect.bottom) // 2,
                         # Bounds: coordinate click ka approval gate
@@ -596,20 +878,93 @@ def read_ui_list():
                     continue
         except Exception:
             continue
-    return {"ok": True, "count": len(items), "items": items[:500]}
+    return items
 
 
-def screenshot(path):
-    """Screenshot ONLY when the Brain asks for one. Saved to the given path."""
+def read_ui_list(_desktop=None, _timeout=None,
+                 _foreground_handle=None):
+    """Primary eyes: screen ke button/box/label naam+position ke
+    saath. Foreground window ke items pehle, hidden/offscreen
+    bahar, cap per-window samajh ke saath, aur timeout lazmi:
+    hung app par UIA atak jaye to job/lock/overlay sab atkay
+    rehte thay aur Stop bhi be-asar tha (audit 2026-12-22).
+    Timeout par saaf ok=False, jhooti khaali list nahi."""
+    if _desktop is None and not IS_WINDOWS:
+        _need_windows("read_ui_list")
+    ensure_dpi_awareness()
+    timeout = UI_LIST_TIMEOUT_S if _timeout is None else _timeout
+    if _desktop is None:
+        from pywinauto import Desktop
+        _desktop = Desktop(backend="uia")
+    box = {}
+
+    def _work():
+        try:
+            box["items"] = _collect_ui_items(_desktop)
+        except Exception as exc:  # noqa: BLE001
+            box["error"] = exc
+
+    thread = threading.Thread(target=_work, daemon=True,
+                              name="pc-agent-ui-list")
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        return {"ok": False, "count": 0, "items": [],
+                "error": "Yaar screen parhnay mein bohat waqt lag "
+                         "gaya (koi app atki hui lagti hai), is liye "
+                         "screen list nahi mili. Thodi dair baad "
+                         "dobara kaho."}
+    if "error" in box:
+        return {"ok": False, "count": 0, "items": [],
+                "error": "Yaar screen list nahi parh saka: %s"
+                         % type(box["error"]).__name__}
+    fg_handle = _foreground_handle
+    if fg_handle is None:
+        fg = foreground_window()
+        fg_handle = fg.get("handle") if fg else None
+    items, truncated = _filter_ui_items(box.get("items") or [],
+                                        fg_handle, cap=UI_LIST_CAP)
+    return {"ok": True, "count": len(items), "items": items,
+            "truncated": truncated,
+            "foreground_handle": fg_handle}
+
+
+def screenshot(path, _grab=None):
+    """Screenshot ONLY when the Brain asks for one. Saved to the
+    given path. Multi-monitor par saari screens ek tasveer mein
+    (PIL ImageGrab all_screens); woh na chale to sirf primary
+    monitor aur natijay mein saaf note (audit 2026-12-22: pehle
+    doosra monitor khamoshi se ghayab hota tha)."""
     if not IS_WINDOWS:
         _need_windows("screenshot")
     target = _guarded_path(path)
     if not target.lower().endswith(".png"):
         raise ValueError("screenshot path must end in .png")
+    ensure_dpi_awareness()
+    grab = _grab
+    if grab is None:
+        try:
+            from PIL import ImageGrab
+            grab = ImageGrab.grab
+        except Exception:
+            grab = None
+    if grab is not None:
+        try:
+            with control_overlay.hidden_for_capture():
+                shot = grab(all_screens=True)
+            shot.save(target)
+            return {"ok": True, "path": target, "all_screens": True,
+                    "size": list(getattr(shot, "size", ()) or ())}
+        except Exception:
+            pass  # neeche primary-monitor fallback, note ke saath
     import pyautogui
-    shot = pyautogui.screenshot()
+    with control_overlay.hidden_for_capture():
+        shot = pyautogui.screenshot()
     shot.save(target)
-    return {"ok": True, "path": target}
+    return {"ok": True, "path": target, "all_screens": False,
+            "size": list(getattr(shot, "size", ()) or ()),
+            "note": "Ye screenshot sirf primary monitor ka hai, "
+                    "doosri screen is mein nahi hai."}
 
 
 _SENSITIVE_PARTS = (
@@ -770,8 +1125,9 @@ def delete_file(path):
 def scroll(amount, x=None, y=None):
     if not IS_WINDOWS:
         _need_windows("scroll")
+    _check_input_allowed()
     import pyautogui
-    with control_overlay.agent_input():
+    with control_overlay.agent_input(kind="mouse"):
         if x is not None and y is not None:
             _glide_to(pyautogui, x, y)
         pyautogui.scroll(int(amount))
@@ -780,8 +1136,9 @@ def scroll(amount, x=None, y=None):
 def right_click(x=None, y=None):
     if not IS_WINDOWS:
         _need_windows("right_click")
+    _check_input_allowed()
     import pyautogui
-    with control_overlay.agent_input():
+    with control_overlay.agent_input(kind="mouse"):
         if x is not None and y is not None:
             _glide_to(pyautogui, x, y)
         pyautogui.rightClick()
@@ -790,8 +1147,9 @@ def right_click(x=None, y=None):
 def double_click(x=None, y=None):
     if not IS_WINDOWS:
         _need_windows("double_click")
+    _check_input_allowed()
     import pyautogui
-    with control_overlay.agent_input():
+    with control_overlay.agent_input(kind="mouse"):
         if x is not None and y is not None:
             _glide_to(pyautogui, x, y)
         pyautogui.doubleClick()
@@ -815,9 +1173,10 @@ def _hotkey_parts(keys):
 def hotkey(keys):
     if not IS_WINDOWS:
         _need_windows("hotkey")
+    _check_input_allowed()
     import pyautogui
     parts = _hotkey_parts(keys)
-    with control_overlay.agent_input():
+    with control_overlay.agent_input(kind="keyboard"):
         pyautogui.hotkey(*parts)
     return {"ok": True, "hotkey": "+".join(parts)}
 
@@ -832,8 +1191,9 @@ def read_file(path, max_chars=8000):
 def clipboard_paste():
     if not IS_WINDOWS:
         _need_windows("clipboard_paste")
+    _check_input_allowed()
     import pyautogui
-    with control_overlay.agent_input():
+    with control_overlay.agent_input(kind="keyboard"):
         pyautogui.hotkey("ctrl", "v")
     return {"ok": True}
 
@@ -913,6 +1273,12 @@ def use_existing_app(spec, _windows=None, _focus=None, _hotkey=None,
                 "error": f"'{app}' khuli hai lekin Windows ne usay samne "
                          "nahi aanay diya, is liye control nahi liya. "
                          "Us window par ek click karke phir kaho."}
+    if op not in ("focus", "read_ui"):
+        # Elevated window mein input UIPI se rukega; ok ka jhoot
+        # nahi, pehle hi saaf wajah (audit 2026-12-22).
+        block = _window_block_reason(found["handle"])
+        if block:
+            return {"ok": False, "reused": True, "error": block}
 
     def _still_mine():
         """Har input se pehle dobara check: wohi window samne hai?
@@ -971,11 +1337,13 @@ def use_existing_app(spec, _windows=None, _focus=None, _hotkey=None,
                 raise ValueError("Click ke liye item ka naam chahiye.")
             items = (_read_ui or read_ui_list)().get("items", [])
             mine = [i for i in items
-                    if i.get("window_handle") == found["handle"]]
+                    if i.get("window_handle") == found["handle"]
+                    and item_usable(i)]
             # Exact / word-boundary match hi chalega, substring kabhi
             # nahi: "Sen" maangne par "Send" nahi dabega aur "Send"
             # dhoondte hue "Send feedback" exact "Send" se pehle
-            # nahi aayega (find_label_match).
+            # nahi aayega (find_label_match). Hidden/offscreen
+            # element target nahi banta.
             match = find_label_match(mine, text)
             if not match:
                 return {"ok": False, "reused": True,

@@ -7,6 +7,7 @@
 <link rel="icon" href="data:," />
 <title>PC Agent — Redesign Preview</title>
 <link rel="stylesheet" href="fonts.css" />
+<link rel="stylesheet" href="avatar.css" />
 <style>
   /* ============================================================
      PC AGENT DESIGN SYSTEM — Stage 2 (Premium Futuristic)
@@ -1547,7 +1548,12 @@
 
           <div class="calloverlay" id="callOverlay" role="dialog" aria-label="Live call">
             <div class="callident">PC Agent · Dost AI</div>
-            <div class="callorb" id="callOrb"></div>
+            <div class="avatar-stage" id="avatarStage" data-avatar-state="idle" data-avatar-mode="fallback" data-avatar-quality="balanced">
+              <canvas class="avatar-canvas" id="avatarCanvas" width="480" height="480" hidden></canvas>
+              <div class="callorb" id="callOrb"></div>
+              <div class="avatar-state-label">Ready</div>
+              <div class="avatar-fallback-note">3D avatar model abhi nahi laga — ye fallback orb hai, asal 3D nahi. Model lagne par yehi stage avatar dikhayegi.</div>
+            </div>
             <div class="callwave" id="callWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
             <div class="callstatus" id="callStatus">Call start dabao, dost se baat karo</div>
             <div class="calldiag" id="callDiag" role="status" aria-live="polite"></div>
@@ -1899,7 +1905,7 @@
         <p class="sub">Tumhara dost AI — baat bhi karta hai, PC par kaam bhi, approval hamesha tumhari.</p>
         <div class="insgrid">
           <section class="ds-card inscard"><h3>Version</h3>
-            <div class="big">0.2.7</div>
+            <div class="big">0.2.8</div>
             <p id="aboutUpd">Update ki haalat Settings mein dikhti hai.</p>
             <button class="btn btn-ghost" id="btnAboutUpdate" type="button">Update settings</button></section>
           <section class="ds-card inscard"><h3>Technology</h3>
@@ -2081,6 +2087,15 @@
   })();
 </script>
 <script src="perf.js"></script>
+<script src="avatar-state.js"></script>
+<script type="importmap">
+{"imports":{
+  "three":"./vendor/three.module.min.js",
+  "three/addons/":"./vendor/addons/",
+  "@pixiv/three-vrm":"./vendor/three-vrm.module.min.js"
+}}
+</script>
+<script type="module" src="avatar3d.js"></script>
 <script src="bridge.js"></script>
 <script src="live-call.js"></script>
 </body>

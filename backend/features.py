@@ -43,16 +43,32 @@ def screen_understand(items=None, query=""):
             "fields": fields[:50], "errors": errors[:20], "matches": matches[:20],
             "summary": f"{len(items)} screen items, {len(buttons)} buttons, {len(fields)} fields, {len(errors)} possible errors."}
 
-def click_text(text, _items=None, _click=None):
+def click_text(text, _items=None, _click=None, _foreground_handle=None):
     import hands
     items = _items
     if items is None:
-        items = hands.read_ui_list().get("items", [])
+        listing = hands.read_ui_list()
+        if not listing.get("ok"):
+            return {"ok": False,
+                    "error": listing.get("error")
+                    or "Screen list nahi mili, click nahi hua."}
+        items = listing.get("items", [])
+        if _foreground_handle is None:
+            _foreground_handle = listing.get("foreground_handle")
+    if _foreground_handle is None:
+        fg = hands.foreground_window()
+        _foreground_handle = fg.get("handle") if fg else None
     # Exact / word-boundary match hi chalega, substring kabhi nahi:
     # "Sen" maangne par "Send" wala button nahi dabega (audit
     # Phase 0 — partial label sensitive gate se bhi bach jata tha).
-    item = hands.find_label_match(items, text)
+    # Pehle foreground window, phir baqi: background window ka
+    # Send/OK pehle nahi dabega (audit 2026-12-22). Hidden/
+    # offscreen/rect-0 element target nahi banta.
+    item = hands.select_label_match(items, text, _foreground_handle)
     if not item: return {"ok": False, "error": f"Screen par '{text}' naam ka item nahi mila, is liye click nahi hua."}
+    block = hands._window_block_reason(item.get("window_handle"))
+    if block:
+        return {"ok": False, "error": block, "clicked": None}
     return (_click or hands.click)(item["x"], item["y"]) | {"clicked": item}
 
 # 2 resume ---------------------------------------------------------------

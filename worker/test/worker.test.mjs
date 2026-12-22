@@ -1,7 +1,7 @@
 // Worker tests with an in-memory fake D1. Run: node --test worker/test/
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { RemoteHub } from "../src/index.js";
+import worker, { RemoteHub, cleanReply } from "../src/index.js";
 import { createHash } from "node:crypto";
 
 function fakeDb() {
@@ -59,7 +59,19 @@ function fakeDb() {
         if (sql.includes("FROM agent_diary")) return { results: [...tables.diary].sort((a,b)=>b.day.localeCompare(a.day)).slice(0, args[0] || 7) };
         if (sql.includes("FROM agent_goals")) return { results: [...tables.goals].reverse() };
         if (sql.includes("FROM agent_knowledge")) return { results: [...tables.knowledge].reverse() };
-        if (sql.includes("FROM queue")) return { results: [...tables.queue].reverse() };
+        if (sql.includes("FROM queue")) {
+          let rows = [...tables.queue];
+          const inList = sql.match(/status IN \(([^)]+)\)/);
+          if (inList) {
+            const wanted = [...inList[1].matchAll(/'([a-z_]+)'/g)].map(m => m[1]);
+            const orStopped = /OR \(status IN \('stopped','expired'\)/.test(sql);
+            rows = rows.filter(r => wanted.includes(r.status) ||
+              (orStopped && ["stopped", "expired"].includes(r.status) &&
+               String(r.created_at || "") >= String(args[0] || "")));
+          }
+          rows.sort((a, b) => /ORDER BY id ASC/.test(sql) ? a.id - b.id : b.id - a.id);
+          return { results: rows };
+        }
         if (sql.includes("FROM tasks")) return { results: [...tables.tasks].reverse() };
         if (sql.includes("FROM push_subscriptions")) return { results: tables.pushSubs.filter(r => r.enabled === 1) };
         if (sql.includes("FROM episodes")) return { results: tables.episodes.slice().reverse() };
@@ -101,15 +113,36 @@ function fakeDb() {
         if (sql.includes("UPDATE queue SET approval")) {
           const r = tables.queue.find(x => x.id === args[1] && x.status === "awaiting_approval" && x.approval === null);
           if (!r) return { meta: { changes: 0 } };
-          r.approval = args[0]; return { meta: { changes: 1 } };
+          r.approval = args[0];
+          if (sql.includes("status='running'")) r.status = "running";
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE queue SET task_id")) {
+          const r = tables.queue.find(x => x.id === args[1] && (x.task_id == null || x.task_id === args[0]));
+          if (!r) return { meta: { changes: 0 } };
+          r.task_id = args[0]; return { meta: { changes: 1 } };
+        }
+        if (sql.includes("status='expired'") && sql.includes("created_at <")) {
+          let n = 0;
+          for (const r of tables.queue) {
+            if (r.status === "queued" && String(r.created_at || "") < String(args[0])) {
+              r.status = "expired"; r.approval = null; n++;
+            }
+          }
+          return { meta: { changes: n } };
         }
         if (sql.includes("UPDATE queue SET status='running'")) {
-          const r = tables.queue.find(x => x.id === args[0] && x.status === "queued");
+          const qid = args[args.length - 1];
+          const r = tables.queue.find(x => x.id === qid && x.status === "queued");
           if (!r) return { meta: { changes: 0 } };
-          r.status = "running"; return { meta: { changes: 1 } };
+          r.status = "running";
+          if (sql.includes("task_id=?")) r.task_id = args[0];
+          return { meta: { changes: 1 } };
         }
-        if (sql.includes("approval=NULL")) {
-          const r = tables.queue.find(x => x.id === args[args.length - 1]);
+        if (sql.includes("approval_question=?")) {
+          const r = tables.queue.find(x => x.id === args[args.length - 1] &&
+            (!sql.includes("status IN ('queued','running','awaiting_approval')") ||
+             ["queued", "running", "awaiting_approval"].includes(x.status)));
           if (r) {
             r.status = args[0]; r.approval = null;
             if (sql.includes("approval_question=?")) {
@@ -185,9 +218,18 @@ function fakeDb() {
         }
         if (sql.includes("UPDATE queue SET status")) {
           const r = tables.queue.find(x => x.id === args[args.length - 1]);
+          if (!r) return { meta: { changes: 0 } };
+          if (sql.includes("status IN ('queued','running','awaiting_approval')") &&
+              !["queued", "running", "awaiting_approval"].includes(r.status))
+            return { meta: { changes: 0 } };
+          if (sql.includes("status NOT IN ('stopped','expired')") &&
+              ["stopped", "expired"].includes(r.status))
+            return { meta: { changes: 0 } };
           const lit = sql.match(/status='(\w+)'/);
-          if (r) r.status = lit ? lit[1] : args[0];
-          return { meta: { changes: r ? 1 : 0 } };
+          r.status = lit ? lit[1] : args[0];
+          if (sql.includes("approval=NULL")) r.approval = null;
+          if (sql.includes("task_id=?")) r.task_id = args[1];
+          return { meta: { changes: 1 } };
         }
         if (sql.includes("INSERT INTO facts")) {
           const hasSource = sql.includes("source");
@@ -544,10 +586,13 @@ test("brain: dost Roman Urdu prompt, fake abilities dropped, auto-memory with se
       method: "POST", headers: owner,
       body: JSON.stringify({ prompt: "Chrome kholo, aur haan mujhe adrak wali chai pasand hai" }),
     }), e);
-    assert.equal(r.status, 200);
+    assert.equal(r.status, 502, "unknown action wala plan invalid, done nahi");
     const body = await r.json();
-    // Fake abilities never reach the desktop; no approval for them.
-    assert.deepEqual(body.plan.steps.map(s => s.action), ["open_app"]);
+    // Fake abilities never reach the desktop; plan invalid hai, koi
+    // step nahi chalta aur approval bhi nahi mangi jati.
+    assert.equal(body.plan.valid, false);
+    assert.deepEqual(body.plan.steps, []);
+    assert.match(body.plan.invalid_reason, /send/);
     assert.equal(body.needs_approval, false);
     assert.ok(!("remember" in body.plan), "remember stays server-side");
     // Prompt: dost, Roman Urdu, no English-only, no wishes taqreer.
@@ -951,7 +996,7 @@ test("mobile call: Gemini Live primary, pc_command tool, purani pipeline fallbac
   assert.ok(script.includes("Pairing ka masla hai yaar"), "mobile pairing fail: dost wajah, raw English nahi");
   assert.ok(script.includes("liveToolChain"), "mobile: tool calls ek ke baad ek, queue race nahi");
   assert.ok(script.includes("toolResponse"), "tool result wapas Live ko, ho gaya result ke baghair nahi");
-  assert.ok(script.includes("poll(true)"), "tool reply dobara TTS se nahi bolta, Live khud bolta hai");
+  assert.ok(script.includes("poll(true,myQueueId)"), "tool reply dobara TTS se nahi bolta, Live khud bolta hai, aur poll apnay job ka hai");
   assert.ok(script.includes("HALKA DOSTANA ROAST"), "mobile Live mein wohi dost lehja + halka roast");
   assert.ok(script.includes("purani call chala raha hoon"), "Live na jude to fallback, wajah diag mein saaf");
   assert.ok(script.includes("stopLiveCall()"), "call band/chat par Live + mic band");
@@ -2756,4 +2801,308 @@ test("canonical idempotency: /command duplicate key brain dobara nahi chalata, /
     assert.equal(agentRow.kind, "call", "call-tool wali baat call kind ki hai");
     assert.equal(agentRow.canonical_id, key + ":agent");
   } finally { globalThis.fetch = realFetch; }
+});
+
+test("no-access guard: model ka jhoota access-inkaar code se badalta hai", () => {
+  const out = cleanReply("Yaar maine koshish ki lekin mere paas koi access nahi hai. VS Code nahi khul saka.");
+  assert.ok(!/access nahi hai/.test(out), out);
+  assert.ok(/access mere paas hai/.test(out), out);
+  assert.ok(/VS Code nahi khul saka/.test(out), "asal natija mehfooz: " + out);
+  const en = cleanReply("I don't have access to your PC.");
+  assert.ok(!/don't have access/.test(en), en);
+  // Extra feature ki asal kami mehfooz rehti hai.
+  const extra = cleanReply("Yaar live screen streaming ka access abhi nahi hai, woh alag feature hai.");
+  assert.ok(/live screen/.test(extra) && /nahi hai/.test(extra), extra);
+  // Aam dost jawab nahi chhedta.
+  assert.equal(cleanReply("Theek hai yaar, kar raha hoon."), "Theek hai yaar, kar raha hoon.");
+});
+
+// ---- 2026-12-22 audit hissa B regression tests ----
+function mockBrain(content) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({
+    choices: [{ message: { content: typeof content === "function" ? content() : content } }],
+  });
+  return () => { globalThis.fetch = realFetch; };
+}
+async function brainCommand(e, command, extra = {}) {
+  const r = await worker.fetch(req("/command", {
+    method: "POST", headers: owner,
+    body: JSON.stringify({ command, source: "laptop", ...extra }),
+  }), e);
+  return { status: r.status, body: await r.json() };
+}
+
+test("audit B brain: fence/extra text se JSON nikalta hai, parse fail jhoota done nahi", async () => {
+  const e = env();
+  let restore = mockBrain("Ye raha plan yaar:\n```json\n" +
+    JSON.stringify({ steps: [{ action: "open_app", detail: "Calculator" }],
+      reply: "Yaar Calculator khol raha hoon." }) + "\n```\nBas yehi hai.");
+  try {
+    const ok = await brainCommand(e, "calculator kholo");
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.plan.valid, true);
+    assert.deepEqual(ok.body.plan.steps.map(s => s.action), ["open_app"]);
+  } finally { restore(); }
+  restore = mockBrain("Plan ye hai: " + JSON.stringify({
+    steps: [{ action: "open_app", detail: "Notepad" }],
+    reply: "Yaar Notepad khol raha hoon." }) + " umeed hai chalega");
+  try {
+    const ok = await brainCommand(e, "Notepad kholo");
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.plan.steps[0].detail, "Notepad");
+  } finally { restore(); }
+  restore = mockBrain("Calculator khol diya yaar, ho gaya!");
+  try {
+    const bad = await brainCommand(e, "calculator kholo");
+    assert.equal(bad.status, 502, "invalid plan HTTP error signal de, backend done na banaye");
+    assert.equal(bad.body.ok, false);
+    assert.equal(bad.body.error_code, "brain_plan_invalid");
+    assert.equal(bad.body.plan.valid, false);
+    assert.equal(bad.body.plan.invalid, true);
+    assert.deepEqual(bad.body.plan.steps, []);
+    assert.match(bad.body.plan.reply, /nahi ho saka|plan samajh nahi/);
+    assert.ok(!/khol diya/.test(bad.body.plan.reply), "dawa reply mein nahi: " + bad.body.plan.reply);
+    const task = e._db.tables.tasks.find(t => t.id === bad.body.task_id);
+    assert.equal(task.status, "failed", "task row failed, running/done nahi");
+    assert.ok(e._db.tables.conversation.some(m => m.role === "agent" &&
+      /nahi ho saka/.test(m.text)), "wajah conversation mein bhi gayi, khamoshi nahi");
+  } finally { restore(); }
+});
+
+test("audit B brain: unknown action aur khaali steps wala dawa invalid, casual jawab valid", async () => {
+  const e = env();
+  let restore = mockBrain(JSON.stringify({
+    steps: [{ action: "send", detail: "message bhej do" },
+            { action: "open_app", detail: "Calculator" }],
+    reply: "Yaar Calculator khol raha hoon." }));
+  try {
+    const bad = await brainCommand(e, "calculator kholo aur message bhejo");
+    assert.equal(bad.status, 502, JSON.stringify(bad.body));
+    assert.equal(bad.body.plan.valid, false);
+    assert.deepEqual(bad.body.plan.steps, [], "unknown action khamoshi se drop karke baqi nahi chalta");
+    assert.match(bad.body.plan.invalid_reason + bad.body.plan.reply, /send/);
+  } finally { restore(); }
+  restore = mockBrain(JSON.stringify({ steps: [],
+    reply: "Calculator khol diya yaar, ho gaya!" }));
+  try {
+    const bad = await brainCommand(e, "calculator kholo");
+    assert.equal(bad.status, 502, "khaali steps + dawa done nahi ban sakta");
+    assert.equal(bad.body.plan.valid, false);
+  } finally { restore(); }
+  restore = mockBrain(JSON.stringify({ steps: [],
+    reply: "Screen dikha di hai yaar, ho gaya!" }));
+  try {
+    const bad = await brainCommand(e, "screen dikhao");
+    assert.equal(bad.status, 502, "screen dikhao par khaali steps wala dawa invalid");
+  } finally { restore(); }
+  // Casual/sawal ka khaali steps wala asal jawab tootna nahi chahiye.
+  restore = mockBrain(JSON.stringify({ steps: [],
+    reply: "Yaar VS Code code likhne wala editor hai, folder aur file wahan khultay hain." }));
+  try {
+    const ok = await brainCommand(e, "VS Code kya hai?");
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.plan.valid, true);
+    assert.deepEqual(ok.body.plan.steps, []);
+  } finally { restore(); }
+  // Task par imandaar clarification bhi valid hai, dawa nahi hai.
+  restore = mockBrain(JSON.stringify({ steps: [],
+    reply: "Yaar konsi file delete karun, naam bata do? Naam ke baghair delete nahi karunga." }));
+  try {
+    const ok = await brainCommand(e, "file delete karo");
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.plan.valid, true);
+  } finally { restore(); }
+});
+
+test("audit B brain: structured detail object [object Object] nahi banta", async () => {
+  const e = env();
+  const restore = mockBrain(JSON.stringify({
+    steps: [{ action: "open_app", detail: { name: "Calculator", url: "https://www.youtube.com" } },
+            { action: "create_file", detail: { path: "Documents/testing/hello.py", content: "print(1)\n" } }],
+    reply: "Yaar Calculator aur file dono ka plan bana liya hai." }));
+  try {
+    const ok = await brainCommand(e, "calculator kholo aur hello.py banao");
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.ok(!JSON.stringify(ok.body.plan).includes("[object Object]"));
+    assert.equal(JSON.parse(ok.body.plan.steps[0].detail).name, "Calculator");
+    assert.equal(JSON.parse(ok.body.plan.steps[1].detail).path, "Documents/testing/hello.py");
+  } finally { restore(); }
+});
+
+test("audit B queue: phone Stop GET /queue mein backend ko milta hai", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const cmd = await (await worker.fetch(req("/remote/command", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: pair.code, command: "Chrome kholo" }),
+  }), e)).json();
+  assert.ok(cmd.expires_at, "queue command ki expiry waqt ke saath milti hai");
+  await worker.fetch(req("/queue/update", { method: "POST", headers: owner,
+    body: JSON.stringify({ queue_id: cmd.queue_id, status: "running" }) }), e);
+  e._db.tables.queue.push({ id: 9991, command: "purana done", source: "remote-phone",
+    status: "done", created_at: new Date().toISOString(), task_id: "old", approval: "approved" });
+  const stop = await worker.fetch(req("/remote/stop", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: pair.code, queue_id: cmd.queue_id }),
+  }), e);
+  assert.equal(stop.status, 200);
+  const q = await (await worker.fetch(req("/queue", { headers: owner }), e)).json();
+  const row = q.queue.find(r => r.id === cmd.queue_id);
+  assert.ok(row, "stopped row GET /queue mein hai, backend _queue_stopped dekh sakta hai");
+  assert.equal(row.status, "stopped");
+  assert.equal(row.approval, null, "stopped row purani approval dobara nahi deti");
+  assert.ok(q.stopped_queue_ids.includes(cmd.queue_id), "stopped_queue_ids field bhi hai");
+  assert.ok(!q.queue.some(r => r.id === 9991), "done purani row queue mein nahi aati");
+});
+
+test("audit B status: purana natija naye kaam par nahi, task_id shuru mein exact", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  e._db.tables.tasks.push({ id: "task-purana", command: "Chrome kholo", source: "remote-phone",
+    status: "done", created_at: new Date(Date.now() - 3600e3).toISOString(),
+    finished_at: new Date().toISOString(), approval: null,
+    report: JSON.stringify({ reply: "Purana ho gaya tha", steps_done: [], failures: [] }) });
+  const cmd = await (await worker.fetch(req("/remote/command", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: pair.code, command: "Chrome kholo" }),
+  }), e)).json();
+  let st = await (await worker.fetch(req("/remote/status?queue_id=" + cmd.queue_id,
+    { headers: { "X-Remote-Code": pair.code } }), e)).json();
+  assert.equal(st.task, null, "command-text match se purana task nahi uthaya");
+  assert.equal(st.task_id, null);
+  const restore = mockBrain(JSON.stringify({
+    steps: [{ action: "open_app", detail: "Chrome" }], reply: "Yaar Chrome khol raha hoon." }));
+  try {
+    const res = await brainCommand(e, "Chrome kholo",
+      { source: "remote-phone", queue_id: cmd.queue_id });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const row = e._db.tables.queue.find(r => r.id === cmd.queue_id);
+    assert.equal(row.task_id, res.body.task_id, "queue row par task_id shuru mein exact lag gaya");
+    st = await (await worker.fetch(req("/remote/status?queue_id=" + cmd.queue_id,
+      { headers: { "X-Remote-Code": pair.code } }), e)).json();
+    assert.equal(st.task.id, res.body.task_id);
+    assert.equal(st.task_id, res.body.task_id);
+  } finally { restore(); }
+});
+
+test("audit B approval: approve par running, purani approval aglay step par nahi", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const phone = { "Content-Type": "application/json" };
+  const cmd = await (await worker.fetch(req("/remote/command", {
+    method: "POST", headers: phone,
+    body: JSON.stringify({ code: pair.code, command: "do file delete karo" }),
+  }), e)).json();
+  const awaiting = (q) => worker.fetch(req("/queue/update", { method: "POST", headers: owner,
+    body: JSON.stringify({ queue_id: cmd.queue_id, status: "awaiting_approval", approval_question: q }) }), e)
+    .then(r => r.json());
+  const decide = (approval_id, approved = true) => worker.fetch(req("/remote/approve", {
+    method: "POST", headers: phone,
+    body: JSON.stringify({ code: pair.code, queue_id: cmd.queue_id, approval_id, approved }) }), e);
+  const round1 = await awaiting("delete_file: pehli.txt delete karun?");
+  const ok1 = await decide(round1.approval_id);
+  assert.equal(ok1.status, 200);
+  assert.equal((await ok1.json()).status, "running", "approve jawab mein running");
+  let row = e._db.tables.queue.find(r => r.id === cmd.queue_id);
+  assert.equal(row.status, "running", "queue awaiting mein phansi nahi rehti");
+  assert.equal(row.approval, "approved", "backend _phone_approval ko faisla milta hai");
+  let st = await (await worker.fetch(req("/remote/status?queue_id=" + cmd.queue_id,
+    { headers: { "X-Remote-Code": pair.code } }), e)).json();
+  assert.equal(st.needs_approval, false, "sheet har poll par dobara nahi khulti");
+  const round2 = await awaiting("delete_file: doosri.txt delete karun?");
+  assert.notEqual(round2.approval_id, round1.approval_id);
+  row = e._db.tables.queue.find(r => r.id === cmd.queue_id);
+  assert.equal(row.approval, null, "naya round purana faisla saaf karta hai");
+  assert.equal((await decide(round1.approval_id)).status, 409, "purani approval aglay step par nahi lagti");
+  assert.equal((await decide(round2.approval_id)).status, 200);
+  st = await (await worker.fetch(req("/remote/status?queue_id=" + cmd.queue_id,
+    { headers: { "X-Remote-Code": pair.code } }), e)).json();
+  assert.equal(st.needs_approval, false);
+});
+
+test("audit B queue expiry: ghanton purana offline hukam expire, wajah ke saath", async () => {
+  const e = env();
+  const pair = await (await worker.fetch(req("/remote/pair", { method: "POST", headers: owner, body: "{}" }), e)).json();
+  const sessionId = e._db.tables.sessions[0].id;
+  const oldAt = new Date(Date.now() - 3 * 3600e3).toISOString();
+  e._db.tables.queue.push({ id: 9101, command: "purana hukam chalao", source: "remote-phone",
+    status: "queued", created_at: oldAt, session_id: sessionId, task_id: null,
+    approval: null, approval_question: null, approval_id: null });
+  e._db.tables.queue.push({ id: 9102, command: "taaza hukam", source: "remote-phone",
+    status: "queued", created_at: new Date().toISOString(), session_id: sessionId,
+    task_id: null, approval: null, approval_question: null, approval_id: null });
+  const q = await (await worker.fetch(req("/queue", { headers: owner }), e)).json();
+  const old = q.queue.find(r => r.id === 9101);
+  assert.ok(old, "expired row backend ko dikhti hai taake woh na chalaye");
+  assert.equal(old.status, "expired");
+  assert.match(old.expiry_reason || "", /expire|purana/);
+  assert.ok(q.expired_queue_ids.includes(9101));
+  assert.equal(q.queue.find(r => r.id === 9102).status, "queued", "taaza hukam zinda hai");
+  assert.equal(e._db.tables.queue.find(r => r.id === 9101).status, "expired");
+  const claim = await (await worker.fetch(req("/queue/update", { method: "POST", headers: owner,
+    body: JSON.stringify({ queue_id: 9101, status: "running" }) }), e)).json();
+  assert.equal(claim.claimed, false, "expired hukam claim nahi hota");
+  assert.equal(claim.status, "expired");
+  const st = await (await worker.fetch(req("/remote/status?queue_id=9101",
+    { headers: { "X-Remote-Code": pair.code } }), e)).json();
+  assert.equal(st.queue.status, "expired");
+  assert.equal(st.expired, true);
+  assert.match(st.expiry_reason || "", /expire|purana/);
+});
+
+test("audit B mobile nudge: aam task shaklein, noun sawal par nahi, access baat par haan", async () => {
+  const e = env();
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  const start = script.indexOf("/*NUDGE_START*/");
+  const end = script.indexOf("/*NUDGE_END*/");
+  assert.ok(start >= 0 && end > start, "nudge pure hissa test ke liye alag hai");
+  const pure = new Function(script.slice(start, end) +
+    ";return {liveTaskLike, liveShouldNudge, makeToolIdGate};")();
+  for (const t of ["screen dikhao", "Gmail check karo", "open Chrome", "delete kar do",
+                   "ye kr do", "haan kar do", "PC ki maloomat batao", "volume kam karo",
+                   "screenshot lo", "اسکرین دکھاؤ", "کروم کھولو", "یہ حذف کر دو"]) {
+    assert.equal(pure.liveTaskLike(t), true, "task pehchana: " + t);
+  }
+  for (const t of ["VS Code kya hai?", "YouTube kya hai?", "folder kya hota hai?",
+                   "salam kya haal hai", "aaj mood kaisa hai", "وی ایس کوڈ کیا ہے؟",
+                   "open kya hota hai?", "delete kya hota hai?"]) {
+    assert.equal(pure.liveTaskLike(t), false, "noun sawal par nudge nahi: " + t);
+  }
+  assert.equal(pure.liveShouldNudge("Chrome please", "mere paas system access nahi hai", false), true,
+    "agent access nahi bole aur user baat task thi to nudge");
+  assert.equal(pure.liveShouldNudge("VS Code kya hai?", "mere paas access nahi hai", false), false);
+  assert.equal(pure.liveShouldNudge("salam yaar", "mere paas access nahi hai", false), false);
+  assert.equal(pure.liveShouldNudge("screen dikhao", "theek hai yaar", true), false,
+    "tool call ho chuka ho to nudge nahi");
+  assert.equal(pure.liveShouldNudge("screen dikhao", "theek hai yaar", false), true);
+  assert.ok(script.includes("maybeNudgeLiveToolCall(_u,_a)"),
+    "agent ki baat bhi nudge ko milti hai");
+  // Duplicate fc.id gate: wohi id ek dafa, naya id legit repeat.
+  const gate = pure.makeToolIdGate(50);
+  let runs = 0;
+  const first = gate.run("fc-1", async () => { runs++; return "natija"; });
+  const dup = gate.run("fc-1", async () => { runs++; return "doosra"; });
+  assert.equal(first.first, true);
+  assert.equal(dup.first, false);
+  assert.equal(await dup.promise, "natija", "duplicate par pehla natija");
+  assert.equal(runs, 1, "duplicate fc.id dobara nahi chalta");
+  const legit = gate.run("fc-2", async () => { runs++; return "phir"; });
+  assert.equal(legit.first, true);
+  assert.equal(await legit.promise, "phir");
+});
+
+test("audit B mobile race: call poll aur chat command apna apna job track karte hain", async () => {
+  const e = env();
+  const html = await (await worker.fetch(req("/remote"), e)).text();
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script), "remote script parse hota hai");
+  assert.ok(script.includes("async function poll(silent,targetQueueId)"),
+    "poll global queueId par nahi, diye gaye job par chalta hai");
+  assert.ok(script.includes("poll(true,myQueueId)"), "call poll apna queue id rakhta hai");
+  assert.ok(script.includes("chatQueueId=myQueueId"), "chat apna queue id rakhta hai");
+  assert.ok(script.includes("callQueueId=myQueueId"), "call apna queue id rakhta hai");
+  assert.ok(!script.includes("if(await poll(true))break"),
+    "call loop global poll par nahi atka");
 });

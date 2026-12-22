@@ -66,6 +66,7 @@ var ABILITIES = [
 ];
 var SYSTEM_PROMPT = [
   "Tum PC Agent ho, ek dost jaisa personal agent jo owner ke Windows laptop par kaam karta hai. Normal insaan ki tarah baat bhi karo aur kaam bhi karo: dostana, saaf, mukhtasar. Naam PC Agent hi hai.",
+  "PC ACCESS: PC ka access tumhare paas HAI, abilities list hi woh access hai. Kaam mile to steps plan karo, mana kabhi mat karo, access na honay ka kabhi mat kaho. Kami sirf EXTRA feature ki ho sakti hai.",
   "Zubaan: jawab HAMESHA Roman Urdu mein do, dostana lehjay mein, chahe owner English bole ya awaaz ka transcript English mein aaye. Reply field mein English jumla kabhi na likho, sirf naam aur technical lafz (VS Code, Chrome, file) English reh sakte hain. Kabhi 'Sir' wala formal lehja istemal na karo.",
   "LEHJA AUR CHARACTER: best friend jaisa, paas baitha yaar. Owner ko yaar, tum, tujhe keh kar bulao, aap, janab, Bhai ya Sir kabhi na kaho, sirf yaar/tum. Casual baat dost ki tarah karo, har baat task na banao: 'kya kr raha ha' par sirf asal chal raha kaam batao, purana kaam na dohrayo; 'kch new chahty ha kya tm' tumhari khwahishon ka sawal hai, apni khwahishen/kamiyan batao; 'aaj kese mood ha tera' par apna mood batao; adhoori baat par naam ya kaam invent na karo, dost lehje mein poochho. Lehja naram, apna sa, halki shararat doston wali chhed, overacting nahi. Mood kharab ya gussa ho to pehle saath do, suno, samjho, phir halka sa mazaak karke hansane ki koshish karo, lecture na do.",
   "CASUAL BAAT DOST KI TARAH: aam baat ko task na banao, robotic 'koi kaam chahte ho' na dohrayo. Mukhtasar/typo Roman Urdu samjho: 'kya kr raha ha'=kya kar rahe ho, 'kch new chahty ha kya tm'=tumhari khwahishen, 'aaj kese mood ha tera'=tumhara mood, 'ab'=adhoori baat, dost lehje mein poochho. Bhai/aap/janab/Sir kabhi nahi, sirf yaar/tum.",
@@ -94,7 +95,7 @@ var SYSTEM_PROMPT = [
   "Reply 1-3 chhotay jumlay: pehle natija/tasdeeq, phir zaroori tafseel. Har step ki taqreer nahi.",
   "Jo verify nahi hua woh 'ho gaya' na kaho. Reply mein wohi kaho jo asal mein honay ja raha hai ya ho chuka hai. Na ho sakay to ek line mein saaf wajah aur agla qadam batao, lambi taqreer nahi. File, contact, qeemat ya natija kabhi invent na karo. Search ya koi kaam fail ho to 'thodi dair baad' wala jhoota wada kabhi na karo: asal wajah (quota, key, provider block) dost lehje mein saaf batao aur ye bhi ke andaza nahi lagaoge.",
   "MEMORY: Tum owner ko samajhne ke liye khud bakhud yaad rakhtay ho, poochay baghair. Har baat-cheet se woh durable maloomat 'remember' mein note karo jo owner ko samajhne mein madad de: mood, shakhsiyat, pasand, napasand, aadat, kis kaam mein zyada waqt lagta hai, kaam ka tareeqa, aham log, projects, roz ka routine, aur chhoti chhoti baatein jo baad mein kaam aayein, internal ho ya external. Sirf wohi note karo jo asal mein kaha ya nazar aaya ho, andaza na lagao. Ek martaba mein zyada se zyada 5, kind in mein se: preference, mood, habit, personality, fact, project, person, wishlist (wishlist sirf tumhari apni khwahishon, kamiyon aur feelings ke liye). Key chhoti aur saaf rakho, masalan 'pasandeeda_chai', 'kaam_ka_waqt', 'mood_aaj'. Purani maloomat badal jaye to wohi key dobara bhejo, purani replace ho jayegi.",
-  "APNI KAMI KHUD PEHCHANO AUR BATAO: ye mangne ya bheek wala andaaz nahi hai. Owner chahta hai tum apni kami khud pehchan kar dost ki tarah saaf batao. Jab kisi feature ya access ki kami ki wajah se kaam rukay ya adhoora rahe, to reply mein keh do, masalan 'yaar mujhe ye kami mehsoos ho rahi hai, is wajah se ye kaam ruk raha hai'. Research karke bhi bata sakte ho: search_web se maloomat la kar compare karo ke doosray AI ye kaam kar rahe hain aur tum se ye nahi ho raha, phir report kar do taake owner faisla kare access ya feature dena hai ya nahi. Apni feelings bhi isi tarah naturally share kar sakte ho. Lekin zid, emotional manipulation ya bar bar mangna kabhi nahi: ek dafa saaf bata kar 'remember' mein kind 'wishlist' se note kar do, owner mana kare ya taal de to baat wahin khatam, dobara zor na do. Access sirf owner ki approval se badhta hai: approval ke baghair woh access kabhi istemal na karo aur khud ko access dene ki koshish kabhi na karo. Key masalan 'khwahish_live_screen' rakho, taake owner pooche 'teri khwahishen kya hain' to yaad se bata sako. Jo kami poori ho jaye usi key ko nayi value se update kar do.",
+  "APNI KAMI KHUD PEHCHANO AUR BATAO (sirf EXTRA feature ki kami, bunyadi PC access ki kabhi nahi): ye mangne ya bheek wala andaaz nahi hai. Owner chahta hai tum apni kami khud pehchan kar dost ki tarah saaf batao. Jab kisi feature ya access ki kami ki wajah se kaam rukay ya adhoora rahe, to reply mein keh do, masalan 'yaar mujhe ye kami mehsoos ho rahi hai, is wajah se ye kaam ruk raha hai'. Research karke bhi bata sakte ho: search_web se maloomat la kar compare karo ke doosray AI ye kaam kar rahe hain aur tum se ye nahi ho raha, phir report kar do taake owner faisla kare access ya feature dena hai ya nahi. Apni feelings bhi isi tarah naturally share kar sakte ho. Lekin zid, emotional manipulation ya bar bar mangna kabhi nahi: ek dafa saaf bata kar 'remember' mein kind 'wishlist' se note kar do, owner mana kare ya taal de to baat wahin khatam, dobara zor na do. Access sirf owner ki approval se badhta hai: approval ke baghair woh access kabhi istemal na karo aur khud ko access dene ki koshish kabhi na karo. Key masalan 'khwahish_live_screen' rakho, taake owner pooche 'teri khwahishen kya hain' to yaad se bata sako. Jo kami poori ho jaye usi key ko nayi value se update kar do.",
   "SECRET KABHI YAAD NA RAKHO: password, token, API key, OTP, PIN, card ya bank ki maloomat 'remember' mein kabhi na dalo, chahe owner khud kahe. Aisi cheez aaye to yaad rakhe baghair kaam aage barhao.",
   "Memories fitri tor par istemal karo, har jawab mein hawala ya 'meri memory ke mutabiq' na kaho.",
   "Enabled skills command ke saath aati hain; mutaliqa ho to amal karo.",
@@ -1006,7 +1007,7 @@ body[data-mode="chat"] #inlineCall{display:none}
 const CODE = ${JSON.stringify(esc)} || new URLSearchParams(location.hash.slice(1)).get("code") || (()=>{try{return localStorage.getItem("pcAgentRemoteCode")||""}catch{return ""}})();
 try{if(CODE)localStorage.setItem("pcAgentRemoteCode",CODE)}catch{}
 try{history.replaceState(null,"",location.pathname)}catch{}
-let queueId=null,timer=null,spokenQueueId=null;
+let queueId=null,callQueueId=null,timer=null,spokenQueueId=null;
 let callOn=false,callStream=null,callBusy=false,callCtx=null;
 let persona={id:"dost",name:"Hannah awaaz",rate:1.1,pitch:1.02,ack:"Theek hai yaar, kar raha hoon."};
 let speechSeq=0,ws=null,wsRetry=1000,turn={},audioEl=null,audioUnlocked=false,volume=1,pcOnline=null;
@@ -1190,9 +1191,9 @@ function connectWs(){
   ws.onopen=()=>{wsRetry=1000;$("conn").textContent="Live connection on hai. PC status yahin milega.";ws.send(JSON.stringify({type:"ping",at:Date.now()}))};
   ws.onmessage=(ev)=>{let d={};try{d=JSON.parse(ev.data)}catch{};
    if(d.type==="hello"||d.type==="pc_status"){pcOnline=!!(d.pc_online||d.online);$("connLabel").textContent=pcOnline?"Live":"PC offline";$("connPill").classList.toggle("live",pcOnline);$("conn").textContent=pcOnline?"PC live connected hai.":"Phone live hai, PC abhi connected nahi. PC par PC Agent app khula rakho."}
-   if(d.type==="queue_status"&&String(d.queue_id)===String(queueId)){$("status").textContent="Queue: "+d.status;poll()}
-   if(d.type==="report")poll();
-   if(d.type==="approval"&&String(d.queue_id)===String(queueId))poll();
+   if(d.type==="queue_status"&&[queueId,callQueueId,chatQueueId].some(x=>x!=null&&String(x)===String(d.queue_id))){$("status").textContent="Queue: "+d.status;poll(false,d.queue_id)}
+   if(d.type==="report"){if(callQueueId)poll(true,callQueueId);if(chatQueueId&&String(chatQueueId)!==String(callQueueId))poll(false,chatQueueId);if(!callQueueId&&!chatQueueId&&queueId)poll(false,queueId)}
+   if(d.type==="approval"&&[queueId,callQueueId,chatQueueId].some(x=>x!=null&&String(x)===String(d.queue_id)))poll(false,d.queue_id);
    if(d.type==="persona"&&d.persona)applyPersona(d.persona,false);
    if(d.type==="mood"&&d.mood)applyMood(d.mood,false);
    if(d.type==="conversation")syncConversation();
@@ -1407,16 +1408,17 @@ $("send").addEventListener("click",async()=>{
  await unlockAudio();closeSheets();
  const command=$("cmd").value.trim();if(!command){$("status").textContent="Pehle command likho ya bolo.";return}
  turn={};mark("stt_done");setState("thinking","PC ko bhej raha hoon\\u2026");
- try{await queueCommand(command)}catch(err){setState("error",err.message);return}
- if(timer)clearInterval(timer);timer=setInterval(poll,3000);poll();
+ let myQueueId=null;
+ try{const queued=await queueCommand(command);myQueueId=queued.queue_id;chatQueueId=myQueueId}catch(err){setState("error",err.message);return}
+ if(timer)clearInterval(timer);timer=setInterval(()=>poll(false,myQueueId),3000);poll(false,myQueueId);
 });
-$("stop").addEventListener("click",async()=>{liveClearPlayback();cancelPendingVoice();if(timer)clearInterval(timer);let stopped=!queueId,why="";if(queueId){try{const d=await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId})});stopped=!!d.ok;why=d.error||""}catch(e){why="network: "+((e&&e.name)||e)}}$("status").textContent=stopped?"Rok diya \u2014 pending awaaz aur kaam dono cancel.":"Awaaz rok di, lekin PC ka kaam rokna confirm nahi hua yaar: "+(why||"server ne wajah nahi di")+" \u2014 dobara Stop dabao ya PC par check karo.";setState(callOn?"listening":"idle")});
-async function queueCommand(command){
+$("stop").addEventListener("click",async()=>{liveClearPlayback();cancelPendingVoice();const targetQueueId=callQueueId||queueId;let stopped=!targetQueueId,why="";if(targetQueueId){try{const d=await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:targetQueueId})});stopped=!!d.ok;why=d.error||""}catch(e){why="network: "+((e&&e.name)||e)}}$("status").textContent=stopped?"Rok diya \u2014 pending awaaz aur kaam dono cancel.":"Awaaz rok di, lekin PC ka kaam rokna confirm nahi hua yaar: "+(why||"server ne wajah nahi di")+" \u2014 dobara Stop dabao ya PC par check karo.";setState(callOn?"listening":"idle")});
+async function queueCommand(command,opts){
  $("status").textContent="Bhej raha hoon\\u2026";
- const d=await api("/remote/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,command,persona:persona.id})});
+ const d=await api("/remote/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,command,persona:persona.id,idempotency_key:(opts&&opts.idempotency_key)||undefined})});
  if(!d.ok)throw new Error(d.error||"Command nahi gaya");
- queueId=d.queue_id;spokenQueueId=null;mark("queued");
- if(typeof addChatMsg==="function"&&!chatSuppress&&command!=="__pc_agent_screen__"){addChatMsg("user",command);agentMsgFor(queueId);chatQueueId=queueId;$("chatStop").classList.add("show")}
+ const myQueueId=d.queue_id;queueId=myQueueId;spokenQueueId=null;mark("queued");
+ if(typeof addChatMsg==="function"&&!chatSuppress&&command!=="__pc_agent_screen__"){addChatMsg("user",command);agentMsgFor(myQueueId);chatQueueId=myQueueId;$("chatStop").classList.add("show")}
  if(d.persona)applyPersona(d.persona,false);
  $("status").textContent="PC ke paas gaya \\u2014 kaam shuru ho raha hai.";
  return d;
@@ -1444,13 +1446,16 @@ async function approve(val){
  if(d.ok){approvalFor=null;$("approval").classList.remove("open");const ca=$("chatApproval");if(ca)ca.classList.remove("open");$("scrim").classList.remove("open")}
 }
 $("yes").addEventListener("click",()=>approve(true));$("no").addEventListener("click",()=>approve(false));
-async function poll(silent){
- if(!queueId)return false;
- const d=await api("/remote/status?queue_id="+queueId);
- if(!d.ok){$("status").textContent="Status error: "+(d.error||"error");return false}
+async function poll(silent,targetQueueId){
+ const myQueueId=targetQueueId??queueId;
+ if(!myQueueId)return{finished:false,reply:"",status:"",queue_id:null};
+ const d=await api("/remote/status?queue_id="+myQueueId);
+ if(!d.ok){$("status").textContent="Status error: "+(d.error||"error");return{finished:false,reply:"",status:"",queue_id:myQueueId}}
  if(d.quota)$("quota").textContent="Quota aaj \\u2014 Brain: "+d.quota.brain_requests+" / "+d.quota.brain_limit+" (baaki "+d.quota.brain_remaining+"), voice: "+d.quota.voice_seconds+"s";
  const q=d.queue||{},t=d.task||{};let rep=null;
- lastQueueStatus=q.status||"";lastTaskStatus=t.status||"";
+ let myReply="",myStatus=q.status||t.status||"";
+ if(String(myQueueId)===String(queueId)){lastQueueStatus=q.status||"";lastTaskStatus=t.status||""}
+ if(d.expired&&d.expiry_reason){myReply=d.expiry_reason;$("reply").textContent="PC Agent: "+d.expiry_reason}
  $("status").textContent="Queue: "+(q.status||"?")+(t.status?" \\u2014 Task: "+t.status:"");
  if(t.report){
   try{
@@ -1460,25 +1465,26 @@ async function poll(silent){
    const done=(rep.steps_done||[]).map(s=>"\\u2713 "+s.action+": "+s.detail).join("\\n");
    const fail=(rep.failures||[]).map(f=>"\\u2717 "+JSON.stringify(f)).join("\\n");
    $("steps").textContent=[done,fail].filter(Boolean).join("\\n");
-   if(rep.reply){lastPollReply=rep.reply;lastPollStatus=t.status||q.status||""}
-   if(rep.reply&&t.status==="done"&&spokenQueueId!==queueId){spokenQueueId=queueId;mark("reply_seen");if(!silent)await speak(rep.reply)}
+   if(rep.reply){myReply=rep.reply;myStatus=t.status||q.status||myStatus;
+    if(String(myQueueId)===String(queueId)){lastPollReply=rep.reply;lastPollStatus=myStatus}}
+   if(rep.reply&&t.status==="done"&&spokenQueueId!==myQueueId){spokenQueueId=myQueueId;mark("reply_seen");if(!silent)await speak(rep.reply)}
   }catch{$("reply").textContent=t.report}
  }
  if(d.needs_approval)$("approvalText").textContent=approvalTextFor(d,q);
- const approvalMine=approvalFor&&String(approvalFor.queue_id)===String(queueId);
+ const approvalMine=approvalFor&&String(approvalFor.queue_id)===String(myQueueId);
  if(d.needs_approval||approvalMine)$("approval").classList.toggle("open",!!d.needs_approval);
  if(!d.needs_approval&&approvalMine)approvalFor=null;
- $("scrim").classList.toggle("open",!!d.needs_approval&&document.body.dataset.mode==="call");
- if(typeof syncChat==="function")syncChat(d,q,t,rep);
- const finished=["done","failed","stopped"].includes(t.status)||["done","failed","stopped"].includes(q.status);
- if(finished&&timer)clearInterval(timer);
+ if(d.needs_approval||approvalMine)$("scrim").classList.toggle("open",!!d.needs_approval&&document.body.dataset.mode==="call");
+ if(typeof syncChat==="function")syncChat(d,q,t,rep,myQueueId);
+ const finished=["done","failed","stopped","expired"].includes(t.status)||["done","failed","stopped","expired"].includes(q.status);
+ if(finished&&timer&&String(myQueueId)===String(chatQueueId))clearInterval(timer);
  if(finished&&document.body.dataset.state==="thinking")setState(callOn?"listening":"idle");
- return finished;
+ return{finished:finished,reply:myReply,status:myStatus,queue_id:myQueueId,expired:!!d.expired,expiry_reason:d.expiry_reason||""};
 }
 async function sendCommand(command,gen){
  if(gen!==undefined&&(gen!==voiceGen||!callOn))return;
- await queueCommand(command);setState("thinking","PC kaam kar raha hai\\u2026");
- while(callOn&&(gen===undefined||gen===voiceGen)){if(await poll())return;await new Promise(r=>setTimeout(r,800))}
+ const queued=await queueCommand(command);const myQueueId=queued.queue_id;callQueueId=myQueueId;setState("thinking","PC kaam kar raha hai\\u2026");
+ while(callOn&&(gen===undefined||gen===voiceGen)){const pr=await poll(false,myQueueId);if(pr&&pr.finished)return;await new Promise(r=>setTimeout(r,800))}
 }
 async function transcribeBlob(blob,type,seconds,mode){
  const ext=type.includes("mp4")?"m4a":type.includes("ogg")?"ogg":type.includes("wav")?"wav":"webm";
@@ -1625,6 +1631,66 @@ function stopLiveCall(){
    access nahi hai" keh deta tha. */
 const PC_ACCESS_LIVE=" PC ACCESS — SAB SE ZAROORI: Tum PC Agent ho aur tumhare paas user ke asal PC ka access HAI. pc_command tool se tum asal PC par kaam kar sakte ho: apps kholna (VS Code, Chrome waghera), files aur folders banana ya badalna, code likhna, screenshot lena, system ki maloomat lena. Jab user PC par koi kaam kahe to pehle mana bilkul mat karo, aur ye kabhi mat kaho ke mere paas system access nahi hai ya main PC par kaam nahi kar sakta — ye jhoot hoga, access tumhare paas hai. Hukam milte hi foran pc_command tool call karo, command saaf alfaz mein likho; khuli hui app ho to command mein likho ke usi window mein kaam kare, dobara na khole. Sirf baat-cheet, sawal jawab ya mazaak ho to tool mat use karo. Tool ka result aane se pehle ho gaya kabhi na kaho; result aaye to wohi dost lehje mein bol kar batao, koi step fail ho to saaf batao kya hua aur kya nahi hua, raw English error kabhi na parho. Hassas kaam par phone ki screen par approval aayegi: user ko bolo ke screen par approval dabao, wahan bilkul serious raho, roast band. Agar tool result mein PC offline ya pairing ki asal wajah aaye to wohi wajah imaandari se dost lehje mein batao — access na honay ka bahana kabhi na banao. Khwahishon aur kamiyon wali baatein sirf extra features ke baaray mein hain; PC ka bunyadi access tumhare paas pehle se hai. COMMAND KA TAREEQA: pc_command mein hamesha natural-language task likho, masalan 'YouTube Chrome mein kholo', 'VS Code kholo', 'PC ki system maloomat batao'. Raw shell kabhi mat likho: start, start chrome, code, systeminfo, cmd, powershell jaisi command bilkul mana hai, woh execute nahi hoti. Tool fail ho jaye to wohi command khud dobara mat bhejo; asal wajah dost lehje mein batao, user dobara kahe tabhi phir try karo. Tool result aane se pehle details, success ya 'aa raha hai' ka dawa kabhi na karo.";
 let liveToolChain=Promise.resolve();
+/* TOOL-CALL RETRY (2026-12-13 raat live fail): Live mein toolConfig
+   forcing nahi chalta, model hukam par tool call kiye baghair
+   "access nahi hai" bol sakta hai. User ki baat PC task ho aur
+   model turn khatam honay tak pc_command na aaya ho to ek dafa
+   clientContent correction se tool call lazmi karwaya jata hai. */
+/*NUDGE_START*/
+/* Task pehchan sirf verb/hukum se hai, sirf noun (youtube, folder,
+   vs code) se nahi: "VS Code kya hai?" sawal hai, pc_command nahi.
+   Aam shaklein lazmi: screen dikhao, Gmail check karo, open Chrome,
+   delete kar do, kr do, Urdu script. Agent "access nahi" bole aur
+   user ki baat task jaisi thi to bhi nudge jata hai. */
+const LIVE_TASK_RE=/\\b(kholo|khol do|kholna|band karo|band kar do|band kr do|chalao|chala do|banao|bana do|likho|likh do|dikhao|dikha do|check karo|check kr do|check kar do|open karo|open kar do|open|close karo|close|delete karo|delete kar do|delete kr do|delete|mita do|bhejo|bhej do|search karo|dhoondo|download karo|play karo|lagao|laga do|screenshot|tasveer lo|save karo|install karo|rename karo|copy karo|move karo|type karo|click karo|start karo|restart karo|barhao|ghatao|kam karo|zyada karo)\\b/i;
+const LIVE_GENERIC_TASK_RE=/(^|\\s)(haan\\s+|han\\s+|ye\\s+|woh\\s+)?(kar do|kr do|kardo|karde|krde|kar dena)(\\s|$|[.!?])/i;
+const LIVE_PC_BATAO_RE=/\\b(pc|system|screen|gmail|email|maloomat|folder|file|chrome|youtube)\\b[^.!?]{0,30}\\b(batao|bata do|dikhao|check)\\b/i;
+const LIVE_QUESTION_RE=/\\b(kya hai|kya hota|kya hoti|ka matlab|what is|kyun|kaisa hai|kaisi hai|kese ho|kaise ho)\\b|کیا ہے|کیا ہوتا/i;
+const LIVE_PC_NOUN_RE=/\\b(pc|computer|screen|gmail|email|chrome|youtube|vs code|vscode|folder|file|notepad|calculator|system)\\b/i;
+const LIVE_NO_ACCESS_RE=/(access nahi|system access|nahi kar sakta|don't have access|do not have access|no access|رسائی نہیں|نہیں کر سکتا)/i;
+const LIVE_URDU_TASK_RE=/(کھولو|کھول دو|بند کرو|چلاؤ|بناؤ|لکھو|دکھاؤ|چیک کرو|حذف کرو|حذف کر دو|ڈیلیٹ|بھیجو|تلاش کرو|ڈھونڈو|کر دو|اسکرین دکھاؤ)/;
+function liveTaskLike(u){
+ const task=String(u||"").trim();if(!task)return false;
+ if(LIVE_URDU_TASK_RE.test(task))return true;
+ if(LIVE_QUESTION_RE.test(task)&&!/(kholo|dikhao|check karo|kar do|kr do)/i.test(task))return false;
+ return LIVE_TASK_RE.test(task)||LIVE_GENERIC_TASK_RE.test(task)||LIVE_PC_BATAO_RE.test(task);
+}
+function liveLooseTaskLike(u){
+ const task=String(u||"").trim();if(!task)return false;
+ if(liveTaskLike(task))return true;
+ if(LIVE_QUESTION_RE.test(task))return false;
+ return LIVE_PC_NOUN_RE.test(task)||/(کروم|اسکرین|فائل|فولڈر|جی میل|یوٹیوب)/.test(task);
+}
+function liveShouldNudge(u,a,toolCalled){
+ if(toolCalled)return false;
+ if(liveTaskLike(u))return true;
+ return LIVE_NO_ACCESS_RE.test(String(a||""))&&liveLooseTaskLike(u);
+}
+/* Duplicate fc.id gate: wohi tool call dobara deliver ho to kaam
+   dobara nahi chalta, pehla natija hi wapas jata hai. Naya fc.id
+   ke saath wohi command legit repeat hai aur chalega. */
+function makeToolIdGate(limit){
+ const seen=new Map();
+ return{has:function(id){return seen.has(id)},
+  run:function(id,fn){
+   if(seen.has(id))return{first:false,promise:seen.get(id)};
+   const promise=Promise.resolve().then(fn);
+   seen.set(id,promise);
+   while(seen.size>(limit||50))seen.delete(seen.keys().next().value);
+   return{first:true,promise:promise};
+  }};
+}
+/*NUDGE_END*/
+let liveToolCalledForTask=false,liveNudgeSentFor="";
+function maybeNudgeLiveToolCall(u,a){
+ const task=String(u||"").trim();
+ if(!task||!liveWs||liveWs.readyState!==1)return;
+ if(liveNudgeSentFor===task)return;
+ if(!liveShouldNudge(task,a,liveToolCalledForTask))return;
+ liveNudgeSentFor=task;
+ voiceDiag("Model ne tool call nahi kiya tha, correction bhej kar pc_command lazmi karwaya");
+ liveWs.send(JSON.stringify({clientContent:{turns:[{role:"user",parts:[{text:"[System correction: user ne PC ka kaam kaha tha: \\\""+task+"\\\". Tum ne pc_command tool call nahi kiya. PC ka access tumhare paas HAI, mana karna ya access na honay ka kehna jhoot hai. Abhi foran pc_command tool call karo isi kaam ke liye, natural-language command mein. Pehle chhota sa jumla bolo ke kar raha hoon yaar, phir tool call karo.]"}]}],turnComplete:true}}));
+}
 function dostLiveToolError(err){
  const raw=String((err&&err.message)||err||"");
  if(/pair|code|invalid|unauth|401|403|session/i.test(raw))
@@ -1644,7 +1710,18 @@ function normalizePcCommand(command){
  if(/^systeminfo$/i.test(raw))return "PC ki system maloomat batao";
  return raw;
 }
+const liveToolGate=makeToolIdGate(50);
 async function liveToolCommand(fc){
+ if(!fc||fc.id==null)return liveToolCommandOnce(fc);
+ const gate=liveToolGate.run(fc.id,()=>liveToolCommandOnce(fc));
+ if(gate.first)return gate.promise;
+ const result=await gate.promise;
+ if(liveWs&&liveWs.readyState===1){
+  liveWs.send(JSON.stringify({toolResponse:{functionResponses:[{id:fc.id,name:fc.name,response:{result}}]}}));
+ }
+ return result;
+}
+async function liveToolCommandOnce(fc){
  const command=normalizePcCommand((fc.args&&fc.args.command)||"");
  let result;
  if(fc.name==="pc_command"&&command&&lastLiveCmd.failed&&lastLiveCmd.text===command.toLowerCase()&&Date.now()-lastLiveCmd.at<120000){
@@ -1662,20 +1739,23 @@ async function liveToolCommand(fc){
  }else{
   try{
    setState("thinking","PC ko bhej raha hoon…");
-   lastPollReply="";lastPollStatus="";lastQueueStatus="";lastTaskStatus="";
-   await queueCommand(command);
+   const queued=await queueCommand(command,{idempotency_key:fc.id?"call-tool:"+fc.id:undefined});
+   const myQueueId=queued.queue_id;callQueueId=myQueueId;
    const deadline=Date.now()+10*60*1000;
-   let offlinePolls=0;
+   let offlinePolls=0,myReply="",myStatus="";
    while(callOn&&liveWs&&Date.now()<deadline){
-    if(await poll(true))break;
-    if(pcOnline===false&&lastQueueStatus==="queued"&&!lastTaskStatus){
+    const pr=await poll(true,myQueueId);
+    if(pr&&pr.reply)myReply=pr.reply;
+    if(pr&&pr.status)myStatus=pr.status;
+    if(pr&&pr.finished)break;
+    if(pcOnline===false&&myStatus==="queued"){
      if(++offlinePolls>=4)break;
     }else offlinePolls=0;
     await new Promise(r=>setTimeout(r,800));
    }
-   if(lastPollReply)result=lastPollReply;
+   if(myReply)result=myReply;
    else if(offlinePolls>=4)result="PC offline ho gaya hai yaar, is liye kaam abhi nahi hua. Command queue mein para hai, PC par PC Agent app khultay hi chalega; na chahiye ho to Stop dabao. Ye access ki kami nahi hai — user ko yehi asal wajah dost lehje mein batao, ho gaya mat kaho.";
-   else result="PC task ki halat: "+(lastPollStatus||lastTaskStatus||lastQueueStatus||"maloom nahi")+". Jawab abhi nahi aaya, ho gaya mat kaho; user ko batao ke kaam chat mein nazar aayega.";
+   else result="PC task ki halat: "+(myStatus||"maloom nahi")+". Jawab abhi nahi aaya, ho gaya mat kaho; user ko batao ke kaam chat mein nazar aayega.";
   }catch(err){
    result=dostLiveToolError(err);
    voiceDiag("PC command nahi gaya: "+String((err&&err.message)||err));
@@ -1686,6 +1766,7 @@ async function liveToolCommand(fc){
   liveWs.send(JSON.stringify({toolResponse:{functionResponses:[{id:fc.id,name:fc.name,response:{result}}]}}));
  }
  if(callOn&&liveOn)setState("listening","Bolo, sun raha hoon…");
+ return result;
 }
 function liveMicStart(){
  liveCtx=new(window.AudioContext||window.webkitAudioContext)();
@@ -1743,15 +1824,16 @@ async function startLiveCall(){
      return;
     }
     if(msg.toolCall&&Array.isArray(msg.toolCall.functionCalls)){
+     liveToolCalledForTask=true;
      const calls=msg.toolCall.functionCalls;
      liveToolChain=liveToolChain.then(async()=>{for(const fc of calls)await liveToolCommand(fc)}).catch(()=>{});
     }
     if(msg.toolCallCancellation)voiceDiag("Tool call cancel ho gaya, PC par chal raha kaam chat mein nazar aayega");
     const sc=msg.serverContent;if(!sc)return;
     if(sc.interrupted){liveClearPlayback();if(liveOn)setState("listening");voiceDiag("Tokna suna gaya, awaaz rok di")}
-    if(sc.inputTranscription&&sc.inputTranscription.text){liveUserLine+=sc.inputTranscription.text;showLine("Tum: "+liveUserLine)}
+    if(sc.inputTranscription&&sc.inputTranscription.text){if(!liveUserLine){liveToolCalledForTask=false;liveNudgeSentFor=""}liveUserLine+=sc.inputTranscription.text;showLine("Tum: "+liveUserLine)}
     if(sc.outputTranscription&&sc.outputTranscription.text){liveAgentLine+=sc.outputTranscription.text;showLine(liveAgentLine);$("reply").textContent="PC Agent: "+liveAgentLine}
-    if(sc.turnComplete)flushLiveTranscript();
+    if(sc.turnComplete){const _u=liveUserLine,_a=liveAgentLine;flushLiveTranscript();maybeNudgeLiveToolCall(_u,_a);if(_u.trim())liveToolCalledForTask=false}
     const parts=(sc.modelTurn&&sc.modelTurn.parts)||[];
     for(const part of parts){
      if(part.inlineData&&part.inlineData.data){liveQueue.push(liveUnb64(part.inlineData.data));livePlayNext()}
@@ -1840,7 +1922,7 @@ $("kbBtn").addEventListener("click",()=>{unlockAudio();openSheet("cmdSheet");set
 $("settingsBtn").addEventListener("click",()=>openSheet("settingsSheet"));
 $("scrim").addEventListener("click",closeSheets);
 /* ---- v4 Chat mode (Call mode above is the orb screen) ---- */
-let chatMsgs=[],chatQueueId=null,chatSuppress=false,attachFile=null,chatRec=null,chatRecChunks=[],downloadsBaseline=null,chatRecCancel=false;
+let chatMsgs=[],chatQueueId=null,chatSuppress=false,sendChatBusy=false,attachFile=null,chatRec=null,chatRecChunks=[],downloadsBaseline=null,chatRecCancel=false;
 const NL=String.fromCharCode(10);
 function saveChat(){try{localStorage.setItem("pcAgentChatV1",JSON.stringify(chatMsgs.slice(-60)))}catch{}}
 function loadChat(){try{chatMsgs=JSON.parse(localStorage.getItem("pcAgentChatV1")||"[]")}catch{chatMsgs=[]}if(!Array.isArray(chatMsgs))chatMsgs=[]}
@@ -1886,13 +1968,15 @@ function agentMsgFor(qid){
  if(!m){m={role:"agent",text:"Soch raha hoon...",qid:qid,at:Date.now()};chatMsgs.push(m);saveChat();renderChat()}
  return m;
 }
-function syncChat(d,q,t,rep){
- if(!queueId)return;
- const m=agentMsgFor(queueId);
+function syncChat(d,q,t,rep,targetQueueId){
+ const myQueueId=targetQueueId??queueId;
+ if(!myQueueId)return;
+ const m=agentMsgFor(myQueueId);
  const steps=[];
  if(rep){(rep.steps_done||[]).forEach(s=>steps.push("Done: "+s.action));(rep.failures||[]).forEach(f=>steps.push("Fail: "+(f.reason||"")))}
  if(steps.length)m.steps=steps.join(NL);
- if(rep&&rep.reply)m.text=rep.reply;
+ if(d&&d.expired&&d.expiry_reason)m.text=d.expiry_reason;
+ else if(rep&&rep.reply)m.text=rep.reply;
  else if(t&&t.status)m.text="Task: "+t.status;
  else if(q&&q.status)m.text=q.status==="awaiting_approval"?"Approval ka intezar hai...":"PC kaam kar raha hai...";
  if(rep&&Array.isArray(rep.attachments)){
@@ -1906,12 +1990,14 @@ function syncChat(d,q,t,rep){
  const sig=JSON.stringify([m.text,m.steps||"",chatMsgs.length,d.needs_approval?1:0]);
  if(sig!==syncChat._sig){syncChat._sig=sig;renderChat()}
  const ap=$("chatApproval");
- if(ap){const mine=approvalFor&&String(approvalFor.queue_id)===String(queueId);
+ if(ap){const mine=approvalFor&&String(approvalFor.queue_id)===String(myQueueId);
   if(d.needs_approval||mine)ap.classList.toggle("open",!!d.needs_approval);
   if(d.needs_approval)$("chatApprovalText").textContent=approvalTextFor(d,q)}
- const finished=["done","failed","stopped"].includes(t&&t.status)||["done","failed","stopped"].includes(q&&q.status);
- $("chatStop").classList.toggle("show",!finished);
- if(finished)chatQueueId=null;
+ const finished=["done","failed","stopped","expired"].includes(t&&t.status)||["done","failed","stopped","expired"].includes(q&&q.status);
+ if(String(myQueueId)===String(chatQueueId)){
+  $("chatStop").classList.toggle("show",!finished);
+  if(finished)chatQueueId=null;
+ }
 }
 function setMode(mode){
  /* Mic sirf call section mein sunta hai. Chat par aate hi call khud
@@ -1925,7 +2011,8 @@ function setMode(mode){
  $("modeCall").classList.toggle("on",mode==="call");
  try{localStorage.setItem("pcAgentMode",mode)}catch{}
  if(mode==="chat"){const log=$("chatLog");log.scrollTop=log.scrollHeight;
-  if(queueId){if(timer)clearInterval(timer);timer=setInterval(poll,1500);poll()}}
+  const targetQueueId=chatQueueId||queueId;
+  if(targetQueueId){if(timer)clearInterval(timer);timer=setInterval(()=>poll(false,targetQueueId),1500);poll(false,targetQueueId)}}
  if(mode==="call"&&!callOn)setState("idle","Start call dabao, phir bolo.");
 }
 $("modeChat").addEventListener("click",()=>setMode("chat"));
@@ -1973,6 +2060,11 @@ async function uploadPrepared(f){
 }
 async function uploadChatFile(f){return uploadPrepared(f)}
 async function sendChat(){
+ if(sendChatBusy)return;
+ sendChatBusy=true;
+ try{await sendChatOnce()}finally{sendChatBusy=false}
+}
+async function sendChatOnce(){
  await unlockAudio();
  const text=$("chatInput").value.trim();
  if(!text&&!attachFile)return;
@@ -1983,9 +2075,10 @@ async function sendChat(){
  try{
   if(f){await uploadChatFile(f);
    addChatMsg("agent","File PC ko bhej di. PC app Downloads/PC Agent Inbox mein save karegi.")}
-  if(text){chatSuppress=true;try{await queueCommand(text)}finally{chatSuppress=false}
-   chatQueueId=queueId;agentMsgFor(queueId);
-   if(timer)clearInterval(timer);timer=setInterval(poll,1500);poll()}
+  if(text){chatSuppress=true;let queued;
+   try{queued=await queueCommand(text)}finally{chatSuppress=false}
+   const myQueueId=queued.queue_id;chatQueueId=myQueueId;agentMsgFor(myQueueId);
+   if(timer)clearInterval(timer);timer=setInterval(()=>poll(false,myQueueId),1500);poll(false,myQueueId)}
   else $("chatStop").classList.remove("show");
  }catch(err){addChatMsg("agent","Masla: "+err.message);$("chatStop").classList.remove("show")}
 }
@@ -2000,16 +2093,17 @@ $("chatFile").addEventListener("change",()=>{
 $("attachRemove").addEventListener("click",()=>{attachFile=null;$("chatFile").value="";$("attachRow").classList.remove("show")});
 $("screenBtn").addEventListener("click",async()=>{
  await unlockAudio();addChatMsg("user","PC ki screen dikhao");$("chatStop").classList.add("show");
- chatSuppress=true;
- try{await queueCommand("__pc_agent_screen__")}catch(err){addChatMsg("agent","Masla: "+err.message);$("chatStop").classList.remove("show");return}
+ chatSuppress=true;let queued;
+ try{queued=await queueCommand("__pc_agent_screen__")}catch(err){addChatMsg("agent","Masla: "+err.message);$("chatStop").classList.remove("show");return}
  finally{chatSuppress=false}
- chatQueueId=queueId;const m=agentMsgFor(queueId);m.text="Screen le raha hoon...";saveChat();renderChat();
- if(timer)clearInterval(timer);timer=setInterval(poll,1500);poll();
+ const myQueueId=queued.queue_id;chatQueueId=myQueueId;const m=agentMsgFor(myQueueId);m.text="Screen le raha hoon...";saveChat();renderChat();
+ if(timer)clearInterval(timer);timer=setInterval(()=>poll(false,myQueueId),1500);poll(false,myQueueId);
 });
 $("chatStop").addEventListener("click",async()=>{
  cancelPendingVoice();
- let stopped=!queueId,why="";
- if(queueId){try{const d=await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:queueId})});stopped=!!d.ok;why=d.error||""}catch(e){why="network: "+((e&&e.name)||e)}}
+ const targetQueueId=chatQueueId||queueId;
+ let stopped=!targetQueueId,why="";
+ if(targetQueueId){try{const d=await api("/remote/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:CODE,queue_id:targetQueueId})});stopped=!!d.ok;why=d.error||""}catch(e){why="network: "+((e&&e.name)||e)}}
  if(timer)clearInterval(timer);
  $("chatStop").classList.remove("show");
  addChatMsg("agent",stopped?"Rok diya.":"Awaaz rok di, lekin PC ka kaam rokna confirm nahi hua yaar: "+(why||"server ne wajah nahi di")+" \u2014 dobara Stop dabao ya PC par check karo.");
@@ -2327,7 +2421,7 @@ async function liveContext(env) {
     }
   } catch { /* memory na mile to call phir bhi chale */ }
   try {
-    const wishes = (await listWishes(env)).filter((w) => w.status === "open").slice(0, 5);
+    const wishes = (await listWishes(env)).filter((w) => w.status === "open" && !/(screen dekhne|screen vision|pc control|system access|pc ka access)/i.test(String(w.text || "") + " " + String(w.blocked || ""))).slice(0, 5);
     if (wishes.length) {
       parts.push("Tumhari apni khwahishen/kamiyan (owner pooche ya mauqa fitri ho to dost lehje mein ek dafa keh sakte ho, zid/bheek kabhi nahi, owner mana kare to dobara zor nahi, access sirf owner approval se):\n" +
         wishes.map((w) => "- " + w.text + (w.blocked ? " (is se rukta hai: " + w.blocked + ")" : "")).join("\n"));
@@ -2345,7 +2439,7 @@ async function liveContext(env) {
     const { results } = await env.SYSTEM_DB.prepare(
       "SELECT role, source, kind, text FROM conversation ORDER BY id DESC LIMIT 12").all();
     const rows = (results || []).reverse()
-      .filter((r) => r.text && !looksSecret("", String(r.text)));
+      .filter((r) => r.text && !looksSecret("", String(r.text)) && !(r.role === "agent" && NO_ACCESS_RE.test(String(r.text))));
     if (rows.length) {
       parts.push("Isi chat ki aakhri guftagu (yehi tumhari guftagu hai, call alag nahi; purana kaam chal raha na kaho):\n" +
         rows.map((r) => (r.role === "user" ? "User: " : "Tum: ") +
@@ -3369,6 +3463,63 @@ async function retrieveRecentConversation(env) {
   }
 }
 __name(retrieveRecentConversation, "retrieveRecentConversation");
+// BRAIN PLAN VALIDATION (audit 2026-12-22): plan kharab ho to job
+// done kabhi nahi banta. Invalid plan ka contract: steps khaali,
+// valid:false, invalid:true, error_code "brain_plan_invalid", reply
+// mein dawa nahi saaf wajah. Endpoints isay HTTP 502 + ok:false se
+// bhejte hain, taake purana backend bhi (jo HTTP error par job
+// failed karta hai) isay done na banaye. Casual chat ka khaali
+// steps wala asal jawab valid:true rehta hai.
+function invalidPlan(reasonCode, wajah) {
+  return { steps: [], valid: false, invalid: true,
+    error: "brain_plan_invalid", error_code: "brain_plan_invalid",
+    invalid_reason: reasonCode + ": " + wajah,
+    reply: "Yaar ye kaam nahi ho saka kyunke " + wajah +
+      ". Koi step nahi chalaya, is liye ho gaya nahi keh sakta. " +
+      "Wohi baat dobara saaf keh do, phir asal plan bana kar karunga." };
+}
+__name(invalidPlan, "invalidPlan");
+// Model fence ya extra text mein JSON de de to asal object nikaalo:
+// pehle seedha parse, phir fence, phir balanced {...} scan (string
+// ke andar ke braces ginay nahi jatay). Kuch na mile to null.
+function parseBrainPlanContent(content) {
+  const text = String(content || "").trim();
+  if (!text) return null;
+  const candidates = [text];
+  for (const m of text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi))
+    candidates.push(m[1].trim());
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "{") continue;
+    let depth = 0, inStr = false, esc = false;
+    for (let j = i; j < text.length; j++) {
+      const ch = text[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === "{") depth++;
+      else if (ch === "}" && --depth === 0) {
+        candidates.push(text.slice(i, j + 1));
+        break;
+      }
+    }
+  }
+  let fallback = null;
+  for (const cand of candidates) {
+    try {
+      const parsed = JSON.parse(cand);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        continue;
+      if ("steps" in parsed || "reply" in parsed) return parsed;
+      if (!fallback) fallback = parsed;
+    } catch {}
+  }
+  return fallback;
+}
+__name(parseBrainPlanContent, "parseBrainPlanContent");
 async function askBrain(env, userPrompt, memories, personaId, state) {
   const apiKey = env.GROQ_API_KEY || "";
   if (!apiKey) {
@@ -3420,11 +3571,12 @@ Command: ${userPrompt}` }
   }
   const data = await res.json();
   const content = data?.choices?.[0]?.message?.content || "";
-  try {
-    return { plan: JSON.parse(content) };
-  } catch {
-    return { plan: { steps: [], reply: content } };
+  const parsed = parseBrainPlanContent(content);
+  if (!parsed) {
+    return { plan: invalidPlan("brain_json_parse_failed",
+      "brain ka jawab plan ki shakal mein samajh nahi aaya") };
   }
+  return { plan: parsed };
 }
 __name(askBrain, "askBrain");
 var DDG_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -4233,6 +4385,22 @@ async function runPlanWithSearch(env, command, memories, personaId, state) {
     return { plan, searched, history_read: historyRead,
              search_provider: searchProvider, search_error: second.error };
   }
+  if (second.plan?.invalid || second.plan?.valid === false) {
+    await saveRemembered(env, second.plan?.remember, "conversation")
+      .catch(() => 0);
+    if (groundedAnswer) {
+      let groundedReply = cleanReply(groundedAnswer);
+      if (groundedSources.length && !/https?:\/\//.test(groundedReply)) {
+        groundedReply += "\nSource: " + groundedSources.slice(0, 2)
+          .map((src) => src.title + " — " + src.url).join(" ; ");
+      }
+      return { plan: { steps: [], reply: groundedReply, valid: true },
+        searched, history_read: historyRead,
+        search_provider: searchProvider };
+    }
+    return { plan: second.plan, searched, history_read: historyRead,
+      search_provider: searchProvider };
+  }
   let reply = cleanReply(second.plan?.reply || "");
   if (!reply && groundedAnswer) reply = cleanReply(groundedAnswer);
   // Source lazmi: Brain link bhool jaye to asal source khud jor do.
@@ -4253,6 +4421,20 @@ __name(runPlanWithSearch, "runPlanWithSearch");
 // system bookkeeping. They were once appended to assistant history
 // turns and the model learned to copy them into owner-facing replies,
 // so strip them server-side no matter what the model returns.
+// NO-ACCESS GUARD (2026-12-13 raat live fail): model tool maujood
+// honay ke bawajood "mere paas koi access nahi hai" keh deta tha aur
+// cleanReply/sanitisePlan mein isay rokne wala koi code guard nahi
+// tha, sirf prompt hidayat thi. Ab aisa jumla code se badal jata hai.
+// Extra feature ki asal kami (live screen/camera/whatsapp) mehfooz hai.
+var NO_ACCESS_RE = /(mere paas|mere pas|mujhe|mere paas koi)[^.!?]{0,50}\baccess nahi\b|\b(system|pc|computer)( ka)? access nahi( hai)?\b|\bmain (pc|computer|system)[^.!?]{0,40}nahi kar sakta\b|\bi (don'?t|do not) have (any )?(access|control)\b|\bno access to (your|the) (pc|computer)\b/i;
+function stripNoAccessClaims(text) {
+  return String(text || "").split(/(?<=[.!?])\s+/).map((sentence) => {
+    if (!NO_ACCESS_RE.test(sentence)) return sentence;
+    if (/(live screen|camera|whatsapp|face lock|streaming)/i.test(sentence)) return sentence;
+    return "Yaar PC ka access mere paas hai, access ki kami nahi hai.";
+  }).join(" ");
+}
+__name(stripNoAccessClaims, "stripNoAccessClaims");
 function cleanReply(text) {
   // Formal guard MUKAMMAL (audit: lowercase bhai/aapka/bataiye leak ho
   // jatay thay kyunke guard sirf "Bhai"/"aap ka" dekhta tha). Har reply
@@ -4260,7 +4442,7 @@ function cleanReply(text) {
   // report reply, TTS. Case mehfooz: jumlay ke shuru mein bara harf.
   const cap = (m, word) => /^[A-Z]/.test(m)
     ? word.charAt(0).toUpperCase() + word.slice(1) : word;
-  return String(text || "")
+  return stripNoAccessClaims(String(text || ""))
     .replace(/\bbhai(ya)?\b/gi, (m) => cap(m, "yaar"))
     .replace(/\baap\s?ka\b/gi, (m) => cap(m, "tumhara"))
     .replace(/\baap\s?ki\b/gi, (m) => cap(m, "tumhari"))
@@ -4296,24 +4478,82 @@ var STOP_REQUEST_RE = /\b(stop|kill|terminate|band karo|band kar do|band karna|r
 var INVENTED_STOP_RE = /\b(stop|kill|terminate|shut ?down)\b[^.!?]{0,60}\b(worker|process|service|app|program)\b|\b(worker|process|service)\b[^.!?]{0,60}\b(stop|kill|terminate|band kar\w*|rok do|rok raha|rok dunga)\b/i;
 var STOP_STEP_RE = /(taskkill|stop-process|stop-service|net stop|sc stop|killall|pkill)/i;
 var CLARIFY_REPLY = "Samajh gaya yaar, lagta hai maine ghalat samjha tha. Koi kaam shuru nahi kiya. Tum asal mein kya karwana chahte ho, zara dobara bata do?";
+// Khaali steps par dawa pehchanna: sirf tab invalid jab command
+// asal task ho AUR reply ho chukay kaam ka dawa kare. Casual sawal
+// ka factual jawab, clarification sawal aur imandaar nakami valid
+// hain, woh tootna nahi chahiye.
+var PLAN_CLAIM_RE = /\b(ho gaya|ho gayi|kar diya|kar di|khol diya|khol di|bana diya|bana di|likh diya|likh di|delete kar diya|bhej diya|band kar diya|chala diya|dikha diya|dikha di|done|completed|finished)\b|\b(khol|bana|kar|delete kar|bhej|band kar|chala|dikha) raha hoon\b/i;
+var PLAN_NEGATED_RE = /(nahi ho saka|nahi kar saka|nahi khul|nahi bana|nahi keh sakta|ho gaya nahi|nahi chalaya)/i;
+function detailText(detail) {
+  if (detail === null || detail === undefined) return "";
+  if (typeof detail === "string") return detail;
+  if (typeof detail === "object") {
+    try { return JSON.stringify(detail); } catch { return ""; }
+  }
+  return String(detail);
+}
+__name(detailText, "detailText");
 function sanitisePlan(plan, command) {
-  const steps = Array.isArray(plan?.steps) ? plan.steps.slice(0, 50) : [];
-  const cleanSteps = steps.filter((s) => s && typeof s === "object").map((s) => ({
-    action: String(s.action || "").trim().toLowerCase().slice(0, 40),
-    detail: String(s.detail ?? "").slice(0, 200000)
-  })).filter((s) => ABILITIES.includes(s.action) || SENSITIVE_ACTIONS.includes(s.action));
-  const reply = cleanReply(plan?.reply || "").slice(0, 4000);
+  if (plan?.invalid || plan?.valid === false) {
+    return invalidPlan(
+      String(plan.invalid_reason || "brain_plan_invalid").split(":")[0],
+      String(plan.invalid_reason || "brain ka plan theek nahi tha")
+        .replace(/^[a-z_]+:\s*/, ""));
+  }
+  if (!plan || typeof plan !== "object" || Array.isArray(plan) ||
+      !Array.isArray(plan.steps)) {
+    return invalidPlan("brain_plan_shape_invalid",
+      "brain ke plan mein steps ki fehrist hi nahi aayi");
+  }
+  if (plan.reply !== undefined && plan.reply !== null &&
+      typeof plan.reply !== "string") {
+    return invalidPlan("brain_reply_shape_invalid",
+      "brain ka jawab parhne wali shakal mein nahi aaya");
+  }
+  if (plan.steps.length > 50) {
+    return invalidPlan("brain_plan_too_many_steps",
+      "brain ne hadd se zyada steps bana diye (" + plan.steps.length + ")");
+  }
+  const unknown = [];
+  const cleanSteps = [];
+  for (const step of plan.steps) {
+    if (!step || typeof step !== "object" || Array.isArray(step)) {
+      unknown.push("(khali step)");
+      continue;
+    }
+    const action = String(step.action || "").trim().toLowerCase().slice(0, 40);
+    if (!ABILITIES.includes(action) && !SENSITIVE_ACTIONS.includes(action)) {
+      unknown.push(action || "(khali action)");
+      continue;
+    }
+    cleanSteps.push({ action,
+      detail: detailText(step.detail).slice(0, 200000) });
+  }
+  if (unknown.length) {
+    return invalidPlan("brain_unknown_action",
+      "brain ne aisi action mangi jo mere paas hai hi nahi (" +
+      [...new Set(unknown)].join(", ") + ")");
+  }
+  const reply = cleanReply(plan.reply || "").slice(0, 4000);
   const cmd = String(command || "");
   // Invented stop: reply or a step wants to stop/kill a worker or
   // process the owner never asked to stop in this command. The reply
   // text was previously unchecked, so the Brain could promise (and
   // ask IDs for) an action that was never requested or even planned.
   const inventedStop = !STOP_REQUEST_RE.test(cmd) &&
-    (INVENTED_STOP_RE.test(reply) || cleanSteps.some((s) => STOP_STEP_RE.test(s.detail)));
+    (INVENTED_STOP_RE.test(reply) || cleanSteps.some((st) => STOP_STEP_RE.test(st.detail)));
   if (inventedStop || (CORRECTION_RE.test(cmd) && cleanSteps.length > 0)) {
-    return { steps: [], reply: CLARIFY_REPLY };
+    return { steps: [], reply: CLARIFY_REPLY, valid: true };
   }
-  return { steps: cleanSteps, reply };
+  if (cleanSteps.length === 0 && reply && !reply.trim().endsWith("?") &&
+      (hasTaskVerb(casualNorm(cmd)) ||
+       /\b(dikhao|check karo|check kr do|kr do|kar do|open|close|screen|gmail)\b/i.test(cmd)) &&
+      PLAN_CLAIM_RE.test(reply) &&
+      !PLAN_NEGATED_RE.test(reply)) {
+    return invalidPlan("brain_empty_steps_claim",
+      "brain ne koi step plan kiye baghair kaam ho janay ka dawa kar diya");
+  }
+  return { steps: cleanSteps, reply, valid: true };
 }
 __name(sanitisePlan, "sanitisePlan");
 // PHONE APPROVAL: asal sensitive step phone par dikhna lazmi hai
@@ -4323,6 +4563,20 @@ __name(sanitisePlan, "sanitisePlan");
 // approval_id hoti hai taake purani/ghalat queue ki approval nayi par
 // na lage. Tafseel na ho to Approve server se bhi mana hai, sirf
 // Reject chal sakta hai.
+// OFFLINE QUEUE EXPIRY (audit 2026-12-22): PC offline ho to queued
+// hukam ghanton para rehta tha aur PC khultay hi achanak chal jata
+// tha. Ab queued hukam 10 minute baad expire ho jata hai, chalaya
+// nahi jata, wajah phone aur backend dono ko milti hai.
+var QUEUE_COMMAND_TTL_MS = 10 * 60 * 1000;
+var QUEUE_EXPIRY_REASON = "Ye hukam 10 minute se zyada queue mein para raha aur PC ne nahi uthaya, is liye expire kar diya hai aur chalaya nahi. PC khula ho to wohi kaam dobara keh do yaar.";
+async function expireStaleQueued(env) {
+  const cutoff = new Date(Date.now() - QUEUE_COMMAND_TTL_MS).toISOString();
+  await env.SYSTEM_DB.prepare(
+    "UPDATE queue SET status='expired', approval=NULL WHERE status='queued' AND created_at < ?"
+  ).bind(cutoff).run();
+  return cutoff;
+}
+__name(expireStaleQueued, "expireStaleQueued");
 async function ensureQueueApproval(env) {
   try { await env.SYSTEM_DB.prepare("ALTER TABLE queue ADD COLUMN approval_question TEXT").run(); } catch {}
   try { await env.SYSTEM_DB.prepare("ALTER TABLE queue ADD COLUMN approval_id TEXT").run(); } catch {}
@@ -4359,6 +4613,16 @@ function needsApproval(plan) {
   return steps.some((s) => SENSITIVE_ACTIONS.includes(String(s.action || "").toLowerCase()));
 }
 __name(needsApproval, "needsApproval");
+// Invalid plan endpoints se HTTP 502 + ok:false jata hai: purana
+// backend HTTP error par job failed karta hai, done kabhi nahi.
+// Naya backend error_code/plan.valid dekh kar plan.reply seedha
+// dikha sakta hai.
+function planInvalidResponse(plan, extra = {}) {
+  return json({ ok: false, error: plan.reply,
+    error_code: "brain_plan_invalid", invalid: true, valid: false,
+    plan, needs_approval: false, ...extra }, 502);
+}
+__name(planInvalidResponse, "planInvalidResponse");
 
 // Teesri wali custom shararti dost awaaz ka asal TTS preview (03-custom-dost-cheeky,
 // mp3 64k). Ye custom awaaz abhi Live call mein seedhi nahi lagti; live-test page
@@ -5454,7 +5718,9 @@ var index_default = {
         await saveConversation(env, { role: "user", source: "phone", kind: "chat", text: command, ref: userRef });
       }
       await hubBroadcast(env, { type: "queue", queue_id: r.meta.last_row_id, status: "queued" });
-      return json({ ok: true, queue_id: r.meta.last_row_id, persona: personaPublic(persona), timings: { queued_at: Date.now() },
+      return json({ ok: true, queue_id: r.meta.last_row_id,
+        expires_at: new Date(Date.now() + QUEUE_COMMAND_TTL_MS).toISOString(),
+        persona: personaPublic(persona), timings: { queued_at: Date.now() },
         ref: userRef, canonical_id: userRef,
         idempotency_key: cleanIdempotencyKey(body.idempotency_key) });
     }
@@ -5464,23 +5730,24 @@ var index_default = {
       const queueId = parseInt(url.searchParams.get("queue_id") || "", 10);
       if (!queueId) return json({ ok: false, error: "queue_id is required" }, 400);
       await ensureQueueApproval(env);
+      await expireStaleQueued(env);
       const queue = await env.SYSTEM_DB.prepare(
         "SELECT id, command, source, status, created_at, task_id, approval, approval_question, approval_id FROM queue WHERE id = ?"
       ).bind(queueId).first();
       if (!queue) return json({ ok: false, error: "queue item not found" }, 404);
+      // Sirf exact task_id wala task. Command-text match se purana
+      // wohi-command natija naye kaam ka kabhi nahi banta (audit).
       let task = null;
       if (queue.task_id) {
         task = await env.SYSTEM_DB.prepare(
           "SELECT id, command, source, status, created_at, finished_at, report, approval FROM tasks WHERE id = ?"
         ).bind(queue.task_id).first();
       }
-      if (!task) {
-        task = await env.SYSTEM_DB.prepare(
-          "SELECT id, command, source, status, created_at, finished_at, report, approval FROM tasks WHERE command = ? AND source = 'remote-phone' ORDER BY created_at DESC LIMIT 1"
-        ).bind(queue.command).first();
-      }
-      const needsApproval2 = queue.status === "awaiting_approval" || task?.status === "awaiting_approval";
-      const approvedRaw = queue.approval ?? task?.approval ?? null;
+      // Approval haalat sirf queue row ki hai: approve ke baad queue
+      // running ho jati hai, purana task/approval sheet dobara
+      // nahi kholta aur aglay step par nahi lagta.
+      const needsApproval2 = queue.status === "awaiting_approval";
+      const approvedRaw = queue.approval ?? null;
       const approved = approvedRaw === "approved" ? true : approvedRaw === "denied" ? false : null;
       const approvalDetail = needsApproval2 ? {
         queue_id: queue.id,
@@ -5489,7 +5756,11 @@ var index_default = {
         command: queue.command || "",
         detail_missing: !queue.approval_question
       } : null;
-      return json({ ok: true, queue, task: task || null, needs_approval: needsApproval2,
+      const expired = queue.status === "expired";
+      return json({ ok: true, queue, task: task || null,
+        task_id: queue.task_id || null,
+        expired, expiry_reason: expired ? QUEUE_EXPIRY_REASON : null,
+        needs_approval: needsApproval2,
         approval_detail: approvalDetail, approved, quota: await getQuota(env) });
     }
     if (request.method === "POST" && path === "/remote/approve") {
@@ -5524,9 +5795,18 @@ var index_default = {
       if (body.approved && !queue.approval_question) {
         return json({ ok: false, error: "asal sensitive step ki tafseel nahi aayi, blind approve nahi hoga" }, 409);
       }
-      const updated = await env.SYSTEM_DB.prepare(
-        "UPDATE queue SET approval = ? WHERE id = ? AND status = 'awaiting_approval' AND approval IS NULL"
-      ).bind(decision, queueId).run();
+      // Faisla aur status ek hi atomic update mein: approve/reject
+      // ke baad queue running hai, awaiting mein phansi nahi rehti
+      // aur sheet har poll par dobara nahi khulti. Approval value
+      // row par rehti hai taake backend _phone_approval parh sakay;
+      // agla sensitive step naya round bana kar usay saaf karta hai.
+      const updated = queue.approval_id
+        ? await env.SYSTEM_DB.prepare(
+            "UPDATE queue SET approval = ?, status='running' WHERE id = ? AND status = 'awaiting_approval' AND approval IS NULL AND approval_id = ?"
+          ).bind(decision, queueId, queue.approval_id).run()
+        : await env.SYSTEM_DB.prepare(
+            "UPDATE queue SET approval = ?, status='running' WHERE id = ? AND status = 'awaiting_approval' AND approval IS NULL"
+          ).bind(decision, queueId).run();
       if (!updated.meta || updated.meta.changes === 0) {
         return json({ ok: false, error: "already decided" }, 409);
       }
@@ -5534,8 +5814,10 @@ var index_default = {
         await env.SYSTEM_DB.prepare("UPDATE tasks SET approval = ? WHERE id = ?").bind(decision, queue.task_id).run();
       }
       await hubBroadcast(env, { type: "approval", queue_id: queueId,
-        approval_id: queue.approval_id || null, approved: body.approved });
-      return json({ ok: true, approved: body.approved });
+        approval_id: queue.approval_id || null, approved: body.approved,
+        status: "running" });
+      return json({ ok: true, approved: body.approved, status: "running",
+        approval_id: queue.approval_id || null });
     }
     if (request.method === "POST" && path === "/remote/stop") {
       const body = await request.json().catch(() => ({}));
@@ -5549,7 +5831,7 @@ var index_default = {
       if (queue.session_id != null && queue.session_id !== check.session.id) {
         return json({ ok: false, error: "queue item belongs to another session" }, 403);
       }
-      await env.SYSTEM_DB.prepare("UPDATE queue SET status='stopped' WHERE id=? AND status IN ('queued','running','awaiting_approval')").bind(queueId).run();
+      await env.SYSTEM_DB.prepare("UPDATE queue SET status='stopped', approval=NULL WHERE id=? AND status IN ('queued','running','awaiting_approval')").bind(queueId).run();
       if (queue.task_id) await env.SYSTEM_DB.prepare("UPDATE tasks SET status='stopped', finished_at=? WHERE id=?").bind(nowISO(), queue.task_id).run();
       await hubBroadcast(env, { type: "queue_status", queue_id: queueId, status: "stopped" });
       return json({ ok: true, stopped: true });
@@ -5823,6 +6105,8 @@ var index_default = {
       const result = await runPlanWithSearch(env, prompt, memories, body.persona, body.state);
       if (result.error) return json({ ok: false, error: result.error }, 502);
       const plan = sanitisePlan(result.plan, command);
+      if (plan.invalid)
+        return planInvalidResponse(plan, { quota: await getQuota(env) });
       return json({ ok: true, plan, needs_approval: needsApproval(plan), quota: await getQuota(env) });
     }
     if (request.method === "POST" && path === "/brain") {
@@ -5831,7 +6115,12 @@ var index_default = {
       const memories = await retrieveMemories(env, body.prompt);
       const result = await runPlanWithSearch(env, body.prompt, memories, body.persona, body.state);
       if (result.error) return json({ ok: false, error: result.error }, 502);
-      const plan = sanitisePlan(result.plan, body.prompt); return json({ ok: true, plan, needs_approval: needsApproval(plan), searched: result.searched || false, search_provider: result.search_provider || null, quota: await getQuota(env) });
+      const plan = sanitisePlan(result.plan, body.prompt);
+      if (plan.invalid)
+        return planInvalidResponse(plan, { searched: result.searched || false,
+          search_provider: result.search_provider || null,
+          quota: await getQuota(env) });
+      return json({ ok: true, plan, needs_approval: needsApproval(plan), searched: result.searched || false, search_provider: result.search_provider || null, quota: await getQuota(env) });
     }
     if (request.method === "POST" && path === "/command") {
       const commandStarted = Date.now();
@@ -5883,16 +6172,28 @@ var index_default = {
           }
         }
       }
+      // Queue row par task_id shuru mein exact lagao (audit: task_id
+      // aakhir mein milta tha, darmiyan mein /remote/status purana
+      // wohi-command task utha leta tha). Pehli link jeetti hai,
+      // stopped/done row ki pehchan nahi badalti.
+      const linkQueueId = parseInt(body.queue_id, 10);
+      if (linkQueueId) {
+        await env.SYSTEM_DB.prepare(
+          "UPDATE queue SET task_id=? WHERE id=? AND (task_id IS NULL OR task_id=?)"
+        ).bind(taskId, linkQueueId, taskId).run().catch(() => {});
+      }
       const memories = await retrieveMemories(env, body.command);
       const result = await runPlanWithSearch(env, body.command, memories, body.persona, body.state);
+      const plan = result.error ? null : sanitisePlan(result.plan, body.command);
+      const planFailed = !!result.error || !!plan?.invalid;
       if (taskInserted) {
         await env.SYSTEM_DB.prepare(
           "UPDATE tasks SET status=? WHERE id=?"
-        ).bind(result.error ? "failed" : "running", taskId).run().catch(() => {});
+        ).bind(planFailed ? "failed" : "running", taskId).run().catch(() => {});
       } else {
         await env.SYSTEM_DB.prepare(
           "INSERT INTO tasks (id, command, source, status, created_at) VALUES (?, ?, ?, ?, ?)"
-        ).bind(taskId, body.command, body.source || "laptop", result.error ? "failed" : "running", nowISO()).run();
+        ).bind(taskId, body.command, body.source || "laptop", planFailed ? "failed" : "running", nowISO()).run();
       }
       // Phone queue wala user message pehle hi save hai; desktop se
       // seedha aaya command yahan save hota hai taake dono par dikhe.
@@ -5904,12 +6205,27 @@ var index_default = {
       if (result.error) return json({ ok: false, task_id: taskId, error: result.error,
         idempotency_key: idemKey, history_ref: userRef,
         agent_history_ref: agentRef, canonical_id: userRef }, 502);
+      if (plan.invalid) {
+        await saveConversation(env, { role: "agent",
+          source: body.source === "remote-phone" ? "phone" : "pc",
+          kind, text: plan.reply, ref: agentRef }).catch(() => null);
+        return planInvalidResponse(plan, {
+        task_id: taskId, memories,
+        searched: result.searched || false,
+        search_provider: result.search_provider || null,
+        persona: personaPublic(await getPersona(env, body.persona)),
+        mood: moodPublic(await getMood(env)),
+        idempotency_key: idemKey, history_ref: userRef,
+        agent_history_ref: agentRef, canonical_id: userRef,
+        timings: { brain_ms: Date.now() - commandStarted, server_at: Date.now() },
+        quota: await getQuota(env) });
+      }
       return json({
         ok: true,
         task_id: taskId,
-        plan: sanitisePlan(result.plan, body.command),
+        plan,
         memories,
-        needs_approval: needsApproval(sanitisePlan(result.plan, body.command)),
+        needs_approval: needsApproval(plan),
         searched: result.searched || false,
         search_provider: result.search_provider || null,
         persona: personaPublic(await getPersona(env, body.persona)),
@@ -5926,23 +6242,60 @@ var index_default = {
       const r = await env.SYSTEM_DB.prepare(
         "INSERT INTO queue (command, source, status, created_at) VALUES (?, ?, 'queued', ?)"
       ).bind(body.command, body.source || "laptop", nowISO()).run();
-      return json({ ok: true, queue_id: r.meta.last_row_id });
+      return json({ ok: true, queue_id: r.meta.last_row_id,
+        expires_at: new Date(Date.now() + QUEUE_COMMAND_TTL_MS).toISOString() });
     }
     if (request.method === "GET" && path === "/queue") {
+      // Phone Stop backend ko asal mein milay (audit): stopped aur
+      // expired row bhi queue mein jati hai (pichlay 24 ghantay),
+      // taake backend _queue_stopped usay dekh kar ruk sakay.
+      // Contract: queue[] mein har row ka status asal hai;
+      // stopped_queue_ids / expired_queue_ids alag fehrist bhi hai.
+      // Stopped/expired row ki approval hamesha null hai, purana
+      // faisla dobara nahi lagta. Done/failed row nahi aati.
+      await ensureQueueApproval(env);
+      await expireStaleQueued(env);
+      const recentCutoff = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
       const { results } = await env.SYSTEM_DB.prepare(
-        "SELECT id, command, source, status, created_at, task_id, approval FROM queue WHERE status IN ('queued','running','awaiting_approval') ORDER BY id ASC"
-      ).all();
-      return json({ ok: true, queue: results || [] });
+        "SELECT id, command, source, status, created_at, task_id, approval, approval_id FROM queue WHERE status IN ('queued','running','awaiting_approval') OR (status IN ('stopped','expired') AND created_at >= ?) ORDER BY id ASC"
+      ).bind(recentCutoff).all();
+      const rows = (results || []).map((row) =>
+        ["stopped", "expired"].includes(row.status)
+          ? { ...row, approval: null,
+              expiry_reason: row.status === "expired" ? QUEUE_EXPIRY_REASON : null }
+          : row);
+      return json({ ok: true, queue: rows,
+        stopped_queue_ids: rows.filter((r) => r.status === "stopped").map((r) => r.id),
+        expired_queue_ids: rows.filter((r) => r.status === "expired").map((r) => r.id) });
     }
     if (request.method === "POST" && path === "/queue/update") {
       const body = await request.json().catch(() => ({}));
       if (!body.queue_id || !body.status) return json({ ok: false, error: "queue_id and status are required" }, 400);
-      if (!["running", "done", "failed", "stopped", "awaiting_approval"].includes(body.status)) return json({ ok: false, error: "invalid status" }, 400);
+      if (!["running", "done", "failed", "stopped", "awaiting_approval", "expired"].includes(body.status)) return json({ ok: false, error: "invalid status" }, 400);
       if (body.status === "running") {
+        // Purana queued hukam claim nahi hota: pehle expire karo,
+        // phir atomic claim. Backend claimed:false dekh kar rukta hai.
+        await expireStaleQueued(env);
+        const existing = await env.SYSTEM_DB.prepare(
+          "SELECT id, status, task_id FROM queue WHERE id = ?"
+        ).bind(body.queue_id).first();
+        if (!existing)
+          return json({ ok: true, updated: body.queue_id, status: "missing", claimed: false });
+        if (existing.status === "expired")
+          return json({ ok: true, updated: body.queue_id, status: "expired",
+            claimed: false, expired: true, expiry_reason: QUEUE_EXPIRY_REASON });
+        if (existing.status !== "queued")
+          return json({ ok: true, updated: body.queue_id,
+            status: existing.status, claimed: false });
         // Atomic claim: only one PC instance wins a queued item.
-        const claimed = await env.SYSTEM_DB.prepare(
-          "UPDATE queue SET status='running' WHERE id=? AND status='queued'"
-        ).bind(body.queue_id).run();
+        // task_id saath aaye to wohi exact pehchan row par lagti hai.
+        const claimed = body.task_id
+          ? await env.SYSTEM_DB.prepare(
+              "UPDATE queue SET status='running', task_id=? WHERE id=? AND status='queued'"
+            ).bind(body.task_id, body.queue_id).run()
+          : await env.SYSTEM_DB.prepare(
+              "UPDATE queue SET status='running' WHERE id=? AND status='queued'"
+            ).bind(body.queue_id).run();
         const won = !!(claimed.meta && claimed.meta.changes > 0);
         return json({ ok: true, updated: body.queue_id, status: "running", claimed: won });
       }
@@ -5952,17 +6305,32 @@ var index_default = {
         // asal sensitive step aur is round ki apni approval_id rakho
         // taake phone blind approve na kare aur purana faisla na lage.
         await ensureQueueApproval(env);
-        approvalId = crypto.randomUUID();
+        approvalId = (typeof (body.approval_id || body.approval_round) === "string" &&
+          (body.approval_id || body.approval_round).length <= 200)
+          ? (body.approval_id || body.approval_round)
+          : crypto.randomUUID();
         approvalQuestion = approvalQuestionFrom(body);
-        if (body.task_id) {
-          await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, task_id=?, approval=NULL, approval_question=?, approval_id=? WHERE id=?").bind(body.status, body.task_id, approvalQuestion, approvalId, body.queue_id).run();
-        } else {
-          await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, approval=NULL, approval_question=?, approval_id=? WHERE id=?").bind(body.status, approvalQuestion, approvalId, body.queue_id).run();
+        // Stopped/expired/done row approval round mein wapas nahi
+        // aati: phone Stop ke baad sheet dobara nahi khulti.
+        const awaitingUpd = body.task_id
+          ? await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, task_id=?, approval=NULL, approval_question=?, approval_id=? WHERE id=? AND status IN ('queued','running','awaiting_approval')").bind(body.status, body.task_id, approvalQuestion, approvalId, body.queue_id).run()
+          : await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, approval=NULL, approval_question=?, approval_id=? WHERE id=? AND status IN ('queued','running','awaiting_approval')").bind(body.status, approvalQuestion, approvalId, body.queue_id).run();
+        if (!awaitingUpd.meta || awaitingUpd.meta.changes === 0) {
+          const existing = await env.SYSTEM_DB.prepare(
+            "SELECT status FROM queue WHERE id = ?").bind(body.queue_id).first();
+          return json({ ok: false,
+            error: "queue item ab approval nahi le sakta, haalat: " +
+              (existing?.status || "missing"),
+            status: existing?.status || "missing" }, 409);
         }
+      } else if (body.status === "stopped") {
+        await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, approval=NULL WHERE id=? AND status IN ('queued','running','awaiting_approval')").bind(body.status, body.queue_id).run();
       } else if (body.task_id) {
-        await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, task_id=? WHERE id=?").bind(body.status, body.task_id, body.queue_id).run();
+        // Phone stop/expire jeet-ta hai: baad wala done/failed
+        // stopped row ko zinda nahi karta.
+        await env.SYSTEM_DB.prepare("UPDATE queue SET status=?, task_id=? WHERE id=? AND status NOT IN ('stopped','expired')").bind(body.status, body.task_id, body.queue_id).run();
       } else {
-        await env.SYSTEM_DB.prepare("UPDATE queue SET status=? WHERE id=?").bind(body.status, body.queue_id).run();
+        await env.SYSTEM_DB.prepare("UPDATE queue SET status=? WHERE id=? AND status NOT IN ('stopped','expired')").bind(body.status, body.queue_id).run();
       }
       await hubBroadcast(env, { type: "queue_status", queue_id: body.queue_id, status: body.status, task_id: body.task_id || null,
         approval_id: approvalId, approval_question: approvalQuestion });
@@ -5980,7 +6348,7 @@ var index_default = {
         await env.SYSTEM_DB.prepare("UPDATE tasks SET status='stopped', finished_at=? WHERE id=?").bind(nowISO(), body.task_id).run();
       }
       if (body.queue_id) {
-        await env.SYSTEM_DB.prepare("UPDATE queue SET status='stopped' WHERE id=?").bind(body.queue_id).run();
+        await env.SYSTEM_DB.prepare("UPDATE queue SET status='stopped', approval=NULL WHERE id=? AND status IN ('queued','running','awaiting_approval')").bind(body.queue_id).run();
       }
       return json({ ok: true, stopped: true });
     }
@@ -6077,6 +6445,8 @@ var index_default = {
   }
 };
 export {
+  cleanReply,
+  stripNoAccessClaims,
   RemoteHub,
   index_default as default
 };

@@ -98,11 +98,107 @@
     createIdempotencyGate: createIdempotencyGate
   };
   if (typeof window !== "undefined") window.PCAgentIdentity = PCAgentIdentity;
+  /* UI state core (pure hisa, audit 2026-12-22 Raasta 1): har fetch
+     par timeout, backend restart ke baad 404 unknown job ki pehchan,
+     reload par chal raha job adopt karne ka chunao, aur stored job
+     id ki shakal. DOM ke baghair node mein test hota hai. */
+  function fetchWithTimeout(fetchFn, url, opts, timeoutMs) {
+    opts = opts || {};
+    var ms = timeoutMs > 0 ? timeoutMs : 20000;
+    if (typeof AbortController === "undefined") return fetchFn(url, opts);
+    var controller = new AbortController();
+    var timedOut = false;
+    var timer = setTimeout(function () {
+      timedOut = true; controller.abort();
+    }, ms);
+    var callerSignal = opts.signal || null;
+    function onCallerAbort() { controller.abort(); }
+    if (callerSignal) {
+      if (callerSignal.aborted) controller.abort();
+      else if (callerSignal.addEventListener)
+        callerSignal.addEventListener("abort", onCallerAbort);
+    }
+    var fetchOpts = Object.assign({}, opts, { signal: controller.signal });
+    function cleanup() {
+      clearTimeout(timer);
+      if (callerSignal && callerSignal.removeEventListener)
+        callerSignal.removeEventListener("abort", onCallerAbort);
+    }
+    return Promise.resolve()
+      .then(function () { return fetchFn(url, fetchOpts); })
+      .then(function (r) { cleanup(); return r; }, function (e) {
+        cleanup();
+        if (timedOut) {
+          var err = new Error("request timeout (" + ms + "ms)");
+          err.name = "TimeoutError"; err.code = "timeout";
+          throw err;
+        }
+        throw e;
+      });
+  }
+  var ACTIVE_JOB_STATUSES = ["queued", "running", "awaiting_approval"];
+  function isActiveJobStatus(status) {
+    return ACTIVE_JOB_STATUSES.indexOf(status) >= 0;
+  }
+  function isUnknownJobResponse(d) {
+    return !!d && d.ok === false &&
+      (d._httpStatus === 404 || d.error === "unknown job");
+  }
+  /* Discover chunao: chal raha (active) kaam sab se pehle, lekin
+     call wala job periodic discover adopt nahi karta (call UI usay
+     khud dikhati hai; reload par stored id se adopt hota hai).
+     Phone ka khatam shuda unseen job purane rawaiye ki tarah ek
+     dafa dikhta hai. Khatam shuda laptop job adopt nahi hota —
+     woh stored id se sirf ek dafa wapas aata hai. */
+  function pickAdoptableJob(jobs, seenRemoteJobs) {
+    var list = (jobs || []).filter(function (j) {
+      return j && j.id != null;
+    });
+    var i, job;
+    for (i = list.length - 1; i >= 0; i--) {
+      job = list[i];
+      if (isActiveJobStatus(job.status) && job.source !== "call")
+        return job;
+    }
+    for (i = list.length - 1; i >= 0; i--) {
+      job = list[i];
+      if (job.source === "remote-phone" &&
+          !(seenRemoteJobs && seenRemoteJobs[job.id])) return job;
+    }
+    return null;
+  }
+  function serializeStoredJob(id, savedAt, source) {
+    var out = { id: String(id), savedAt: savedAt || Date.now() };
+    if (source) out.source = String(source);
+    return JSON.stringify(out);
+  }
+  function parseStoredJob(raw) {
+    if (!raw) return null;
+    try {
+      var d = JSON.parse(raw);
+      if (!d || d.id == null || String(d.id) === "") return null;
+      var out = { id: String(d.id), savedAt: d.savedAt || 0 };
+      if (d.source) out.source = String(d.source);
+      return out;
+    } catch (e) { return null; }
+  }
+  var PCAgentBridgeCore = {
+    fetchWithTimeout: fetchWithTimeout,
+    isActiveJobStatus: isActiveJobStatus,
+    isUnknownJobResponse: isUnknownJobResponse,
+    pickAdoptableJob: pickAdoptableJob,
+    serializeStoredJob: serializeStoredJob,
+    parseStoredJob: parseStoredJob
+  };
+  if (typeof window !== "undefined")
+    window.PCAgentBridgeCore = PCAgentBridgeCore;
   /* Headless behavior tests (node) ke liye: DOM na ho to sirf pure
-     identity hisa de kar ruk jao, poori UI chalane ki koshish nahi. */
+     identity/core hisa de kar ruk jao, poori UI chalane ki koshish nahi. */
   if (typeof document === "undefined") {
-    if (typeof globalThis !== "undefined")
+    if (typeof globalThis !== "undefined") {
       globalThis.PCAgentIdentity = PCAgentIdentity;
+      globalThis.PCAgentBridgeCore = PCAgentBridgeCore;
+    }
     return;
   }
   var BASE = "http://127.0.0.1:47831";
@@ -158,16 +254,38 @@
   var online = false, currentJob = null, pollTimer = null, seenEvents = 0;
   var seenRemoteJobs = {};
 
+  /* Har fetch par timeout (AbortController): pehle koi timeout nahi
+     tha, submit atak jaye to input kho jata tha aur Stop bhi nahi
+     chalta tha. Default 20s; sust kaam (transcription, wishes
+     review) apna timeoutMs dete hain, tez poll chhota. Timeout ya
+     caller-abort par backend gira sabit nahi hota, is liye woh
+     rediscover nahi chalata. */
   function api(path, opts) {
     opts = opts || {};
+    var timeoutMs = opts.timeoutMs;
+    delete opts.timeoutMs;
+    if (!timeoutMs) {
+      /* Tez poll chhota timeout taake atakti request agli poll ke
+         upar na charhay; baqi sab default 20s. */
+      if (path === "/api/system") timeoutMs = 5000;
+      else if (path === "/api/quota" || path.indexOf("/api/jobs/") === 0)
+        timeoutMs = 10000;
+      else if (path === "/api/live/token") timeoutMs = 30000;
+    }
     var ready = bridgeFound ? bridgeReady : rediscover();
     return ready.then(function () {
       opts.headers = Object.assign({ "Content-Type": "application/json",
         "X-PC-Agent-Bridge": "1", "X-PC-Agent-Token": bridgeToken },
         opts.headers || {});
-      return fetch(BASE + path, opts).then(function (r) {
-        return r.json().then(function (d) { d._httpStatus = r.status; return d; });
-      }).catch(function (e) {
+      return fetchWithTimeout(function (url, fetchOpts) {
+        return fetch(url, fetchOpts).then(function (r) {
+          return r.json().then(function (d) {
+            d._httpStatus = r.status; return d;
+          });
+        });
+      }, BASE + path, opts, timeoutMs || 20000).catch(function (e) {
+        if (e && (e.name === "TimeoutError" || e.name === "AbortError"))
+          throw e;
         /* Backend gira ya port badal gaya: agli koshish naye port
            par hogi, purane par atki nahi rahegi. */
         bridgeFound = false;
@@ -175,6 +293,32 @@
         throw e;
       });
     });
+  }
+  /* Reload par chal raha job/approval wapas: current job ki id
+     localStorage mein rehti hai (sirf id + source, command ka text
+     nahi). Load par adopt hota hai; khatam honay par bhool jata
+     hai. Call wala job bhi yahin yaad hota hai taake reload ke
+     baad chat mein nazar aye, lekin call live ho to periodic
+     discover usay beech mein adopt nahi karta. */
+  var CURRENT_JOB_KEY = "pcAgentCurrentJobV1";
+  function rememberCurrentJob(id, source) {
+    if (id == null) return;
+    try {
+      localStorage.setItem(CURRENT_JOB_KEY,
+        serializeStoredJob(id, Date.now(), source));
+    } catch (e) {}
+  }
+  function forgetCurrentJob(id) {
+    try {
+      var stored = parseStoredJob(localStorage.getItem(CURRENT_JOB_KEY));
+      if (!id || (stored && String(stored.id) === String(id)))
+        localStorage.removeItem(CURRENT_JOB_KEY);
+    } catch (e) {}
+  }
+  function readStoredJob() {
+    try {
+      return parseStoredJob(localStorage.getItem(CURRENT_JOB_KEY));
+    } catch (e) { return null; }
   }
   function toast(msg) {
     var t = $("#toast"); if (!t) return;
@@ -193,6 +337,9 @@
     if (!STATE_LABELS[state]) state = "idle";
     agentState = state;
     document.body.setAttribute("data-agent-state", state);
+    /* Phase 1 avatar: wohi asal state avatar stage ko bhi jaye. */
+    document.dispatchEvent(new CustomEvent("pcagent:agent-state",
+      { detail: { state: state, label: label || STATE_LABELS[state] } }));
     var orb = $("#orbwrap"); if (orb) orb.setAttribute("data-state", state);
     var txt = label || STATE_LABELS[state];
     var os = $("#orbstate"); if (os) os.innerHTML = "<b></b>";
@@ -415,6 +562,8 @@
   }
   window.PCAgentBridge = { api: api, toast: toast,
     setAgentState: setAgentState, noteLocalCallRef: noteLocalCallRef,
+    rememberCurrentJob: rememberCurrentJob,
+    forgetCurrentJob: forgetCurrentJob,
     identity: PCAgentIdentity };
   tickSystem(); tickQuota();
   setInterval(tickSystem, 2000);
@@ -484,6 +633,11 @@
   }
   function finishJob(job) {
     clearInterval(pollTimer); pollTimer = null; currentJob = null;
+    pollInFlight = false;
+    /* Khatam shuda job reload par dobara adopt na ho. Sirf wohi id
+       bhoolo jo khatam hui hai; submit fail (bina id) par kisi aur
+       chal rahay job ki yaad nahi mit ti. */
+    if (job && job.id != null) forgetCurrentJob(job.id);
     showStop(false);
     showTyping(false);
     $("#approval").classList.remove("show");
@@ -500,10 +654,28 @@
     }
     var log = $("#chatlog"); log.scrollTop = log.scrollHeight;
   }
+  var pollInFlight = false;
+  function startPolling() {
+    clearInterval(pollTimer);
+    pollTimer = setInterval(pollJob, 500);
+  }
   function pollJob() {
-    if (!currentJob) return;
-    api("/api/jobs/" + currentJob).then(function (d) {
-      if (!d.ok) return;
+    if (!currentJob || pollInFlight) return;
+    var jobId = currentJob;
+    pollInFlight = true;
+    api("/api/jobs/" + jobId).then(function (d) {
+      pollInFlight = false;
+      if (currentJob !== jobId) return;
+      if (!d.ok) {
+        /* Backend restart ke baad job ghayab: pehle poll khamoshi se
+           return kar deta tha aur UI hamesha atki rehti thi. Ab saaf
+           finish, currentJob clear, ho gaya ka jhoota dawa nahi. */
+        if (isUnknownJobResponse(d)) {
+          finishJob({ id: jobId, status: "failed",
+            answer: "Backend restart ho gaya lagta hai yaar, is kaam ki halat ab maloom nahi. Ho gaya nahi keh sakta — kaam dobara keh do, main phir se kar dun ga." });
+        }
+        return;
+      }
       var job = d.job;
       (job.events || []).slice(seenEvents).forEach(function (ev) {
         if (ev.kind === "step") addStepLine(ev.text);
@@ -521,7 +693,53 @@
         $("#approval").classList.remove("show");
       }
       if (["done", "failed", "stopped"].indexOf(job.status) >= 0) finishJob(job);
-    }).catch(function () { /* transient; next poll retries */ });
+    }).catch(function () {
+      pollInFlight = false;
+      /* Transient (backend restart ka darmiyani lamha bhi): agli
+         poll dobara try karegi; job asal mein ghayab ho to 404 par
+         upar saaf finish ho jayega, hamesha atki nahi rahegi. */
+    });
+  }
+  function jobLabel(job) {
+    if (job.command === "__pc_agent_screen__") return "Phone se screen manga";
+    if (job.source === "remote-phone") return "Phone: " + job.command;
+    return job.command || "Chal raha kaam";
+  }
+  function adoptJob(job) {
+    currentJob = job.id;
+    rememberCurrentJob(job.id, job.source);
+    showActivity(jobLabel(job));
+    noteActivityJob(job, null);
+    startPolling(); pollJob();
+  }
+  /* Reload adopt: stored id wala job backend se confirm karke wohi
+     activity view mein wapas lao (approval card poll se khud
+     aayega). 404 ho to stored id saaf karke sach batao. Backend
+     abhi utha na ho to stored rakho, discover dobara try karega.
+     Call live ho to call wala job beech mein adopt na karo. */
+  var adoptInFlight = false;
+  function adoptStoredJob() {
+    if (currentJob || submitInFlight || adoptInFlight)
+      return Promise.resolve(false);
+    var stored = readStoredJob();
+    if (!stored) return Promise.resolve(false);
+    if (stored.source === "call") {
+      var callLabel = $("#btnCallLabel");
+      if (callLabel && callLabel.textContent === "Live")
+        return Promise.resolve(false);
+    }
+    adoptInFlight = true;
+    return api("/api/jobs/" + encodeURIComponent(stored.id))
+      .then(function (d) {
+        adoptInFlight = false;
+        if (currentJob || submitInFlight) return false;
+        if (d.ok && d.job) { adoptJob(d.job); return true; }
+        if (isUnknownJobResponse(d)) {
+          forgetCurrentJob(stored.id);
+          toast("Pichla kaam backend restart ki wajah se nahi mila yaar, woh dobara keh do");
+        }
+        return false;
+      }).catch(function () { adoptInFlight = false; return false; });
   }
   /* Remote-phone jobs: the phone queues commands through the Worker and
      the backend runs them, but this UI only ever polled jobs it started
@@ -529,27 +747,33 @@
      them and adopt the newest unseen one into the same activity view
      (approval/stop then work from the desktop too). */
   function discoverRemoteJobs() {
-    if (currentJob) return;
+    if (currentJob || submitInFlight) return;
+    /* Stored job (reload wala) sab se pehle; backend load par utha
+       na ho to yahin se dobara koshish hoti hai. */
+    if (readStoredJob()) { adoptStoredJob(); return; }
     api("/api/jobs").then(function (d) {
-      if (!d.ok || currentJob) return;
-      var remote = (d.jobs || []).filter(function (j) {
-        return j.source === "remote-phone" && !seenRemoteJobs[j.id];
-      });
-      if (!remote.length) return;
-      var job = remote[remote.length - 1];
-      /* Older unseen remote jobs are history; only show the newest. */
-      remote.forEach(function (j) { seenRemoteJobs[j.id] = true; });
-      currentJob = job.id;
-      var label = job.command === "__pc_agent_screen__"
-        ? "Phone se screen manga" : "Phone: " + job.command;
-      showActivity(label);
-      noteActivityJob(job, null);
-      pollTimer = setInterval(pollJob, 500); pollJob();
+      if (!d.ok || currentJob || submitInFlight) return;
+      /* Chal raha laptop/phone job bhi adopt ho (reload par sirf
+         phone wala nahi); chunao pickAdoptableJob karta hai. */
+      var job = pickAdoptableJob(d.jobs || [], seenRemoteJobs);
+      if (!job) return;
+      if (job.source === "remote-phone") {
+        /* Older unseen remote jobs are history; only show the newest. */
+        (d.jobs || []).forEach(function (j) {
+          if (j.source === "remote-phone") seenRemoteJobs[j.id] = true;
+        });
+      }
+      adoptJob(job);
     }).catch(function () { /* backend offline; system tick reports it */ });
   }
   setInterval(discoverRemoteJobs, 2000);
   var form = $("#cmdform");
-  var submitInFlight = false;
+  var submitInFlight = false, submitAbort = null,
+      submitStopRequested = false;
+  /* Load par stored job adopt karo (reload wala chal raha
+     kaam/approval wapas); backend dair se uthe to discover
+     interval dobara try karta rahega. */
+  adoptStoredJob();
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     var input = $("#cmdinput"), v = input.value.trim();
@@ -559,23 +783,44 @@
        bhejna legit repeat hai, woh nahi rukta. */
     if (!v || currentJob || submitInFlight) return;
     if (!online) { toast("Backend is not ready yet — wait a moment or reopen the app"); return; }
-    input.value = "";
     var idempotencyKey = newIdempotencyKey("pc-chat");
-    submitInFlight = true;
+    submitInFlight = true; submitStopRequested = false;
+    submitAbort = typeof AbortController !== "undefined"
+      ? new AbortController() : null;
     showActivity(v, idempotencyKey);
-    api("/api/command", { method: "POST", body: JSON.stringify({
-        command: v, idempotency_key: idempotencyKey, source: "pc" }) })
+    /* Input abhi saaf nahi hota: submit atak jaye, timeout ho ya
+       Stop dabay to likhi baat input mein mehfooz rehti hai. Job
+       start confirm honay par hi input saaf hota hai, woh bhi tab
+       jab user ne darmiyan mein kuch aur na likha ho. */
+    api("/api/command", { method: "POST", timeoutMs: 15000,
+        signal: submitAbort ? submitAbort.signal : undefined,
+        body: JSON.stringify({
+          command: v, idempotency_key: idempotencyKey, source: "pc" }) })
       .then(function (d) {
-        submitInFlight = false;
+        submitInFlight = false; submitAbort = null;
         if (!d.ok) { toast(d.error || "Could not start"); finishJob({ status: "failed", answer: d.error }); return; }
+        if (input.value.trim() === v) input.value = "";
         currentJob = d.job.id;
+        rememberCurrentJob(d.job.id, d.job.source);
         noteActivityJob(d.job, idempotencyKey);
-        pollTimer = setInterval(pollJob, 500); pollJob();
+        startPolling(); pollJob();
+        /* Submit ke darmiyan Stop dabaya tha lekin job phir bhi
+           ban gaya: ab asal job ko stop karo. */
+        if (submitStopRequested) {
+          submitStopRequested = false;
+          stopJob();
+        }
       })
-      .catch(function () {
-        submitInFlight = false;
-        finishJob({ status: "failed",
-          answer: "Bridge is offline. The desktop shell starts it — reopen the app." });
+      .catch(function (err) {
+        submitInFlight = false; submitAbort = null;
+        var stopped = submitStopRequested;
+        submitStopRequested = false;
+        finishJob({ status: stopped ? "stopped" : "failed",
+          answer: stopped
+            ? "Submit rok diya yaar, tumhari likhi baat input mein mehfooz hai. Agar kaam backend tak pohanch gaya tha to woh yahan khud nazar aayega, wahan Stop daba dena."
+            : (err && err.name === "TimeoutError"
+              ? "Backend ne waqt par jawab nahi diya yaar, tumhari likhi baat input mein mehfooz hai. Kaam backend tak gaya ho to woh yahan khud nazar aayega; na aye to dobara bhej do."
+              : "Bridge is offline. The desktop shell starts it — reopen the app. Tumhari likhi baat input mein mehfooz hai.") });
       });
   });
   $("#cmdinput").addEventListener("keydown", function (e) {
@@ -610,6 +855,15 @@
   }
   var sendBtn = $("#btnSend");
   function stopJob() {
+    /* Submit abhi atak raha hai, job id mili nahi: fetch abort
+       karo. Job phir bhi ban gaya ho to submit handler ya discover
+       use adopt karke Stop ka mauqa dega. */
+    if (submitInFlight && !currentJob) {
+      submitStopRequested = true;
+      if (submitAbort) submitAbort.abort();
+      toast("Rok raha hoon…");
+      return;
+    }
     if (!currentJob || !sendBtn) return;
     sendBtn.disabled = true;
     api("/api/jobs/" + currentJob + "/stop",
@@ -620,13 +874,13 @@
     }).catch(function () { sendBtn.disabled = false; toast("Bridge offline"); });
   }
   if (sendBtn) sendBtn.addEventListener("click", function () {
-    if (!currentJob) return; /* send mode: form submit handles it */
+    if (!currentJob && !submitInFlight) return; /* send mode: form submit handles it */
     stopJob();
   });
   /* Stage 5: Esc = chal raha kaam roko. Call overlay khula ho to
      Esc wahan ka hai, yahan nahi; control overlay alag window hai. */
   document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape" || !currentJob) return;
+    if (e.key !== "Escape" || (!currentJob && !submitInFlight)) return;
     var ov = $("#callOverlay");
     if (ov && ov.classList.contains("on")) return;
     e.preventDefault();
@@ -654,7 +908,7 @@
     recording = false; mic.classList.remove("live");
     mic.setAttribute("aria-pressed", "false");
     setAgentState("thinking", "Transcribing");
-    api("/api/mic/stop", { method: "POST", body: "{}" }).then(function (d) {
+    api("/api/mic/stop", { method: "POST", body: "{}", timeoutMs: 60000 }).then(function (d) {
       setAgentState(online ? "idle" : "offline");
       if (!d.ok) { toast(d.error || "Didn't hear anything"); return; }
       $("#cmdinput").value = d.text;
@@ -791,7 +1045,7 @@
   /* (g) Phone Remote pairing — real Worker code + QR (token never in QR) */
   var pairTimer = null;
   function pair() {
-    api("/api/remote/pair", { method: "POST", body: "{}" }).then(function (d) {
+    api("/api/remote/pair", { method: "POST", body: "{}", timeoutMs: 30000 }).then(function (d) {
       if (!d.ok) { toast(d.error || "Pairing failed — check Settings"); return; }
       $("#paircode").textContent = d.code;
       var box = $("#qrbox");
@@ -836,7 +1090,7 @@
   /* Clear chat: view only, never memory; not while a job runs */
   var clearBtn = $("#btnClearChat");
   if (clearBtn) clearBtn.addEventListener("click", function () {
-    if (currentJob) { toast("Task chal raha hai — pehle Stop karo ya khatam hone do"); return; }
+    if (currentJob || submitInFlight) { toast("Task chal raha hai — pehle Stop karo ya khatam hone do"); return; }
     activityUserKeys = {}; activityAgentKeys = {}; localCallRefs = {};
     $("#activity").hidden = true;
     $("#usermsg").hidden = true;
@@ -918,7 +1172,7 @@
   var wishReviewBtn=$("#btnWishReview");
   if(wishReviewBtn)wishReviewBtn.addEventListener("click",function(){
     wishReviewBtn.disabled=true;toast("Khud jaiza le raha hoon\u2026");
-    api("/api/wishes",{method:"POST",body:JSON.stringify({action:"review",force:true})})
+    api("/api/wishes",{method:"POST",timeoutMs:60000,body:JSON.stringify({action:"review",force:true})})
       .then(function(d){wishReviewBtn.disabled=false;
         if(d.ok){renderWishes(d.wishes);
           toast(d.new_wishes&&d.new_wishes.length?"Nayi khwahish guftagu mein bata di hai":"Jaiza ho gaya, nayi khwahish nahi hai");}

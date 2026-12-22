@@ -119,9 +119,18 @@ def request(method, path, body=None, timeout=60, *, worker_url=None,
                 raise RuntimeError("Worker reply was too large.")
             return _redact_response(json.loads(raw.decode()), owner_token)
     except urllib.error.HTTPError as e:
-        body = settings_store.redact_secrets(
-            e.read().decode(errors="replace")[:500], owner_token
-        )
+        raw_error = e.read().decode(errors="replace")
+        # Brain plan invalid (502) exception nahi hai: body mein
+        # task_id aur saaf wajah hai, bridge usay failed job banaye,
+        # jhoota done kabhi nahi (audit 2026-12-22).
+        try:
+            parsed_error = json.loads(raw_error)
+        except Exception:
+            parsed_error = None
+        if isinstance(parsed_error, dict) and \
+                parsed_error.get("error_code") == "brain_plan_invalid":
+            return _redact_response(parsed_error, owner_token)
+        body = settings_store.redact_secrets(raw_error[:500], owner_token)
         if e.code == 401:
             raise RuntimeError(
                 f"Worker answered HTTP 401 Unauthorized — owner token may be invalid or expired: {body}"
@@ -401,7 +410,8 @@ def _step_target_path(detail, step=None):
 # list se pehchana jata hai; naam na mile to ye hadd report mein hai.
 _SENSITIVE_GUI_RE = re.compile(
     r"\b(send|submit|post|publish|pay|payment|checkout|buy|purchase|"
-    r"place order|order now|delete|remove|transfer|confirm payment|"
+    r"place order|order now|delete|remove|transfer|confirm|allow|"
+    r"install|uninstall|approve|grant access|"
     r"sign in|log in|login|bhejo|bhej do|bhej dein|delete karo|"
     r"mita do|kharido|ada karo)\b", re.I)
 _MESSAGING_APPS = ("chrome", "whatsapp", "telegram", "gmail", "outlook",
@@ -449,6 +459,12 @@ def _gui_approval_question(action, detail, step, foreground=None):
                     "chal jayegi")
         if "delete" in keys:
             return "Delete dabana hai, is se cheez delete ho sakti hai"
+        if keys == {"alt", "f4"}:
+            return ("Alt+F4 dabana hai, is se samne wali window/app "
+                    "band ho jayegi, unsaved kaam ja sakta hai")
+        if keys in ({"ctrl", "w"}, {"ctrl", "shift", "w"}):
+            return ("Ctrl+W dabana hai, is se tab/window band ho "
+                    "jayegi, unsaved kaam ja sakta hai")
         if "enter" in keys:
             if fg_shell:
                 return (f"'{fg_name}' mein Enter dabana hai, is se "
@@ -491,6 +507,12 @@ def _gui_approval_question(action, detail, step, foreground=None):
                 if "delete" in keys:
                     return (f"{app} mein Delete dabana hai, is se "
                             "cheez delete ho sakti hai")
+                if keys == {"alt", "f4"}:
+                    return (f"{app} mein Alt+F4 dabana hai, is se "
+                            "window/app band ho jayegi")
+                if keys in ({"ctrl", "w"}, {"ctrl", "shift", "w"}):
+                    return (f"{app} mein Ctrl+W dabana hai, is se "
+                            "tab/window band ho jayegi")
                 if "enter" in keys and shell:
                     return (f"{app} (terminal) mein Enter dabana hai, "
                             "is se shell command chal jayegi")
@@ -541,29 +563,81 @@ def _click_target_label(x, y, ui_items=None):
             items = read_ui_list().get("items", [])
         except Exception:
             return ""
+    item = _click_target_item(x, y, items)
+    return str(item.get("name") or "") if item else ""
+
+
+# Bina naam walay (icon-only) controls: Send/Confirm/Allow jaisa
+# kaam icon se bhi ho sakta hai, naam na ho to gate andha tha
+# (audit 2026-12-22). In types par bina naam = approval lazmi.
+_ICON_ONLY_TYPES = {"button", "menuitem", "tabitem", "splitbutton",
+                    "hyperlink", "listitem", "treeitem", "checkbox",
+                    "radiobutton", "menu"}
+
+
+def _click_target_item(x, y, ui_items=None):
+    """Coordinate par asal element (poora dict) ya None. Overlap
+    ho to hassas label, phir bina-naam button, phir sab se chhota
+    element (fail-safe tarjeeh)."""
+    items = ui_items
+    if items is None:
+        try:
+            items = read_ui_list().get("items", [])
+        except Exception:
+            return None
     containing = []
     for item in items or []:
+        if not hands.item_usable(item):
+            continue
         try:
             left, top = int(item["left"]), int(item["top"])
             right, bottom = int(item["right"]), int(item["bottom"])
         except Exception:
             continue
         if left <= x <= right and top <= y <= bottom:
-            containing.append((max(1, (right - left) * (bottom - top)),
-                               str(item.get("name") or "")))
+            containing.append(
+                (max(1, (right - left) * (bottom - top)), item))
     if containing:
-        sensitive = [c for c in containing if _sensitive_gui_label(c[1])]
-        pool = sensitive or containing
-        return min(pool)[1]
-    best, best_dist = "", None
+        sensitive = [c for c in containing
+                     if _sensitive_gui_label(c[1].get("name"))]
+        if sensitive:
+            return min(sensitive, key=lambda c: c[0])[1]
+        icon_only = [c for c in containing
+                     if not str(c[1].get("name") or "").strip()
+                     and str(c[1].get("type") or "").strip().lower()
+                     in _ICON_ONLY_TYPES]
+        if icon_only:
+            return min(icon_only, key=lambda c: c[0])[1]
+        return min(containing, key=lambda c: c[0])[1]
+    best, best_dist = None, None
     for item in items or []:
+        if not hands.item_usable(item):
+            continue
         try:
             dist = abs(int(item["x"]) - x) + abs(int(item["y"]) - y)
         except Exception:
             continue
         if dist <= 40 and (best_dist is None or dist < best_dist):
-            best, best_dist = str(item.get("name") or ""), dist
+            best, best_dist = item, dist
     return best
+
+
+def _matched_label_question(requested, items, foreground_handle=None,
+                            app=""):
+    """Asal matched label par approval gate (audit 2026-12-22):
+    requested "message" se "Send message" dabay ya "now" se
+    "Pay now", to gate requested text nahi, asal label dekhega.
+    Wohi selection jo click karega (foreground pehle), taake gate
+    aur click ek hi element par hon."""
+    item = hands.select_label_match(items, requested,
+                                    foreground_handle)
+    if not item:
+        return None
+    label = str(item.get("name") or "")
+    if _sensitive_gui_label(label):
+        where = ("%s mein " % app) if app else "screen par "
+        return (f"{where}'{label}' dabana hai, ye hassas kaam hai")
+    return None
 
 
 _FOREGROUND_UNSET = object()
@@ -599,20 +673,93 @@ def do_step(step, approval_callback=None, stop_event=None,
     foreground = _foreground_window
     if foreground is _FOREGROUND_UNSET:
         foreground = hands.foreground_window() if action in (
-            "type", "hotkey", "clipboard_paste", "right_click") else None
+            "type", "hotkey", "clipboard_paste", "right_click",
+            "click_text", "use_existing_app") else None
+    fg_handle = foreground.get("handle") \
+        if isinstance(foreground, dict) else None
     gui_question = _gui_approval_question(action, detail, step,
                                           foreground=foreground)
     if gui_question:
         needs_approval = True
+    # click_text/use_existing_app click_text: gate asal matched
+    # label par, sirf requested text par nahi ("message" ->
+    # "Send message", "now" -> "Pay now" bypass band).
+    _gate_items = _ui_items
+    if action in ("click_text", "use_existing_app") \
+            and not gui_question:
+        requested, app_name = "", ""
+        if action == "click_text":
+            requested = detail.strip()
+        else:
+            try:
+                _spec = json.loads(detail) \
+                    if isinstance(detail, str) else detail
+            except Exception:
+                _spec = {}
+            if isinstance(_spec, dict) \
+                    and str(_spec.get("op") or "").lower() \
+                    == "click_text":
+                requested = str(_spec.get("text") or "").strip()
+                app_name = str(_spec.get("app") or "")
+        if requested and not _sensitive_gui_label(requested):
+            if _gate_items is None:
+                try:
+                    _gate_items = read_ui_list().get("items", [])
+                except Exception:
+                    _gate_items = []
+            pool = _gate_items
+            if app_name:
+                mine = [i for i in pool or []
+                        if app_name.lower()
+                        in str(i.get("window") or "").lower()
+                        or app_name.lower()
+                        in str(i.get("process") or "").lower()]
+                if mine:
+                    pool = mine
+            matched_q = _matched_label_question(
+                requested, pool, fg_handle, app=app_name)
+            if matched_q:
+                gui_question = matched_q
+                needs_approval = True
     if action in ("click", "right_click", "double_click"):
         try:
             _x, _y = _coords(detail)
-            _label = _click_target_label(_x, _y, _ui_items)
+            _item = _click_target_item(_x, _y, _ui_items)
         except Exception:
-            _label = ""
-        if _label and _sensitive_gui_label(_label):
-            gui_question = (f"screen par '{_label}' dabana hai, "
-                            "ye hassas kaam hai")
+            _item = None
+        if _item:
+            _label = str(_item.get("name") or "")
+            block = hands._window_block_reason(
+                _item.get("window_handle"))
+            if block:
+                return {"ok": False, "action": action,
+                        "error": block}
+            if _label and _sensitive_gui_label(_label):
+                gui_question = (f"screen par '{_label}' dabana hai, "
+                                "ye hassas kaam hai")
+                needs_approval = True
+            elif not _label.strip() and str(
+                    _item.get("type") or "").strip().lower() \
+                    in _ICON_ONLY_TYPES:
+                # Icon-only button: naam nahi, kaam hassas ho
+                # sakta hai (Send/Confirm/Allow icon). Approval
+                # ke baghair nahi dabega.
+                gui_question = (
+                    "screen par bina naam wala button (icon) dabana "
+                    "hai, ye Send/Confirm jaisa hassas kaam ho "
+                    "sakta hai")
+                needs_approval = True
+    if action == "edit_file":
+        # edit_file bina "old" ke poori file overwrite/truncate
+        # kar deta tha, approval bhi nahi (audit Raasta 1).
+        # Purana text badalna aam kaam hai, poori file badalna
+        # approval maangta hai.
+        _spec = parse_file_spec(detail, step)
+        if _spec and "old" not in _spec and not gui_question:
+            gui_question = (
+                "edit_file: '%s' ki poori file naye content se "
+                "badal jayegi (purana content mit jayega)"
+                % _spec.get("path", "file"))
             needs_approval = True
     if action in ("write_file", "create_file", "edit_file", "write_code"):
         # Ordinary document/code writes keep the Owner's no-prompt rule, but
@@ -760,7 +907,12 @@ def do_step(step, approval_callback=None, stop_event=None,
             question=spec.get("question") or (detail if not spec else ""),
             target=spec.get("target") or "")
     elif action == "click_text":
-        result = features.click_text(detail)
+        # Approval ke baad screen badal sakti hai: gate walay items
+        # sirf tab istemal karo jab approval hua hi nahi.
+        result = features.click_text(
+            detail,
+            _items=None if needs_approval else (_gate_items or None),
+            _foreground_handle=fg_handle)
     elif action == "find_file":
         result = features.find_file(detail)
     elif action == "read_document":
