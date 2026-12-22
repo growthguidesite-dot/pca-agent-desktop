@@ -25,6 +25,12 @@ class UiBundleTests(unittest.TestCase):
     def test_indicator_never_in_bundle(self):
         self.assertNotIn("indicator.html", self.manifest["files"])
 
+    def test_avatar_phase1_files_in_bundle(self):
+        # Phase 1 avatar stage remote design ke saath bhi jaye, warna
+        # index.html avatar.css/state dhoondhegi aur nahi milega.
+        self.assertIn("avatar-state.js", self.manifest["files"])
+        self.assertIn("avatar.css", self.manifest["files"])
+
     def test_tampered_bundle_rejected(self):
         bad = self.bundle[:-10] + b"XXXXXXXXXX"
         self.assertTrue(ui_bundle.verify_bundle(self.manifest, bad))

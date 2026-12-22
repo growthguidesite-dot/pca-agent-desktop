@@ -62,7 +62,8 @@ class FakeWorker:
                 self._save("user", "pc", body.get("kind") or "chat",
                            body.get("command"), body.get("history_ref"))
             return {"ok": True, "task_id": "task-glue-1",
-                    "plan": {"steps": [], "reply": "Ho gaya yaar."},
+                    "plan": {"steps": [],
+                             "reply": "Theek hai yaar, sun raha hoon."},
                     "quota": None, "timings": {}}
         if method == "POST" and path == "/report":
             self._save("agent", "pc", body.get("kind") or "chat",
