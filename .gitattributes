@@ -1,0 +1,8 @@
+# Windows CI checkout par CRLF tabdeeli vendor hash pin tor deti thi.
+# Saari text files har platform par LF hi checkout hon.
+* text=auto eol=lf
+*.glb binary
+*.vrm binary
+*.png binary
+*.ico binary
+*.ttf binary

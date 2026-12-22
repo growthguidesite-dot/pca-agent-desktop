@@ -126,10 +126,14 @@ class AvatarHologramTests(unittest.TestCase):
         self.assertIn('id="btnCallToggle"', html)
         self.assertIn('id="callLog"', html)
 
-    def test_preview_model_blendshapes_and_licence(self):
-        model = os.path.join(ROOT, "preview", "models",
-                             "rocketbox-female.glb")
-        self.assertTrue(os.path.exists(model), "preview model ghayab")
+    def test_shipped_model_blendshapes_and_licence(self):
+        # Asal shipped model Nova hai (CI mein decode_assets.py restore
+        # karta hai). Purana preview rocketbox model user ne reject kar
+        # diya tha, woh repo/installer mein nahi jata, is liye test
+        # usi model ko check karta hai jo asal mein ship hota hai.
+        model = os.path.join(ROOT, "src", "assets", "avatar",
+                             "nova.glb")
+        self.assertTrue(os.path.exists(model), "shipped model ghayab")
         with open(model, "rb") as f:
             data = f.read()
         self.assertEqual(data[:4], b"glTF")
@@ -145,16 +149,16 @@ class AvatarHologramTests(unittest.TestCase):
                 if "indices" in prim:
                     triangles += (gltf["accessors"][prim["indices"]]
                                   ["count"] // 3)
-        for need in ("viseme_aa", "viseme_E", "viseme_O", "viseme_U",
-                     "viseme_FF", "viseme_PP", "jawOpen",
+        for need in ("aa", "E", "oh", "ou",
+                     "FF", "PP", "jawOpen",
                      "eyeBlinkLeft", "eyeBlinkRight"):
             self.assertIn(need, names)
         self.assertLess(triangles, 20000,
                         "Dell Latitude 5300 ke liye bhari hai")
-        licence = read("preview", "models",
-                       "LICENSE-rocketbox-female.md")
-        self.assertIn("MIT", licence)
-        self.assertIn("Female_Adult_07", licence)
+        licence = read("src", "assets", "avatar",
+                       "LICENSE-vtubeme-nova.md")
+        self.assertIn("CC BY 4.0", licence)
+        self.assertIn("VTubeMe", licence)
 
 
 if __name__ == "__main__":

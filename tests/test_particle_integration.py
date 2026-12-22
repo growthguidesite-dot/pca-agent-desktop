@@ -5,6 +5,7 @@ states asal agent events par, lipsync sirf assistant playback
 amplitude se (phoneme dawa nahi), quality perf profiles se.
 """
 import os
+from pathlib import Path
 import subprocess
 import tempfile
 import unittest
@@ -106,7 +107,7 @@ class ParticleIntegrationTests(unittest.TestCase):
                              "three.module.min.js")
         loader = (
             "export async function resolve(spec, ctx, next) {\n"
-            f"  if (spec === 'three') return {{ url: 'file://{three}',"
+            f"  if (spec === 'three') return {{ url: '{Path(three).as_uri()}',"
             " shortCircuit: true };\n"
             "  return next(spec, ctx);\n}\n")
         with tempfile.TemporaryDirectory() as tmp:
@@ -116,9 +117,10 @@ class ParticleIntegrationTests(unittest.TestCase):
                 f.write(loader)
             with open(test_path, "w", encoding="utf-8") as f:
                 f.write(NODE_BEHAVIOR.replace(
-                    "PARTICLE_PATH", "file://" + particle))
+                    "PARTICLE_PATH", Path(particle).as_uri()))
             out = subprocess.run(
-                ["node", "--loader", loader_path, test_path],
+                ["node", "--loader", Path(loader_path).as_uri(),
+                 test_path],
                 capture_output=True, text=True, timeout=120)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("particle behavior ok", out.stdout)
