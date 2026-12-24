@@ -246,6 +246,13 @@ async Task<JsonElement> Call
 Phone-Replace 'async Task<JsonElement> Call' $screenHelpers 'screen helpers'
 # Phone note par bhi secret guard: note seedha Confirmed save hota tha.
 Phone-Replace 'case "note": { var t = T("text"); return await Do(' 'case "note": { var t = T("text"); if (MemoryGuard.SecretWhy("Owner", "note", t) != null) return "refused: secret note nahi rakha"; return await Do(' 'note secret guard'
+# --- Ek hi key (0.9.4): PC wali Gemini key encrypted snapshot mein
+# sirf paired phone ko. Server band box nahi parh sakta, phone par
+# key save nahi hoti, sirf yaad mein rehti hai. ---
+Phone-Replace 'snap.Lead, snap.Why, snap.LeadId, snap.Next, snap.Issues, snap.Chat, snap.Approvals, snap.Screen' 'snap.Lead, snap.Why, snap.LeadId, snap.Next, snap.Issues, snap.Chat, snap.Approvals, snap.Screen, snap.GeminiKey' 'key seal'
+Phone-Replace 'sealed record Snap(string Lead, string Why, string? LeadId, object[] Next, object[] Issues, object[] Chat, object[] Approvals, object? Screen);' 'sealed record Snap(string Lead, string Why, string? LeadId, object[] Next, object[] Issues, object[] Chat, object[] Approvals, object? Screen, string? GeminiKey);' 'key snap record'
+Phone-Replace 'Select(i => (object)new { what = i.What, @do = i.Recommend })], Chat(), Approvals(), ScreenNow());' 'Select(i => (object)new { what = i.What, @do = i.Recommend })], Chat(), Approvals(), ScreenNow(), K.Secrets.Get("gemini"));' 'key snapshot return'
+Write-Host 'ek hi key wala hisa lag gaya'
 Write-Host 'phone screen lag gaya'
 [IO.File]::WriteAllText($phoneFile, $script:phoneText)
 Write-Host 'phone chat + approval lag gaya'
@@ -346,6 +353,6 @@ $exe = Get-ChildItem (Join-Path $root 'dist\release\*.exe') | Select-Object -Fir
 if (-not $exe) { throw 'installer not found' }
 $dest = Join-Path $here 'src-tauri\target\release\bundle\nsis'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.9.3_x64-setup.exe') -Force
+Copy-Item $exe.FullName (Join-Path $dest ('PC.Agent.UI.Trial_' + $pkgVersion + '_x64-setup.exe')) -Force
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $dest 'ITACHI-LICENSE.txt') -Force
 Write-Host "installer tayyar: $($exe.Name) $($exe.Length) bytes"

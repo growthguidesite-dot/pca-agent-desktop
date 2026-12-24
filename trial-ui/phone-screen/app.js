@@ -9,7 +9,12 @@ const key = store.getItem("key"), box = key ? await open(key) : null;
 const call = (path, o = {}) => fetch(path, { ...o, headers: { authorization: "Bearer " + box.token, "content-type": "application/json" } });
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
 const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
-let online = true, lastChat = -1;
+let online = true, lastChat = -1, geminiKey = "";
+// Ek hi key: PC encrypted snapshot mein bhejta hai. Key kabhi
+// localStorage mein save nahi hoti, sirf yaad mein rehti hai.
+store.removeItem("geminiKeyPhone");
+{ const old = get("snap", null); if (old && "geminiKey" in old) { delete old.geminiKey; put("snap", old); } }
+const snapshot = () => { const s = get("snap", null); return s ? { ...s, geminiKey } : (geminiKey ? { geminiKey } : null); };
 
 function draw() {
   const s = get("snap", null), queue = get("queue", []);
@@ -61,7 +66,7 @@ async function sync() {
       put("queue", get("queue", []).filter(x => x.id !== q.id)); put("sent", [...get("sent", []), q].slice(-50));
     }
     const r = await call("/v1/snapshot"); online = true;
-    if (r.ok) { const d = await r.json(); if (d.seq > (get("snap", null)?.seq ?? 0)) { const s = await box.unseal("snapshot:" + d.seq, d.box); put("snap", { ...s, seq: d.seq }); put("sent", get("sent", []).filter(x => x.at > s.at)); } }
+    if (r.ok) { const d = await r.json(); if (d.seq > (get("snap", null)?.seq ?? 0)) { const s = await box.unseal("snapshot:" + d.seq, d.box); geminiKey = s.geminiKey || ""; const { geminiKey: _k, ...rest } = s; put("snap", { ...rest, seq: d.seq }); put("sent", get("sent", []).filter(x => x.at > s.at)); } }
     else if (r.status === 401) { draw(); $("state").textContent = "This phone's access was withdrawn. Pair it again from the PC."; busy = false; return; }
   } catch { online = false; }
   busy = false; draw();
@@ -72,5 +77,5 @@ $("stopBtn").onclick = () => add({ kind: "stop" });
 $("say").onsubmit = e => { e.preventDefault(); const t = $("text").value.trim(); if (!t) return; $("text").value = ""; add({ kind: document.querySelector("[name=kind]:checked").value, text: t }); };
 addEventListener("online", sync); document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); }); setInterval(() => { if (!document.hidden) sync(); }, 10000);
 const phoneScreen = initPhoneScreen({ enqueue: item => add(item), getSnapshot: () => get("snap", null), getPending: () => get("queue", []).concat(get("sent", [])) });
-initPhoneCall({ enqueueChat: item => add(item), getSnapshot: () => get("snap", null) });
+initPhoneCall({ enqueueChat: item => add(item), getSnapshot: snapshot });
 draw(); sync(); navigator.serviceWorker?.register("sw.js");

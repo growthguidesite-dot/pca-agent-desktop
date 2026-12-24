@@ -11,14 +11,14 @@
    likhe, aur hassas kaam par approval card aayega. Model ko
    persona mein yehi kaha gaya hai, jhoota "ho gaya" mana hai.
 
-   Key: user khud ek baar phone par daalta hai aur woh sirf is
-   phone ke localStorage mein rehti hai. PC se encrypted snapshot
-   mein key bhejna MANA hai: snapshot phone par khulta hai, is
-   liye jo bhi is phone browser tak pohanchay woh key parh sakta
-   hai, aur har sync mein key ghumti rahegi. PC wali key PC ke
-   secret store mein hi rehti hai. Browser WebSocket header nahi
-   bhej sakta, is liye key sirf Google ke wss URL mein jati hai;
-   kahin log, transcript ya queue mein kabhi nahi jati.
+   Key: ek hi key, PC par lagi hui. PC wohi key encrypted
+   snapshot (Seal box) mein sirf paired phone ko bhejta hai,
+   server band box nahi parh sakta. Phone par key kabhi save
+   nahi hoti: app.js use localStorage se bahir, sirf yaad
+   (memory) mein rakhta hai, aur purani phone-wali key mita
+   deta hai. Browser WebSocket header nahi bhej sakta, is liye
+   key sirf Google ke wss URL mein jati hai; kahin log,
+   transcript ya queue mein kabhi nahi jati.
 
    Protocol asal code se milaya gaya hai:
    ITACHI Live.cs Setup()/Hear()/Loop() aur purani live-call.js:
@@ -35,7 +35,6 @@ export const CALL_MODELS = ["gemini-4-live", "gemini-live-1"];
 export const CALL_VOICE_DEFAULT = "Charon";
 export const MOODS = ["Normal Dost", "Mazak", "Shararat",
   "Gussa Wala Dost", "Serious Kaam Wala"];
-export const KEY_STORE = "geminiKeyPhone";
 export const MOOD_STORE = "dostMoodPhone";
 export const HEADPHONES_STORE = "phoneCallHeadphones";
 export const VOICE_STORE = "phoneCallVoice";
@@ -274,7 +273,8 @@ export function initPhoneCall(opts) {
   });
 
   const setStatus = t => { statusEl.textContent = t; };
-  const hasKey = () => !!(store.getItem(KEY_STORE) || "").trim();
+  const pcKey = () => ((getSnapshot() || {}).geminiKey || "").trim();
+  const hasKey = () => !!pcKey();
   const headphones = () => store.getItem(HEADPHONES_STORE) === "1";
 
   function mood() {
@@ -286,14 +286,11 @@ export function initPhoneCall(opts) {
   }
 
   function drawKeyState() {
-    const row = $("callKeyRow"), state = $("callKeyState");
+    const state = $("callKeyState");
     if (state) state.textContent = hasKey()
-      ? "Key is phone par save hai. Call ke liye tayyar hai."
-      : "Call ke liye Gemini key ek baar is phone par daalni hogi. " +
-        "Woh sirf is phone mein rahegi, PC ko nahi jayegi.";
-    if (row) row.hidden = hasKey();
-    const forget = $("callKeyForget");
-    if (forget) forget.hidden = !hasKey();
+      ? "Key PC se mil gayi hai. Call ke liye tayyar hai."
+      : "Key PC se aa rahi hai yaar, PC app khula rakho. " +
+        "Phone par alag key lagane ki zaroorat nahi.";
   }
 
   function addLine(who, text) {
@@ -417,7 +414,7 @@ export function initPhoneCall(opts) {
   }
 
   function connect() {
-    const key = (store.getItem(KEY_STORE) || "").trim();
+    const key = pcKey();
     const model = CALL_MODELS[modelIdx];
     const snap = getSnapshot() || {};
     /* Key sirf Google ke URL mein hai, kahin log nahi hoti. */
@@ -512,9 +509,8 @@ export function initPhoneCall(opts) {
   async function start() {
     if (!hasKey()) {
       drawKeyState();
-      setStatus("Pehle key is phone par save karo yaar, phir call hogi.");
-      const input = $("callKey");
-      if (input) input.focus();
+      setStatus("Key abhi PC se nahi aayi yaar. PC app khula rakho, " +
+        "thodi der mein khud aa jayegi, phir call hogi.");
       return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -570,21 +566,7 @@ export function initPhoneCall(opts) {
 
   btn.onclick = () => { if (live || ws) hangUp(); else start(); };
 
-  const saveBtn = $("callKeySave"), keyInput = $("callKey");
-  if (saveBtn && keyInput) saveBtn.onclick = () => {
-    const v = keyInput.value.trim();
-    if (!v) { setStatus("Key khaali hai yaar, pehle paste karo."); return; }
-    store.setItem(KEY_STORE, v);
-    keyInput.value = "";
-    drawKeyState();
-    setStatus("Key is phone par save ho gayi. Ab call shuru karo.");
-  };
-  const forgetBtn = $("callKeyForget");
-  if (forgetBtn) forgetBtn.onclick = () => {
-    store.removeItem(KEY_STORE);
-    drawKeyState();
-    setStatus("Key is phone se hata di.");
-  };
+  store.removeItem("geminiKeyPhone"); // purani phone-wali key khatam, ab ek hi PC wali key
   const hp = $("callHeadphones");
   if (hp) {
     hp.checked = headphones();
