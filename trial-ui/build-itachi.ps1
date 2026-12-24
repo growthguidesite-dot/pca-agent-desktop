@@ -9,7 +9,8 @@ New-Item -ItemType Directory -Force $work | Out-Null
 # Asal repo copy
 $zip = Join-Path $work 'itachi.zip'
 Invoke-WebRequest 'https://github.com/techgptoffical/ITACHI/archive/refs/heads/main.zip' -OutFile $zip
-Expand-Archive $zip -DestinationPath $work -Force
+tar -xf $zip -C $work
+if ($LASTEXITCODE) { throw 'itachi extract failed' }
 $root = Get-ChildItem $work -Directory | Select-Object -First 1
 $root = $root.FullName
 Write-Host "ITACHI copy: $root"
