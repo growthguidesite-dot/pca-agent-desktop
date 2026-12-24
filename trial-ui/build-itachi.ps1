@@ -38,8 +38,11 @@ Invoke-WebRequest "$S/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-
 tar -xjf $kwsZip -C $audio
 if ($LASTEXITCODE) { throw 'kws extract failed' }
 
-# Asal packaging, baghair kisi tabdeeli ke
-& (Join-Path $root 'scripts\package.ps1')
+# Asal packaging. Sirf ek lafz badla hai: SmallestSize is PowerShell version mein
+# nahi hai, is liye Optimal. Baqi asal code waisa hi hai.
+$pkg = Join-Path $root 'scripts\package.ps1'
+[IO.File]::WriteAllText($pkg, [IO.File]::ReadAllText($pkg).Replace('SmallestSize', 'Optimal'))
+& $pkg
 if ($LASTEXITCODE) { throw 'package.ps1 failed' }
 
 $exe = Get-ChildItem (Join-Path $root 'dist\release\*.exe') | Select-Object -First 1
