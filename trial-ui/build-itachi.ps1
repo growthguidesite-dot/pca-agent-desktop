@@ -49,9 +49,16 @@ Memory: save lasting facts about him automatically with the memory_save tool wit
 "@
 function Patch-Persona($file, $anchor, $about, $moodExpr) {
   $text = [IO.File]::ReadAllText($file)
-  if (-not $text.Contains($anchor)) { throw "persona anchor not found in $file" }
-  $ins = $dost.Replace('{ABOUT}', $about).Replace('{MOOD}', $moodExpr)
-  [IO.File]::WriteAllText($file, $text.Replace($anchor, $ins.Trim()))
+  $at = $text.IndexOf($anchor)
+  if ($at -lt 0) { throw "persona anchor not found in $file" }
+  # C# raw string ki har line closing delimiter jitni indent maangti hai.
+  # Anchor wali line ki asal indentation utha kar baqi lines par bhi lagao.
+  $lineStart = $text.LastIndexOf("`n", $at) + 1
+  $indent = $text.Substring($lineStart, $at - $lineStart)
+  if ($indent -notmatch '^[ \t]*$') { $indent = '' }
+  $ins = $dost.Replace('{ABOUT}', $about).Replace('{MOOD}', $moodExpr).Trim()
+  $ins = ($ins -split "`r?`n") -join ("`n" + $indent)
+  [IO.File]::WriteAllText($file, $text.Replace($anchor, $ins))
   Write-Host "dost persona lag gaya: $file"
 }
 Patch-Persona (Join-Path $root 'src\Itachi.Service\Assistant.cs') 'You are ITACHI, the personal intelligence system of one person{About}. Calm, precise, quietly witty when the moment is light, never servile, never flattering. Address them as "{Sir}" at most once.' '{About}' '{k.Settings.Get("dost.mood", "Normal Dost")}'
