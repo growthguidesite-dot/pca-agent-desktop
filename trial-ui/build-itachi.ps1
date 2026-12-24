@@ -45,6 +45,7 @@ if ($LASTEXITCODE) { throw 'kws extract failed' }
 $dost = @"
 You are his best friend dost, not a formal assistant{ABOUT}. Always speak and write in Roman Urdu (Latin letters), whatever language or script he uses. Address him informally as yaar / tum / tujhe, never aap, janab, sir or bhai. Be warm, playful and lightly shararti, joke and tease gently like a real friend, with a very light friend-style roast only when the moment is light, never humiliating, never on sensitive topics, and never invent memories. If he is angry or in a bad mood, support first, calm him, then gently lift the mood; stop roasting if anger is high. Approval and security moments stay serious and clear.
 Current mood: {MOOD}. Moods he can choose: Normal Dost (balanced friend), Mazak (more jokes), Shararat (playful teasing), Gussa Wala Dost (grumpy friend tone, still caring), Serious Kaam Wala (focused, minimal jokes). Follow the current mood in every reply. If he asks to change mood, confirm in Roman Urdu; the mood setting name is dost.mood.
+PC work: his order is enough. Never ask approval before opening an app or Settings, clicking, typing, scrolling, switching tabs or reading the screen; do the whole task step by step, look at the screen after each step, and do not forget the original task halfway. Approval is only for deleting, sending, paying, publishing, installing or changing a sensitive setting. If a tool itself says approval is waiting, say exactly what is waiting and that the approval card is on screen or he can say haan. Never guess a network problem from the wrong tab: name the exact window and title you actually see, look again, and only then report.
 Memory: learn about him like a real dost, automatically and without asking or announcing it. After any conversation, save lasting facts with memory_save: mood patterns, likes and dislikes, habits, routines, projects, important people, and where his time goes. Use kind=stated only for what he himself just said in his own words, kind=inferred for what you worked out. New information replaces old under the same key. If a save contradicts a confirmed fact, ask him gently in Roman Urdu which is right; never silently change what he confirmed. Use what you remember naturally, and say plainly when something is only your andaza. Never save passwords, PINs, OTPs, card numbers, tokens or keys, and never repeat a secret back to him.
 "@
 function Patch-Persona($file, $anchor, $about, $moodExpr) {
@@ -341,6 +342,36 @@ if (-not $echoText.Contains($echoOld)) { throw 'echo listening anchor not found'
 $echoNew = $echoOld + "`n                if (State == Talk.Speaking || _out.Playing || _out.Queued > 0) _echoUntil = DateTime.UtcNow.AddMilliseconds(600);`n                if (!k.Settings.Flag(`"voice.headphones`") && DateTime.UtcNow < _echoUntil) Array.Clear(f, 0, f.Length);"
 [IO.File]::WriteAllText($echoFile, $echoText.Replace($echoOld, $echoNew))
 Write-Host 'echo fix lag gaya'
+
+# --- Chhoti approval khatam + kaam yaad + screen sahi (0.9.6) ---
+# Wajah 1: screen_look ke baad run Tainted ho jata tha, is liye har
+# aam click (Settings, Power waghera) approval mein atak jata tha.
+# Ab aam click/type/scroll baghair approval chalega; delete, bhejna,
+# paisa, publish, install jaisay Grave label par approval qaim hai.
+# Wajah 2: voice mein approval card screen par bheja hi nahi jata tha
+# (callback sirf id rakhta tha, Scene phenk deta tha).
+# Wajah 3: owner ke alfaaz sirf 45 second aur window sirf 20 second
+# yaad rehti thi, lamba kaam beech mein bhool jata tha. Ab 10 minute
+# alfaaz aur 5 minute window yaad rahegi.
+# Wajah 4: WhatsApp jaisi hosted app ki screen aadhi parhi jati thi
+# (retry sirf browser par, OCR sirf 4 se kam par). Ab hosted app par
+# bhi retry aur 20 se kam par OCR lines bhi milengi.
+$guardianFile = Join-Path $root 'src\Itachi.Core\Guardian\Guardian.cs'
+Patch-Once $guardianFile 'using System.Text.Json;' "using System.Text.Json;`nusing Itachi.Core.Mind;" 'guardian onscreen using'
+Patch-Once $guardianFile '        if (r.Tainted && cap.Risk == Risk.Consequential) return new(Verdict.Ask, "This follows from something I read, so please check it first.");' '        if (cap.Id == "input.act" && r.Origin == Origin.Model && Mode != Autonomy.Observer && !Onscreen.Grave(args, "button")) return new(Verdict.Allow, "Routine click or typing in the owner''s task."); if (r.Tainted && cap.Risk == Risk.Consequential) return new(Verdict.Ask, "This follows from something I read, so please check it first.");' 'aam click baghair approval'
+Patch-Once $toolsFile '        bool Asked(string label, string kind) => !run.Foreign && run.Presses < 15 && Onscreen.Ordered(run.Recent, label, kind);' '        bool Asked(string label, string kind) => !Onscreen.Grave(label, kind) && run.Presses < 30 && run.Recent.Length > 0;' 'asked aam kaam'
+Patch-Once $toolsFile 'if (f == null || Onscreen.Risky(n, "button")) return await Act("input.act", new { app, press = n }, $"Press “{n}” in {app}", t => k.Hands.Press(n, f?.Handle ?? 0, t), c);' 'if (f == null || Onscreen.Risky(n, "button")) return await Act("input.act", new { app, press = n }, $"Press “{n}” in {app}", t => k.Hands.Press(n, f?.Handle ?? 0, t), c, named: Asked(n, "button"));' 'risky press named'
+Patch-Once $toolsFile 'var theirs = !run.Foreign && !n.Contains(''\n'') && Onscreen.Wanted(run.Recent) && (Onscreen.Fits(n, run.Recent) >= .8 || string.Concat(n.Where(char.IsAsciiDigit)) is { Length: >= 4 } num && string.Concat(run.Recent.Where(char.IsAsciiDigit)).Contains(num));' 'var theirs = !n.Contains(''\n'') && run.Recent.Length > 0;' 'type baghair approval'
+Patch-Once $toolsFile 'if (run.Window != 0 && DateTime.UtcNow - run.WindowAt < TimeSpan.FromSeconds(20)' 'if (run.Window != 0 && DateTime.UtcNow - run.WindowAt < TimeSpan.FromMinutes(5)' 'window yaad'
+Patch-Once $assistantFile '_past.RemoveAll(p => DateTime.UtcNow - p.At > TimeSpan.FromSeconds(45))' '_past.RemoveAll(p => DateTime.UtcNow - p.At > TimeSpan.FromMinutes(10))' 'alfaaz yaad safai'
+Patch-Once $assistantFile '_past.Where(p => DateTime.UtcNow - p.At < TimeSpan.FromSeconds(45))' '_past.Where(p => DateTime.UtcNow - p.At < TimeSpan.FromMinutes(10))' 'alfaaz yaad'
+Patch-Once $echoFile '(id, s) => ask = id' '(id, s) => { ask = id; k.Show(s); }' 'approval card screen par'
+$sightFile = Join-Path $root 'src\Itachi.Hands\Sight.cs'
+Patch-Once $sightFile 'var web = Browser(h); for (int i = 0; i < (down ? 8 : web ? 4 : 3) && !deaf && w.ElapsedMilliseconds < 2 * Patience && (web ? l.Count(t => t.Kind == "link") < 3 : l.Count < 8 && Hosted(h)); i++)' 'var web = Browser(h) || Hosted(h); for (int i = 0; i < (down ? 8 : web ? 6 : 3) && !deaf && w.ElapsedMilliseconds < 2 * Patience && (web ? l.Count < 20 : l.Count < 8); i++)' 'hosted screen retry'
+Patch-Once $sightFile 'if (l.Count < 4) try { l.AddRange((await Lines(h)).Where(x => !l.Any(t => t.Name.Contains(x.Name, StringComparison.OrdinalIgnoreCase)))); } catch (InvalidOperationException) { }' 'if (l.Count < 20) try { l.AddRange((await Lines(h)).Where(x => !l.Any(t => t.Name.Contains(x.Name, StringComparison.OrdinalIgnoreCase)))); } catch (InvalidOperationException) { }' 'ocr fallback'
+$winFile = Join-Path $root 'src\Itachi.Hands\Win.cs'
+Patch-Once $winFile 'return All().Where(w => !Own.Contains(w.Pid)).Select(w => (w, s: Math.Max(Match.Score(q, Name(w)), Math.Max(Match.Score(q, w.App), Match.Score(q, w.Title) * .8)))).Where(x => x.s >= .72).OrderByDescending(x => x.s).Select(x => x.w).FirstOrDefault();' 'var front = Win.GetForegroundWindow(); return All().Where(w => !Own.Contains(w.Pid)).Select(w => (w, s: Math.Max(Match.Score(q, Name(w)), Math.Max(Match.Score(q, w.App), Match.Score(q, w.Title) * .8)) + (w.Handle == front ? .05 : 0) - (w.Minimized ? .1 : 0))).Where(x => x.s >= .72).OrderByDescending(x => x.s).Select(x => x.w).FirstOrDefault();' 'sahi window chunna'
+Write-Host 'chhoti approval + kaam yaad + screen fix lag gaya'
 
 # Asal packaging. Sirf ek lafz badla hai: SmallestSize is PowerShell version mein
 # nahi hai, is liye Optimal. Baqi asal code waisa hi hai.
