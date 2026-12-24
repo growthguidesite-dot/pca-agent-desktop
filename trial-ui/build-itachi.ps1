@@ -343,7 +343,7 @@ $echoNew = $echoOld + "`n                if (State == Talk.Speaking || _out.Play
 [IO.File]::WriteAllText($echoFile, $echoText.Replace($echoOld, $echoNew))
 Write-Host 'echo fix lag gaya'
 
-# --- Chhoti approval khatam + kaam yaad + screen sahi (0.9.6) ---
+# --- Chhoti approval khatam + kaam yaad + screen sahi (0.9.6, 0.9.7 routing saath) ---
 # Wajah 1: screen_look ke baad run Tainted ho jata tha, is liye har
 # aam click (Settings, Power waghera) approval mein atak jata tha.
 # Ab aam click/type/scroll baghair approval chalega; delete, bhejna,
@@ -372,6 +372,15 @@ Patch-Once $sightFile 'if (l.Count < 4) try { l.AddRange((await Lines(h)).Where(
 $winFile = Join-Path $root 'src\Itachi.Hands\Win.cs'
 Patch-Once $winFile 'return All().Where(w => !Own.Contains(w.Pid)).Select(w => (w, s: Math.Max(Match.Score(q, Name(w)), Math.Max(Match.Score(q, w.App), Match.Score(q, w.Title) * .8)))).Where(x => x.s >= .72).OrderByDescending(x => x.s).Select(x => x.w).FirstOrDefault();' 'var front = Win.GetForegroundWindow(); return All().Where(w => !Own.Contains(w.Pid)).Select(w => (w, s: Math.Max(Match.Score(q, Name(w)), Math.Max(Match.Score(q, w.App), Match.Score(q, w.Title) * .8)) + (w.Handle == front ? .05 : 0) - (w.Minimized ? .1 : 0))).Where(x => x.s >= .72).OrderByDescending(x => x.s).Select(x => x.w).FirstOrDefault();' 'sahi window chunna'
 Write-Host 'chhoti approval + kaam yaad + screen fix lag gaya'
+# Approval wahi jaye jahan se kaam kaha: PC wala PC par, mobile wala
+# mobile par. Pehle saaray pending approval mobile snapshot mein jatay
+# thay, is liye PC ka approval mobile par aa jata tha.
+Patch-Once $assistantFile 'readonly ConcurrentDictionary<string, Func<string, Task<Outcome>>> _resume = new();' 'readonly ConcurrentDictionary<string, Func<string, Task<Outcome>>> _resume = new(); readonly ConcurrentDictionary<string, string> _approvalVia = new(); public string ApprovalVia(string id) => _approvalVia.TryGetValue(id, out var v) ? v : "";' 'approval via jagah'
+Patch-Once $assistantFile '_resume[id] = a => k.Guardian.Run(q, summary, f, a); _lastPending = id;' '_resume[id] = a => k.Guardian.Run(q, summary, f, a); _approvalVia[id] = trigger == "spoken request" ? "voice" : _via; _lastPending = id;' 'approval via save'
+Patch-Once $assistantFile 'if (r.Scene != null) k.Show(r.Scene); else if (r.Text.Length > 0 && via != "voice")' 'if (r.Scene != null && via != "phone") k.Show(r.Scene); else if (r.Text.Length > 0 && via != "voice" && via != "phone")' 'phone approval PC par nahi'
+Phone-Replace 'object[] Approvals() => [.. K.Guardian.Pending().Select(a => (object)new { id = a.Id, summary = a.Summary, expires = a.Expires.ToUnixTimeMilliseconds() })];' 'object[] Approvals() => [.. K.Guardian.Pending().Where(a => K.Assistant.ApprovalVia(a.Id) == "phone").Select(a => (object)new { id = a.Id, summary = a.Summary, expires = a.Expires.ToUnixTimeMilliseconds() })];' 'sirf mobile approval mobile par'
+[IO.File]::WriteAllText($phoneFile, $script:phoneText)
+Write-Host 'approval routing fix lag gaya'
 
 # Asal packaging. Sirf ek lafz badla hai: SmallestSize is PowerShell version mein
 # nahi hai, is liye Optimal. Baqi asal code waisa hi hai.
