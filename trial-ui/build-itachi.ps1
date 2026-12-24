@@ -136,13 +136,36 @@ if (-not $setupText.Contains($cleanOld)) { throw 'installer cleanup anchor not f
 $cleanNew = $cleanOld + ' foreach (var p in prev) { var pr = p.TrimEnd(''\\'') + "\\"; try { foreach (var f in File.ReadAllLines(Path.Combine(p, List)).Where(x => x.Length > 0)) Delete(pr, f); Delete(pr, List); if (menu) { Unlink(Menu, p); Unlink(Desk, p); Unlink(Boot, p); } if (Directory.Exists(p) && !Directory.EnumerateFileSystemEntries(p).Any()) Directory.Delete(p); } catch { } }'
 $setupText = $setupText.Replace($cleanOld, $cleanNew)
 if (-not $setupText.Contains('"0.9.0.0"')) { throw 'installer version anchor not found' }
-$setupText = $setupText.Replace('"0.9.0.0"', '"0.8.0.0"')
+$setupText = $setupText.Replace('"0.9.0.0"', '"0.9.0.0"')
 [IO.File]::WriteAllText($setupFile, $setupText)
 $propsFile = Join-Path $root 'Directory.Build.props'
 $propsText = [IO.File]::ReadAllText($propsFile)
 if (-not $propsText.Contains('<Version>0.9.0</Version>')) { throw 'props version anchor not found' }
-[IO.File]::WriteAllText($propsFile, $propsText.Replace('<Version>0.9.0</Version>', '<Version>0.8.0</Version>'))
+[IO.File]::WriteAllText($propsFile, $propsText.Replace('<Version>0.9.0</Version>', '<Version>0.9.0</Version>'))
 Write-Host 'installer upgrade fix lag gaya'
+
+# --- Phone chat + approval (0.9.0) ---
+# Phone se chat seedha usi dost ko (ek hi guftagu, via=phone), approval
+# exact action se bandhi hui, Stop phone se. Snapshot wohi encrypted
+# Seal box mein jata hai, server kuch nahi parh sakta. Sync 10 second.
+$phoneFile = Join-Path $root 'src\Itachi.Service\Connect\Phone.cs'
+$script:phoneText = [IO.File]::ReadAllText($phoneFile)
+function Phone-Replace($old, $new, $what) {
+  if (-not $script:phoneText.Contains($old)) { throw "phone anchor not found: $what" }
+  $script:phoneText = $script:phoneText.Replace($old, $new)
+}
+Phone-Replace 'TimeSpan.FromMinutes(1)' 'TimeSpan.FromSeconds(10)' 'sync'
+Phone-Replace 'see today and add tasks from your phone, even while this PC is off' 'chat, approve and stop from your phone, and see today and add tasks, even while this PC is off' 'abilities'
+Phone-Replace 'string T(string n) => e.Str(n) is { } s && s.Trim().Length is > 0 and <= 300' 'string T(string n, int max = 300) => e.Str(n) is { } s && s.Trim().Length > 0 && s.Trim().Length <= max' 'text limit'
+$phoneCases = 'case "chat": { var t = T("text", 2000); SaveChat("owner", t); var r = await K.Assistant.Ask(t, "phone", speak: false); if (r.Text.Length > 0) SaveChat("dost", r.Text); return "chat"; } case "approve": { var r = await K.Assistant.Decide(T("approval"), true, "hinglish"); SaveChat("dost", r.Text); return "approved"; } case "decline": { var r = await K.Assistant.Decide(T("approval"), false, "hinglish"); SaveChat("dost", r.Text); return "declined"; } case "stop": { K.Assistant.Interrupt(); SaveChat("dost", "Ruk gaya yaar."); return "stopped"; } default: throw new ArgumentException("unknown kind");'
+Phone-Replace 'default: throw new ArgumentException("unknown kind");' $phoneCases 'cases'
+Phone-Replace 'snap.Lead, snap.Why, snap.LeadId, snap.Next, snap.Issues' 'snap.Lead, snap.Why, snap.LeadId, snap.Next, snap.Issues, snap.Chat, snap.Approvals' 'seal'
+Phone-Replace 'sealed record Snap(string Lead, string Why, string? LeadId, object[] Next, object[] Issues);' 'sealed record Snap(string Lead, string Why, string? LeadId, object[] Next, object[] Issues, object[] Chat, object[] Approvals);' 'snap record'
+Phone-Replace 'Select(i => (object)new { what = i.What, @do = i.Recommend })]);' 'Select(i => (object)new { what = i.What, @do = i.Recommend })], Chat(), Approvals());' 'snapshot return'
+$phoneHelpers = 'void SaveChat(string who, string text) { K.Db.Exec("CREATE TABLE IF NOT EXISTS phone_chat(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL)"); K.Db.Exec("INSERT INTO phone_chat(at,who,text) VALUES($now,$who,$text)", new { now = K.Clock.Now, who, text }); } object[] Chat() { K.Db.Exec("CREATE TABLE IF NOT EXISTS phone_chat(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL)"); return [.. K.Db.Query<object>("SELECT * FROM (SELECT * FROM phone_chat ORDER BY id DESC LIMIT 30) ORDER BY id", null, r => (object)new { id = r.Int("id"), at = r.Int("at"), who = r.Str("who"), text = r.Str("text") })]; } object[] Approvals() => [.. K.Guardian.Pending().Select(a => (object)new { id = a.Id, summary = a.Summary, expires = a.Expires.ToUnixTimeMilliseconds() })]; async Task<JsonElement> Call'
+Phone-Replace 'async Task<JsonElement> Call' $phoneHelpers 'helpers'
+[IO.File]::WriteAllText($phoneFile, $script:phoneText)
+Write-Host 'phone chat + approval lag gaya'
 
 # Asal packaging. Sirf ek lafz badla hai: SmallestSize is PowerShell version mein
 # nahi hai, is liye Optimal. Baqi asal code waisa hi hai.
@@ -155,6 +178,6 @@ $exe = Get-ChildItem (Join-Path $root 'dist\release\*.exe') | Select-Object -Fir
 if (-not $exe) { throw 'installer not found' }
 $dest = Join-Path $here 'src-tauri\target\release\bundle\nsis'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.8.0_x64-setup.exe') -Force
+Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.9.0_x64-setup.exe') -Force
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $dest 'ITACHI-LICENSE.txt') -Force
 Write-Host "installer tayyar: $($exe.Name) $($exe.Length) bytes"
