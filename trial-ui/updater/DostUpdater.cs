@@ -22,7 +22,7 @@ public static class DostUpdater
     public const string ManifestUrl =
         "https://github.com/growthguidesite-dot/pca-agent-releases/releases/download/dost-update/pc-agent-update.json";
 
-    public const string CurrentVersion = "0.7.0";
+    public const string CurrentVersion = "0.8.0";
 
     const long MaxBytes = 300L * 1024 * 1024; // is se bara update kabhi nahi
 

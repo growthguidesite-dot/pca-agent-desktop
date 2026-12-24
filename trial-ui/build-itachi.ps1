@@ -113,6 +113,37 @@ if (-not $speechText.Contains($speechOld)) { throw 'speech anchor not found' }
 [IO.File]::WriteAllText($speechFile, $speechText.Replace($speechOld, 'Yaar local voice is PC par nahi chal sakti, sunne wala model installed nahi hai. Gemini voice istemal karo.'))
 Write-Host 'local voice fix lag gaya'
 
+# --- Installer upgrade fix (0.8.0) ---
+# Masla: naya installer puranay ko khud uninstall/upgrade nahi karta tha,
+# do copies reh jati theen. Wajah: purani jagah sirf tab milti thi jab
+# installed.txt mojood ho, doosri jagah wali purani copy saaf hi nahi hoti
+# thi, aur version hamesha 0.9.0 dikhta tha is liye purana lagta tha.
+# Fix: purani jagah registry + default dono se dhoondo, wahan chalti app
+# band karo, naya usi jagah upgrade ho, doosri jagah wali purani copy ke
+# sirf apnay likhay files hata do (memory/data Home mein hai, woh nahi
+# chhedta), aur version 0.8.0 stamp karo taake Apps list mein naya dikhe.
+$setupFile = Join-Path $root 'src\Itachi.Setup\Setup.cs'
+$setupText = [IO.File]::ReadAllText($setupFile)
+$defOld = 'if (!string.IsNullOrEmpty(was) && File.Exists(Path.Combine(was, List))) return was;'
+if (-not $setupText.Contains($defOld)) { throw 'installer default anchor not found' }
+$setupText = $setupText.Replace($defOld, 'if (!string.IsNullOrEmpty(was) && (File.Exists(Path.Combine(was, List)) || File.Exists(Path.Combine(was, "app", "ItachiSpatial.exe")))) return was;')
+$instOld = 'dir = Proper(dir); var need = 0L;'
+if (-not $setupText.Contains($instOld)) { throw 'installer install anchor not found' }
+$instNew = 'dir = Proper(dir); var prev = new List<string>(); using (var k = Registry.CurrentUser.OpenSubKey(Key)) { var was = k == null ? null : k.GetValue("InstallLocation") as string; if (!string.IsNullOrEmpty(was)) prev.Add(Path.GetFullPath(was)); } prev.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "ITACHI")); prev = prev.Distinct(StringComparer.OrdinalIgnoreCase).Where(p => !string.Equals(p.TrimEnd(''\\''), dir.TrimEnd(''\\''), StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(p, List))).ToList(); foreach (var p in prev) Quit(p); var need = 0L;'
+$setupText = $setupText.Replace($instOld, $instNew)
+$cleanOld = 'foreach (var old in before.Except(now, StringComparer.OrdinalIgnoreCase)) Delete(root, old); File.WriteAllLines(list, now.ToArray()); var exe = Path.Combine(dir, "app", "ItachiSpatial.exe");'
+if (-not $setupText.Contains($cleanOld)) { throw 'installer cleanup anchor not found' }
+$cleanNew = $cleanOld + ' foreach (var p in prev) { var pr = p.TrimEnd(''\\'') + "\\"; try { foreach (var f in File.ReadAllLines(Path.Combine(p, List)).Where(x => x.Length > 0)) Delete(pr, f); Delete(pr, List); if (menu) { Unlink(Menu, p); Unlink(Desk, p); Unlink(Boot, p); } if (Directory.Exists(p) && !Directory.EnumerateFileSystemEntries(p).Any()) Directory.Delete(p); } catch { } }'
+$setupText = $setupText.Replace($cleanOld, $cleanNew)
+if (-not $setupText.Contains('"0.9.0.0"')) { throw 'installer version anchor not found' }
+$setupText = $setupText.Replace('"0.9.0.0"', '"0.8.0.0"')
+[IO.File]::WriteAllText($setupFile, $setupText)
+$propsFile = Join-Path $root 'Directory.Build.props'
+$propsText = [IO.File]::ReadAllText($propsFile)
+if (-not $propsText.Contains('<Version>0.9.0</Version>')) { throw 'props version anchor not found' }
+[IO.File]::WriteAllText($propsFile, $propsText.Replace('<Version>0.9.0</Version>', '<Version>0.8.0</Version>'))
+Write-Host 'installer upgrade fix lag gaya'
+
 # Asal packaging. Sirf ek lafz badla hai: SmallestSize is PowerShell version mein
 # nahi hai, is liye Optimal. Baqi asal code waisa hi hai.
 $pkg = Join-Path $root 'scripts\package.ps1'
@@ -124,6 +155,6 @@ $exe = Get-ChildItem (Join-Path $root 'dist\release\*.exe') | Select-Object -Fir
 if (-not $exe) { throw 'installer not found' }
 $dest = Join-Path $here 'src-tauri\target\release\bundle\nsis'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.7.0_x64-setup.exe') -Force
+Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.8.0_x64-setup.exe') -Force
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $dest 'ITACHI-LICENSE.txt') -Force
 Write-Host "installer tayyar: $($exe.Name) $($exe.Length) bytes"
