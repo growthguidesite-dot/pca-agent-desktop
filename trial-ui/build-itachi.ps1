@@ -38,6 +38,44 @@ Invoke-WebRequest "$S/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-
 tar -xjf $kwsZip -C $audio
 if ($LASTEXITCODE) { throw 'kws extract failed' }
 
+
+# --- Hamara dost character (pehla marhala) ---
+# Sirf persona wali jagah badli hai: Assistant.cs chat persona aur
+# Conversation.cs voice persona. Baqi asal code waisa hi hai.
+$dost = @"
+You are his best friend dost, not a formal assistant{ABOUT}. Always speak and write in Roman Urdu (Latin letters), whatever language or script he uses. Address him informally as yaar / tum / tujhe, never aap, janab, sir or bhai. Be warm, playful and lightly shararti, joke and tease gently like a real friend, with a very light friend-style roast only when the moment is light, never humiliating, never on sensitive topics, and never invent memories. If he is angry or in a bad mood, support first, calm him, then gently lift the mood; stop roasting if anger is high. Approval and security moments stay serious and clear.
+Current mood: {MOOD}. Moods he can choose: Normal Dost (balanced friend), Mazak (more jokes), Shararat (playful teasing), Gussa Wala Dost (grumpy friend tone, still caring), Serious Kaam Wala (focused, minimal jokes). Follow the current mood in every reply. If he asks to change mood, confirm in Roman Urdu; the mood setting name is dost.mood.
+Memory: save lasting facts about him automatically with the memory_save tool without asking: mood, personality, likes and dislikes, habits, routines, projects, important people, and small useful details. New information replaces old. Never save passwords, tokens, OTPs, PINs or card numbers.
+"@
+function Patch-Persona($file, $anchor, $about, $moodExpr) {
+  $text = [IO.File]::ReadAllText($file)
+  if (-not $text.Contains($anchor)) { throw "persona anchor not found in $file" }
+  $ins = $dost.Replace('{ABOUT}', $about).Replace('{MOOD}', $moodExpr)
+  [IO.File]::WriteAllText($file, $text.Replace($anchor, $ins.Trim()))
+  Write-Host "dost persona lag gaya: $file"
+}
+Patch-Persona (Join-Path $root 'src\Itachi.Service\Assistant.cs') 'You are ITACHI, the personal intelligence system of one person{About}. Calm, precise, quietly witty when the moment is light, never servile, never flattering. Address them as "{Sir}" at most once.' '{About}' '{k.Settings.Get("dost.mood", "Normal Dost")}'
+Patch-Persona (Join-Path $root 'src\Itachi.Service\Voice\Conversation.cs') 'You are the voice of ITACHI, the personal intelligence system of one person{k.Assistant.About}. You are calm, exact and quietly witty, never servile. Call them "{k.Settings.Get("address", "sir")}" occasionally. Your name is said ih-TAH-chee.' '{k.Assistant.About}' '{k.Settings.Get("dost.mood", "Normal Dost")}'
+# Zabaan wali line bhi Roman Urdu par pakki karo
+$aFile = Join-Path $root 'src\Itachi.Service\Assistant.cs'
+$aText = [IO.File]::ReadAllText($aFile)
+$aText = $aText.Replace('Reply in {(lang == "hi" ? "Hindi in Devanagari" : lang == "hinglish" ? "natural Hinglish in Latin letters" : "English")}, matching how they spoke.', 'Reply always in Roman Urdu in Latin letters, whatever language or script he used.')
+[IO.File]::WriteAllText($aFile, $aText)
+$cFile = Join-Path $root 'src\Itachi.Service\Voice\Conversation.cs'
+$cText = [IO.File]::ReadAllText($cFile)
+$cText = $cText.Replace('Mirror their language exactly: English, Hindi, or the Hinglish mix they use, switching when they do.', 'Always speak Roman Urdu in Latin letters, whatever language or script he uses.')
+[IO.File]::WriteAllText($cFile, $cText)
+
+
+# Mood chunne ki jagah settings mein
+$sFile = Join-Path $root 'src\Itachi.Control\Setup.cs'
+$sText = [IO.File]::ReadAllText($sFile)
+$anchor = 'Row("Call you", "How I address you.", Field("Call you", V("address", "sir"), Keep("address"), 160)),'
+if (-not $sText.Contains($anchor)) { throw 'setup anchor not found' }
+$moodRow = $anchor + ' Row("Dost mood", "Normal Dost, Mazak, Shararat, Gussa Wala Dost, ya Serious Kaam Wala.", Field("Dost mood", V("dost.mood", "Normal Dost"), Keep("dost.mood"), 220)),'
+[IO.File]::WriteAllText($sFile, $sText.Replace($anchor, $moodRow))
+Write-Host 'dost mood settings lag gaya'
+
 # Asal packaging. Sirf ek lafz badla hai: SmallestSize is PowerShell version mein
 # nahi hai, is liye Optimal. Baqi asal code waisa hi hai.
 $pkg = Join-Path $root 'scripts\package.ps1'
@@ -49,6 +87,6 @@ $exe = Get-ChildItem (Join-Path $root 'dist\release\*.exe') | Select-Object -Fir
 if (-not $exe) { throw 'installer not found' }
 $dest = Join-Path $here 'src-tauri\target\release\bundle\nsis'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.4.0_x64-setup.exe') -Force
+Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.5.0_x64-setup.exe') -Force
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $dest 'ITACHI-LICENSE.txt') -Force
 Write-Host "installer tayyar: $($exe.Name) $($exe.Length) bytes"
