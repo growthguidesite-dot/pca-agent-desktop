@@ -1,0 +1,54 @@
+name: PC Agent UI Trial build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "trial-ui/**"
+      - ".github/workflows/trial-ui-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Decode icons
+        shell: pwsh
+        run: |
+          foreach ($n in @("icon.png","icon.ico")) {
+            $b64 = Get-Content "trial-ui/src-tauri/icons/$n.b64" -Raw
+            [IO.File]::WriteAllBytes("trial-ui/src-tauri/icons/$n", [Convert]::FromBase64String($b64))
+          }
+      - name: Install Tauri CLI
+        working-directory: trial-ui
+        run: npm install
+      - name: Build trial NSIS installer
+        working-directory: trial-ui
+        run: npm run build
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $i = Get-ChildItem "trial-ui/src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $i) { throw "trial installer not found" }
+          $h = (Get-FileHash $i.FullName -Algorithm SHA256).Hash.ToLower()
+          "$h  $($i.Name)" | Out-File -Encoding ascii "trial-ui/src-tauri/target/release/bundle/nsis/SHA256SUMS.txt"
+          Write-Host "installer $($i.Name) $($i.Length) bytes sha256 $h"
+      - name: Publish trial release (isi private repo mein, asal release nahi chhedata)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: trial-ui-v0.1.0
+          name: PC Agent UI Trial v0.1.0
+          body: "Sirf UI testing trial. Koi backend, PC control ya asal data nahi. Asal PC Agent se alag install hota hai."
+          files: |
+            trial-ui/src-tauri/target/release/bundle/nsis/*.exe
+            trial-ui/src-tauri/target/release/bundle/nsis/SHA256SUMS.txt
