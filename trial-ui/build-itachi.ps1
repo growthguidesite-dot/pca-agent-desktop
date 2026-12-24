@@ -104,7 +104,7 @@ $convFile = Join-Path $root 'src\Itachi.Service\Voice\Conversation.cs'
 $convText = [IO.File]::ReadAllText($convFile)
 $liveAnchor = 'if (_live?.Open != true && Cloud && DateTime.UtcNow > _rest) await Live();'
 if (-not $convText.Contains($liveAnchor)) { throw 'local voice anchor not found in Conversation.cs' }
-$liveFix = 'if (_live?.Open != true && !Whisper.Installed) { if (k.Secrets.Has("gemini")) { k.Settings.Set("voice.provider", "gemini", Origin.Owner); k.Show(new("notice", [new Notice("Yaar local voice is PC par nahi chal sakti, sunne wala model installed nahi hai. Gemini voice par wapas ja raha hoon.", "warn")], null, 10)); if (DateTime.UtcNow > _rest) await Live(); } else { k.Show(new("notice", [new Notice("Yaar local voice is PC par nahi chal sakti, sunne wala model installed nahi hai. Settings mein Gemini key lagao, phir voice chalegi.", "warn")], null, 12)); Rest(); return; } } else ' + $liveAnchor
+$liveFix = 'if (_live?.Open != true && !Whisper.Installed) { if (k.Secrets.Has("gemini")) { if (k.Settings.Get("voice.provider", "gemini") != "gemini") { k.Settings.Set("voice.provider", "gemini", Origin.Owner); k.Show(new("notice", [new Notice("Yaar local voice is PC par nahi chal sakti. Gemini voice par wapas ja raha hoon.", "warn")], null, 8)); } await Live(); if (_live?.Open != true) { k.Show(new("notice", [new Notice("Yaar Gemini voice nahi khuli. Wajah: " + (_why.Length > 0 ? _why : "key ya internet check karo") + " Settings ke AI page par key ke neeche The key works likha aana chahiye.", "warn")], null, 14)); Rest(); return; } } else { k.Show(new("notice", [new Notice("Yaar Gemini key abhi save nahi hui. Settings ke AI page par Google Gemini mein key paste karke Enter dabao, The key works likha aaye to phir Ctrl+Alt+V dabao.", "warn")], null, 14)); Rest(); return; } } else ' + $liveAnchor
 [IO.File]::WriteAllText($convFile, $convText.Replace($liveAnchor, $liveFix))
 $speechFile = Join-Path $root 'src\Itachi.Service\Voice\Speech.cs'
 $speechText = [IO.File]::ReadAllText($speechFile)
@@ -112,6 +112,16 @@ $speechOld = 'The local speech recogniser isn''t installed.'
 if (-not $speechText.Contains($speechOld)) { throw 'speech anchor not found' }
 [IO.File]::WriteAllText($speechFile, $speechText.Replace($speechOld, 'Yaar local voice is PC par nahi chal sakti, sunne wala model installed nahi hai. Gemini voice istemal karo.'))
 Write-Host 'local voice fix lag gaya'
+# Key sirf Enter par save hoti thi; paste karke bahir click karne par save
+# nahi hoti thi, is liye key lagane ke baad bhi wohi message aata tha.
+# Ab focus hatne par bhi save hogi.
+$kitFile = Join-Path $root 'src\Itachi.Control\Kit.cs'
+$kitText = [IO.File]::ReadAllText($kitFile)
+$kitOld = 'p.KeyDown += async (_, e) => { if (e.Key == Key.Enter) try { await Go(); } catch (Exception x) { Say?.Invoke(x.Message); } }; return p;'
+if (-not $kitText.Contains($kitOld)) { throw 'kit key anchor not found' }
+$kitNew = 'p.KeyDown += async (_, e) => { if (e.Key == Key.Enter) try { await Go(); } catch (Exception x) { Say?.Invoke(x.Message); } }; p.LostKeyboardFocus += async (_, _) => { try { await Go(); } catch (Exception x) { Say?.Invoke(x.Message); } }; return p;'
+[IO.File]::WriteAllText($kitFile, $kitText.Replace($kitOld, $kitNew))
+Write-Host 'key save fix lag gaya'
 
 # --- Installer upgrade fix (0.8.0) ---
 # Masla: naya installer puranay ko khud uninstall/upgrade nahi karta tha,
@@ -178,6 +188,6 @@ $exe = Get-ChildItem (Join-Path $root 'dist\release\*.exe') | Select-Object -Fir
 if (-not $exe) { throw 'installer not found' }
 $dest = Join-Path $here 'src-tauri\target\release\bundle\nsis'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.9.0_x64-setup.exe') -Force
+Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.9.1_x64-setup.exe') -Force
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $dest 'ITACHI-LICENSE.txt') -Force
 Write-Host "installer tayyar: $($exe.Name) $($exe.Length) bytes"
