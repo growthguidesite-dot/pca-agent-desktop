@@ -87,6 +87,16 @@ Write-Host 'dost mood settings lag gaya'
 # App start par background check, naya version khud download, hash verify,
 # silent install, app dobara khul jati hai. Har baar installer haath se nahi.
 Copy-Item (Join-Path $here 'updater\DostUpdater.cs') (Join-Path $root 'src\Itachi.Service\DostUpdater.cs') -Force
+# Version stamp: app ke andar CurrentVersion package.json wala hi ho.
+# Warna feed par naya version dekh kar app khud ko baar baar update
+# karti rahegi (update loop), kyunke andar purana version atka hoga.
+$pkgVersion = (Get-Content (Join-Path $here 'package.json') -Raw | ConvertFrom-Json).version
+$updFile = Join-Path $root 'src\Itachi.Service\DostUpdater.cs'
+$updText = [IO.File]::ReadAllText($updFile)
+if (-not $updText.Contains('CurrentVersion = "')) { throw 'updater version anchor not found' }
+$updText = $updText -replace 'CurrentVersion = "[^"]*"', "CurrentVersion = `"$pkgVersion`""
+[IO.File]::WriteAllText($updFile, $updText)
+Write-Host "updater version $pkgVersion stamp ho gaya"
 $progFile = Join-Path $root 'src\Itachi.Service\Program.cs'
 $progText = [IO.File]::ReadAllText($progFile)
 $runAnchor = '_ = Every(TimeSpan.FromSeconds(4), Watch, all.Token);'
@@ -146,12 +156,12 @@ if (-not $setupText.Contains($cleanOld)) { throw 'installer cleanup anchor not f
 $cleanNew = $cleanOld + ' foreach (var p in prev) { var pr = p.TrimEnd(''\\'') + "\\"; try { foreach (var f in File.ReadAllLines(Path.Combine(p, List)).Where(x => x.Length > 0)) Delete(pr, f); Delete(pr, List); if (menu) { Unlink(Menu, p); Unlink(Desk, p); Unlink(Boot, p); } if (Directory.Exists(p) && !Directory.EnumerateFileSystemEntries(p).Any()) Directory.Delete(p); } catch { } }'
 $setupText = $setupText.Replace($cleanOld, $cleanNew)
 if (-not $setupText.Contains('"0.9.0.0"')) { throw 'installer version anchor not found' }
-$setupText = $setupText.Replace('"0.9.0.0"', '"0.9.0.0"')
+$setupText = $setupText.Replace('"0.9.0.0"', "`"$pkgVersion.0`"")
 [IO.File]::WriteAllText($setupFile, $setupText)
 $propsFile = Join-Path $root 'Directory.Build.props'
 $propsText = [IO.File]::ReadAllText($propsFile)
 if (-not $propsText.Contains('<Version>0.9.0</Version>')) { throw 'props version anchor not found' }
-[IO.File]::WriteAllText($propsFile, $propsText.Replace('<Version>0.9.0</Version>', '<Version>0.9.0</Version>'))
+[IO.File]::WriteAllText($propsFile, $propsText.Replace('<Version>0.9.0</Version>', "<Version>$pkgVersion</Version>"))
 Write-Host 'installer upgrade fix lag gaya'
 
 # --- Phone chat + approval (0.9.0) ---
@@ -194,7 +204,7 @@ if (-not $echoText.Contains($echoFieldOld)) { throw 'echo field anchor not found
 $echoText = $echoText.Replace($echoFieldOld, 'DateTime _again; int _tries; DateTime _until, _rest, _wokeAt, _speechAt, _heardAt, _echoUntil;')
 $echoOld = '                if (State == Talk.Speaking) _echo = Math.Max(_echo * .995f, _out.Level * .5f);'
 if (-not $echoText.Contains($echoOld)) { throw 'echo listening anchor not found' }
-$echoNew = $echoOld + "`n                if (State == Talk.Speaking || _out.Playing || _out.Queued > 0) _echoUntil = DateTime.UtcNow.AddMilliseconds(600);`n                if (!k.Settings.Flag(`"voice.headphones`") && DateTime.UtcNow < _echoUntil) f = new float[f.Length];"
+$echoNew = $echoOld + "`n                if (State == Talk.Speaking || _out.Playing || _out.Queued > 0) _echoUntil = DateTime.UtcNow.AddMilliseconds(600);`n                if (!k.Settings.Flag(`"voice.headphones`") && DateTime.UtcNow < _echoUntil) Array.Clear(f, 0, f.Length);"
 [IO.File]::WriteAllText($echoFile, $echoText.Replace($echoOld, $echoNew))
 Write-Host 'echo fix lag gaya'
 
