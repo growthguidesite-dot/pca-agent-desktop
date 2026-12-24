@@ -83,6 +83,18 @@ $moodRow = $anchor + ' Row("Dost mood", "Normal Dost, Mazak, Shararat, Gussa Wal
 [IO.File]::WriteAllText($sFile, $sText.Replace($anchor, $moodRow))
 Write-Host 'dost mood settings lag gaya'
 
+# --- Updater (part 2): DostUpdater app mein jodo ---
+# App start par background check, naya version khud download, hash verify,
+# silent install, app dobara khul jati hai. Har baar installer haath se nahi.
+Copy-Item (Join-Path $here 'updater\DostUpdater.cs') (Join-Path $root 'src\Itachi.Service\DostUpdater.cs') -Force
+$progFile = Join-Path $root 'src\Itachi.Service\Program.cs'
+$progText = [IO.File]::ReadAllText($progFile)
+$runAnchor = '_ = Every(TimeSpan.FromSeconds(4), Watch, all.Token);'
+if (-not $progText.Contains($runAnchor)) { throw 'updater anchor not found in Program.cs' }
+$progText = $progText.Replace($runAnchor, '_ = DostUpdaterRun.RunLoopAsync(t => k.Show(new("notice", [new Notice(t)], null, 12)), all.Token); ' + $runAnchor)
+[IO.File]::WriteAllText($progFile, $progText)
+Write-Host 'updater lag gaya'
+
 # Asal packaging. Sirf ek lafz badla hai: SmallestSize is PowerShell version mein
 # nahi hai, is liye Optimal. Baqi asal code waisa hi hai.
 $pkg = Join-Path $root 'scripts\package.ps1'
@@ -94,6 +106,6 @@ $exe = Get-ChildItem (Join-Path $root 'dist\release\*.exe') | Select-Object -Fir
 if (-not $exe) { throw 'installer not found' }
 $dest = Join-Path $here 'src-tauri\target\release\bundle\nsis'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.5.0_x64-setup.exe') -Force
+Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.6.0_x64-setup.exe') -Force
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $dest 'ITACHI-LICENSE.txt') -Force
 Write-Host "installer tayyar: $($exe.Name) $($exe.Length) bytes"
