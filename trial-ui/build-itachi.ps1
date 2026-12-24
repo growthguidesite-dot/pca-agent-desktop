@@ -177,6 +177,27 @@ Phone-Replace 'async Task<JsonElement> Call' $phoneHelpers 'helpers'
 [IO.File]::WriteAllText($phoneFile, $script:phoneText)
 Write-Host 'phone chat + approval lag gaya'
 
+# --- Echo fix (0.9.2) ---
+# Masla: agent boltay waqt mic ki har awaaz Gemini Live ko ja rahi thi,
+# speaker ki awaaz mic dobara pakar leta tha, agent khud ko rok kar
+# dobara bolta tha aur awaaz atakti thi. Dell par Windows echo
+# cancellation asal mein kaam nahi kar rahi.
+# Fix: jab agent bol raha ho ya speaker mein awaaz baqi ho, mic frame
+# ki jagah khamoshi jayegi (Live ko bhi, local kaan ko bhi), aur bolna
+# khatam honay ke 600ms baad tak gate band rahega taake kamray ki goonj
+# wapas na jaye. Headphones mode on ho to gate nahi lagega, beech mein
+# rokna chalega; speaker par rokne ke liye hotkey/Stop hai.
+$echoFile = Join-Path $root 'src\Itachi.Service\Voice\Conversation.cs'
+$echoText = [IO.File]::ReadAllText($echoFile)
+$echoFieldOld = 'DateTime _again; int _tries; DateTime _until, _rest, _wokeAt, _speechAt, _heardAt;'
+if (-not $echoText.Contains($echoFieldOld)) { throw 'echo field anchor not found' }
+$echoText = $echoText.Replace($echoFieldOld, 'DateTime _again; int _tries; DateTime _until, _rest, _wokeAt, _speechAt, _heardAt, _echoUntil;')
+$echoOld = '                if (State == Talk.Speaking) _echo = Math.Max(_echo * .995f, _out.Level * .5f);'
+if (-not $echoText.Contains($echoOld)) { throw 'echo listening anchor not found' }
+$echoNew = $echoOld + "`n                if (State == Talk.Speaking || _out.Playing || _out.Queued > 0) _echoUntil = DateTime.UtcNow.AddMilliseconds(600);`n                if (!k.Settings.Flag(`"voice.headphones`") && DateTime.UtcNow < _echoUntil) f = new float[f.Length];"
+[IO.File]::WriteAllText($echoFile, $echoText.Replace($echoOld, $echoNew))
+Write-Host 'echo fix lag gaya'
+
 # Asal packaging. Sirf ek lafz badla hai: SmallestSize is PowerShell version mein
 # nahi hai, is liye Optimal. Baqi asal code waisa hi hai.
 $pkg = Join-Path $root 'scripts\package.ps1'
@@ -188,6 +209,6 @@ $exe = Get-ChildItem (Join-Path $root 'dist\release\*.exe') | Select-Object -Fir
 if (-not $exe) { throw 'installer not found' }
 $dest = Join-Path $here 'src-tauri\target\release\bundle\nsis'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.9.1_x64-setup.exe') -Force
+Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.9.2_x64-setup.exe') -Force
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $dest 'ITACHI-LICENSE.txt') -Force
 Write-Host "installer tayyar: $($exe.Name) $($exe.Length) bytes"
