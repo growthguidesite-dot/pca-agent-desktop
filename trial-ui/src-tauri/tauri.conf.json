@@ -6,19 +6,25 @@
     },
     "windows": [
       {
-        "center": true,
+        "center": false,
         "fullscreen": false,
-        "height": 760,
+        "height": 560,
         "label": "main",
-        "minHeight": 620,
-        "minWidth": 960,
-        "resizable": true,
+        "minHeight": 300,
+        "minWidth": 700,
+        "resizable": false,
         "title": "PC Agent UI Trial",
         "url": "index.html",
-        "width": 1280,
+        "width": 1440,
         "transparent": true,
         "decorations": false,
-        "shadow": false
+        "shadow": false,
+        "x": 0,
+        "y": 0,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "visible": true
       }
     ],
     "withGlobalTauri": true
@@ -48,5 +54,5 @@
   "identifier": "com.abdulqudoos.pcagent.uitrial",
   "mainBinaryName": "PC Agent UI Trial",
   "productName": "PC Agent UI Trial",
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

@@ -4,10 +4,9 @@
   "identifier": "default",
   "permissions": [
     "core:default",
-    "core:window:allow-minimize",
-    "core:window:allow-toggle-maximize",
-    "core:window:allow-close",
-    "core:window:allow-start-dragging"
+    "core:event:allow-listen",
+    "core:window:allow-set-ignore-cursor-events",
+    "core:window:allow-set-focus"
   ],
   "windows": [
     "main"
