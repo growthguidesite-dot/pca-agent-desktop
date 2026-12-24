@@ -101,7 +101,7 @@ $progFile = Join-Path $root 'src\Itachi.Service\Program.cs'
 $progText = [IO.File]::ReadAllText($progFile)
 $runAnchor = '_ = Every(TimeSpan.FromSeconds(4), Watch, all.Token);'
 if (-not $progText.Contains($runAnchor)) { throw 'updater anchor not found in Program.cs' }
-$progText = $progText.Replace($runAnchor, '_ = DostUpdaterRun.RunLoopAsync(t => k.Show(new("notice", [new Notice(t)], null, 12)), all.Token); ' + $runAnchor)
+$progText = $progText.Replace($runAnchor, '_ = DostUpdaterRun.RunLoopAsync(t => k.Show(new("notice", [new Notice(t)], null, 30)), all.Token); ' + $runAnchor)
 [IO.File]::WriteAllText($progFile, $progText)
 Write-Host 'updater lag gaya'
 
