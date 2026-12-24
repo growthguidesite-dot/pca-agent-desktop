@@ -110,7 +110,7 @@ public static class DostUpdaterRun
 {
     public static async Task RunLoopAsync(Action<string> notice, CancellationToken ct = default)
     {
-        try { await Task.Delay(TimeSpan.FromSeconds(45), ct); } catch { return; }
+        try { await Task.Delay(TimeSpan.FromSeconds(10), ct); } catch { return; }
         while (!ct.IsCancellationRequested)
         {
             try
@@ -132,7 +132,7 @@ public static class DostUpdaterRun
             }
             catch (OperationCanceledException) { return; }
             catch { /* internet na ho to khamoshi, agli baar phir check */ }
-            try { await Task.Delay(TimeSpan.FromHours(6), ct); } catch { return; }
+            try { await Task.Delay(TimeSpan.FromMinutes(30), ct); } catch { return; }
         }
     }
 
