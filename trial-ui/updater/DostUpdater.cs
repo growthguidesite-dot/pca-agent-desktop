@@ -65,7 +65,7 @@ public static class DostUpdater
     /// sahi ho to pending.json marker banao. File chalayi NAHI jati.
     /// Return: staged file ka path, ya null agar hash na mile.
     /// </summary>
-    public static async Task<string?> DownloadAndStageAsync(UpdateInfo info, CancellationToken ct = default)
+    public static async Task<string?> DownloadAndStageAsync(UpdateInfo info, CancellationToken ct = default, Action<string>? progress = null)
     {
         if (!SafeUrl(info.Url)) return null;
         var dir = StageDir(info.Version);
@@ -82,12 +82,23 @@ public static class DostUpdater
         await using (var src = await resp.Content.ReadAsStreamAsync(ct))
         await using (var dst = File.Create(tmp))
         {
-            var buf = new byte[81920]; long total = 0; int read;
+            var buf = new byte[81920]; long total = 0; int read; var lastPct = -5;
+            var size = resp.Content.Headers.ContentLength ?? 0;
             while ((read = await src.ReadAsync(buf, ct)) > 0)
             {
                 total += read;
                 if (total > MaxBytes) { dst.Close(); File.Delete(tmp); return null; }
                 await dst.WriteAsync(buf.AsMemory(0, read), ct);
+                // Progress overlay par wazeh dikhe: har 5% par notice, version ke saath.
+                if (progress != null && size > 0)
+                {
+                    var pct = (int)(total * 100 / size);
+                    if (pct >= lastPct + 5 || pct == 100)
+                    {
+                        lastPct = pct;
+                        progress($"Update {CurrentVersion} se {info.Version} download ho raha hai: {pct}% ({total / 1048576} / {size / 1048576} MB)");
+                    }
+                }
             }
         }
 
@@ -110,6 +121,21 @@ public static class DostUpdaterRun
 {
     public static async Task RunLoopAsync(Action<string> notice, CancellationToken ct = default)
     {
+        // Update ho gaya ya nahi, ye pata chale: version badla ho to
+        // app khulte hi overlay par saaf notice aaye.
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData), "PCAgent");
+            Directory.CreateDirectory(dir);
+            var mark = Path.Combine(dir, "last-version.txt");
+            var last = File.Exists(mark) ? (await File.ReadAllTextAsync(mark, ct)).Trim() : "";
+            if (last.Length > 0 && last != DostUpdater.CurrentVersion
+                && DostUpdater.IsNewer(DostUpdater.CurrentVersion, last))
+                notice($"Yaar update ho gaya hai. Ab version {DostUpdater.CurrentVersion} chal raha hai, pehle {last} tha.");
+            await File.WriteAllTextAsync(mark, DostUpdater.CurrentVersion, ct);
+        }
+        catch { /* notice na bhi aaye to update check nahi rukna chahiye */ }
         try { await Task.Delay(TimeSpan.FromSeconds(10), ct); } catch { return; }
         while (!ct.IsCancellationRequested)
         {
@@ -118,16 +144,16 @@ public static class DostUpdaterRun
                 var info = await DostUpdater.CheckAsync(DostUpdater.CurrentVersion, ct);
                 if (info != null)
                 {
-                    notice($"Yaar naya update {info.Version} aa gaya hai, download kar raha hoon.");
-                    var staged = await DostUpdater.DownloadAndStageAsync(info, ct);
+                    notice($"Yaar naya update aa gaya hai: {DostUpdater.CurrentVersion} se {info.Version}. Download shuru kar raha hoon, progress yahin dikhega.");
+                    var staged = await DostUpdater.DownloadAndStageAsync(info, ct, notice);
                     if (staged != null)
                     {
-                        notice("Update tayyar hai, ab khud lag jayega aur app dobara khul jayegi.");
+                        notice($"Update {info.Version} download ho gaya, 100%. Ab lag raha hai, app band hokar dobara khulegi aur naya version {info.Version} hoga.");
                         await Task.Delay(TimeSpan.FromSeconds(5), ct);
                         Apply(staged);
                         return;
                     }
-                    notice("Update download theek nahi hua, purani app hi chalti rahegi.");
+                    notice($"Update {info.Version} download theek nahi hua. Abhi version {DostUpdater.CurrentVersion} hi chal raha hai, thodi der baad phir koshish karunga.");
                 }
             }
             catch (OperationCanceledException) { return; }
