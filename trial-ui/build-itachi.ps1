@@ -95,6 +95,24 @@ $progText = $progText.Replace($runAnchor, '_ = DostUpdaterRun.RunLoopAsync(t => 
 [IO.File]::WriteAllText($progFile, $progText)
 Write-Host 'updater lag gaya'
 
+
+# --- Local voice fix ---
+# Dell par local Whisper recogniser nahi hai aur NVIDIA bhi nahi, is liye
+# Gemini voice asal rasta hai. Local chuna ho to Roman Urdu notice aur
+# Gemini par wapas; key na ho to Roman Urdu mein key lagane ki hidayat.
+$convFile = Join-Path $root 'src\Itachi.Service\Voice\Conversation.cs'
+$convText = [IO.File]::ReadAllText($convFile)
+$liveAnchor = 'if (_live?.Open != true && Cloud && DateTime.UtcNow > _rest) await Live();'
+if (-not $convText.Contains($liveAnchor)) { throw 'local voice anchor not found in Conversation.cs' }
+$liveFix = 'if (_live?.Open != true && !Whisper.Installed) { if (k.Secrets.Has("gemini")) { k.Settings.Set("voice.provider", "gemini", Origin.Owner); k.Show(new("notice", [new Notice("Yaar local voice is PC par nahi chal sakti, sunne wala model installed nahi hai. Gemini voice par wapas ja raha hoon.", "warn")], null, 10)); if (DateTime.UtcNow > _rest) await Live(); } else { k.Show(new("notice", [new Notice("Yaar local voice is PC par nahi chal sakti, sunne wala model installed nahi hai. Settings mein Gemini key lagao, phir voice chalegi.", "warn")], null, 12)); Rest(); return; } } else ' + $liveAnchor
+[IO.File]::WriteAllText($convFile, $convText.Replace($liveAnchor, $liveFix))
+$speechFile = Join-Path $root 'src\Itachi.Service\Voice\Speech.cs'
+$speechText = [IO.File]::ReadAllText($speechFile)
+$speechOld = 'The local speech recogniser isn''t installed.'
+if (-not $speechText.Contains($speechOld)) { throw 'speech anchor not found' }
+[IO.File]::WriteAllText($speechFile, $speechText.Replace($speechOld, 'Yaar local voice is PC par nahi chal sakti, sunne wala model installed nahi hai. Gemini voice istemal karo.'))
+Write-Host 'local voice fix lag gaya'
+
 # Asal packaging. Sirf ek lafz badla hai: SmallestSize is PowerShell version mein
 # nahi hai, is liye Optimal. Baqi asal code waisa hi hai.
 $pkg = Join-Path $root 'scripts\package.ps1'
@@ -106,6 +124,6 @@ $exe = Get-ChildItem (Join-Path $root 'dist\release\*.exe') | Select-Object -Fir
 if (-not $exe) { throw 'installer not found' }
 $dest = Join-Path $here 'src-tauri\target\release\bundle\nsis'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.6.0_x64-setup.exe') -Force
+Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.7.0_x64-setup.exe') -Force
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $dest 'ITACHI-LICENSE.txt') -Force
 Write-Host "installer tayyar: $($exe.Name) $($exe.Length) bytes"
