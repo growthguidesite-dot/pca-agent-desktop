@@ -166,11 +166,30 @@ public static class DostUpdaterRun
     {
         if (!installer.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
         var spatial = Path.Combine(AppContext.BaseDirectory, "ItachiSpatial.exe");
+        // Install jagah wohi jahan app ab hai: app folder ka parent.
+        var installDir = Directory.GetParent(
+            AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))?.FullName
+            ?? AppContext.BaseDirectory;
         var helper = Path.Combine(Path.GetDirectoryName(installer)!, "apply-update.cmd");
+        var log = Path.Combine(Path.GetDirectoryName(installer)!, "update.log");
+        // Poora path helper ke andar likho. Pehle cmd ko teen quoted
+        // hisay diye jatay thay, cmd un ki quoting tor deta tha, is liye
+        // notice aata tha lekin installer chalta hi nahi tha.
         File.WriteAllText(helper,
-            "@echo off\r\n\"%~1\" /S\r\nstart \"\" \"%~2\"\r\ndel \"%~f0\"\r\n");
-        Process.Start(new ProcessStartInfo("cmd.exe",
-            $"/c \"{helper}\" \"{installer}\" \"{spatial}\"")
+            "@echo off\r\n"
+            + "timeout /t 2 /nobreak >nul\r\n"
+            + $"\"{installer}\" /S \"/D={installDir}\" >> \"{log}\" 2>&1\r\n"
+            + "if errorlevel 1 (\r\n"
+            + "  timeout /t 5 /nobreak >nul\r\n"
+            + $"  \"{installer}\" /S \"/D={installDir}\" >> \"{log}\" 2>&1\r\n"
+            + ")\r\n"
+            + $"if exist \"{spatial}\" start \"\" \"{spatial}\"\r\n"
+            + "del \"%~f0\"\r\n");
+        Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{helper}\"")
         { UseShellExecute = false, CreateNoWindow = true });
+        // App khud band ho taake files khul jayen aur installer lag sakay.
+        // Helper 2 second ruk kar installer chalata hai, phir app
+        // dobara khol deta hai.
+        Environment.Exit(0);
     }
 }
