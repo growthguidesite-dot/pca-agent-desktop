@@ -1,6 +1,6 @@
 [package]
 name = "pc-agent-ui-trial"
-version = "0.1.0"
+version = "0.2.0"
 description = "PC Agent UI Trial - sirf UI testing, koi backend nahi"
 edition = "2021"
 
