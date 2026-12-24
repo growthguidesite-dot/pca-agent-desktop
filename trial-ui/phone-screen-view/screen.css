@@ -1,0 +1,60 @@
+/* Phone par PC screen ki tasveer. Rang phone-screen app.css walay
+   hi hain (--ground, --ice, --mist, --line, --signal, --amber,
+   --green), taake ye hisa wohi app lage, alag cheez na lage. */
+
+#screenSection {
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: 1rem;
+  margin-top: 1rem;
+  background: #12161a;
+}
+#screenSection h2 { margin: 0 0 .4rem }
+#screenSection .screen-note { color: var(--mist); font-size: .9375rem }
+#screenStatus { color: var(--mist); margin-top: .6rem; overflow-wrap: anywhere }
+#screenNote { color: var(--mist); font-size: .9375rem; margin-top: .4rem }
+#screenNote:empty { display: none }
+
+#screenBtn {
+  width: 100%;
+  border-radius: .7rem;
+  font-weight: 600;
+  min-height: 3.25rem;
+  margin-top: .8rem;
+  background: var(--signal);
+  color: #0b1510;
+}
+#screenBtn:disabled { opacity: .55 }
+
+.screen-badge {
+  display: block;
+  border-radius: .6rem;
+  padding: .45rem .7rem;
+  margin-top: .8rem;
+  font-size: .9375rem;
+  font-weight: 600;
+}
+.screen-badge.fresh { background: #14231a; color: var(--green); border: 1px solid var(--green) }
+.screen-badge.old { background: #241b0f; color: var(--amber); border: 1px solid var(--amber) }
+
+#screenWrap {
+  margin-top: .6rem;
+  border: 1px solid var(--line);
+  border-radius: .7rem;
+  overflow: hidden;
+  background: #000;
+}
+#screenWrap.zoom { overflow: auto; max-height: 70dvh }
+#screenCanvas { display: block; width: 100%; height: auto }
+#screenWrap.zoom #screenCanvas { width: 220%; max-width: none }
+
+/* Purani tasveer saaf purani lage, taaza samajh kar dhoka na ho. */
+#screenSection.stale #screenCanvas { opacity: .55; filter: grayscale(.6) }
+
+#screenZoom {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: .7rem;
+  min-height: 2.75rem;
+  margin-top: .6rem;
+}

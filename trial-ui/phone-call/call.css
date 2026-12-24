@@ -1,0 +1,89 @@
+/* Phone call section. Rang aur font phone-screen app.css walay
+   hi hain (--ground, --ice, --mist, --line, --signal, --red,
+   --green), taake call alag app na lage, wohi chat ka hisa lage. */
+
+#callSection {
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: 1rem;
+  margin-top: 1rem;
+  background: #12161a;
+}
+#callSection h2 { margin: 0 0 .4rem }
+#callSection .call-note { color: var(--mist); font-size: .9375rem }
+
+.call-head { display: flex; align-items: center; gap: .8rem }
+.call-orb {
+  width: 2.6rem; height: 2.6rem; flex: 0 0 auto;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #2a343b, #161c20 70%);
+  border: 1px solid var(--line);
+  transition: box-shadow .25s ease, background .25s ease;
+}
+.call-orb.listening {
+  background: radial-gradient(circle at 35% 35%, #bfeef7, var(--signal) 55%, #1d4b57);
+  box-shadow: 0 0 1.4rem rgba(128, 219, 237, .45);
+}
+.call-orb.speaking {
+  background: radial-gradient(circle at 35% 35%, #d8f7e3, var(--green) 55%, #1e4d31);
+  box-shadow: 0 0 1.8rem rgba(143, 227, 176, .55);
+}
+#callStatus { color: var(--mist); min-height: 1.4em; overflow-wrap: anywhere }
+
+#callBtn {
+  width: 100%;
+  border-radius: .7rem;
+  font-weight: 600;
+  min-height: 3.25rem;
+  margin-top: .8rem;
+  background: var(--green);
+  color: #0b1510;
+}
+#callBtn.end { background: none; border: 1px solid var(--red); color: var(--red) }
+#callBtn:disabled { opacity: .55 }
+
+#callLog {
+  display: flex; flex-direction: column; gap: .55rem;
+  max-height: 38dvh; overflow-y: auto;
+  padding: .6rem 0 0; scrollbar-width: thin;
+}
+#callLog:empty { display: none }
+.call-line {
+  max-width: 86%; border-radius: 1rem;
+  padding: .55rem .85rem;
+  overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.call-line small { display: block; font-size: .78rem; color: var(--mist); margin-bottom: .15rem }
+.call-line.mine { align-self: flex-end; background: #17303a; border-bottom-right-radius: .3rem }
+.call-line.dost { align-self: flex-start; background: #1b2024; border-bottom-left-radius: .3rem }
+
+#callKeyState { color: var(--mist); font-size: .9375rem; margin-top: .8rem }
+#callKeyRow { display: flex; gap: .8rem; align-items: baseline; margin-top: .4rem }
+#callKey {
+  flex: 1; min-width: 0;
+  background: none; border: 0; border-bottom: 1px solid #4b5359;
+  color: var(--ice); font: inherit; font-size: 1.0625rem;
+  padding: .5rem 0; border-radius: 0;
+}
+#callKey:focus-visible { outline: 0; border-bottom-color: var(--signal) }
+#callKeySave { font-weight: 600; padding: 0 .4rem }
+#callKeyForget { color: var(--mist); font-size: .9375rem; padding: 0 }
+
+.call-opts {
+  display: flex; flex-wrap: wrap; gap: .4rem 1.4rem;
+  margin-top: .6rem; color: var(--mist);
+}
+.call-opts label {
+  display: flex; align-items: center; gap: .5rem;
+  min-height: 2.75rem; cursor: pointer;
+}
+.call-opts input[type="checkbox"] { width: 1.15rem; height: 1.15rem; accent-color: var(--signal) }
+#callMood {
+  background: #1b2024; color: var(--ice);
+  border: 1px solid var(--line); border-radius: .5rem;
+  font: inherit; min-height: 2.75rem; padding: .3rem .5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .call-orb { transition: none }
+}

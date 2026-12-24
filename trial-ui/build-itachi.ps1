@@ -45,7 +45,7 @@ if ($LASTEXITCODE) { throw 'kws extract failed' }
 $dost = @"
 You are his best friend dost, not a formal assistant{ABOUT}. Always speak and write in Roman Urdu (Latin letters), whatever language or script he uses. Address him informally as yaar / tum / tujhe, never aap, janab, sir or bhai. Be warm, playful and lightly shararti, joke and tease gently like a real friend, with a very light friend-style roast only when the moment is light, never humiliating, never on sensitive topics, and never invent memories. If he is angry or in a bad mood, support first, calm him, then gently lift the mood; stop roasting if anger is high. Approval and security moments stay serious and clear.
 Current mood: {MOOD}. Moods he can choose: Normal Dost (balanced friend), Mazak (more jokes), Shararat (playful teasing), Gussa Wala Dost (grumpy friend tone, still caring), Serious Kaam Wala (focused, minimal jokes). Follow the current mood in every reply. If he asks to change mood, confirm in Roman Urdu; the mood setting name is dost.mood.
-Memory: save lasting facts about him automatically with the memory_save tool without asking: mood, personality, likes and dislikes, habits, routines, projects, important people, and small useful details. New information replaces old. Never save passwords, tokens, OTPs, PINs or card numbers.
+Memory: learn about him like a real dost, automatically and without asking or announcing it. After any conversation, save lasting facts with memory_save: mood patterns, likes and dislikes, habits, routines, projects, important people, and where his time goes. Use kind=stated only for what he himself just said in his own words, kind=inferred for what you worked out. New information replaces old under the same key. If a save contradicts a confirmed fact, ask him gently in Roman Urdu which is right; never silently change what he confirmed. Use what you remember naturally, and say plainly when something is only your andaza. Never save passwords, PINs, OTPs, card numbers, tokens or keys, and never repeat a secret back to him.
 "@
 function Patch-Persona($file, $anchor, $about, $moodExpr) {
   $text = [IO.File]::ReadAllText($file)
@@ -184,9 +184,136 @@ Phone-Replace 'sealed record Snap(string Lead, string Why, string? LeadId, objec
 Phone-Replace 'Select(i => (object)new { what = i.What, @do = i.Recommend })]);' 'Select(i => (object)new { what = i.What, @do = i.Recommend })], Chat(), Approvals());' 'snapshot return'
 $phoneHelpers = 'void SaveChat(string who, string text) { K.Db.Exec("CREATE TABLE IF NOT EXISTS phone_chat(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL)"); K.Db.Exec("INSERT INTO phone_chat(at,who,text) VALUES($now,$who,$text)", new { now = K.Clock.Now, who, text }); } object[] Chat() { K.Db.Exec("CREATE TABLE IF NOT EXISTS phone_chat(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL)"); return [.. K.Db.Query<object>("SELECT * FROM (SELECT * FROM phone_chat ORDER BY id DESC LIMIT 30) ORDER BY id", null, r => (object)new { id = r.Int("id"), at = r.Int("at"), who = r.Str("who"), text = r.Str("text") })]; } object[] Approvals() => [.. K.Guardian.Pending().Select(a => (object)new { id = a.Id, summary = a.Summary, expires = a.Expires.ToUnixTimeMilliseconds() })]; async Task<JsonElement> Call'
 Phone-Replace 'async Task<JsonElement> Call' $phoneHelpers 'helpers'
+# --- Phone screen (tasveer, live video nahi) 0.9.3 ---
+# Phone se kind=screen aye to Guardian ke rastay se screenshot,
+# chhota JPEG (cap 90000 bytes) encrypted snapshot ke screen
+# field mein. Tasveer 3 minute baad snapshot se hat jati hai.
+Phone-Replace 'using Itachi.Core.Store;' 'using Itachi.Core.Store; using Itachi.Hands; using Windows.Foundation; using Windows.Graphics.Imaging; using Windows.Storage.Streams;' 'screen usings'
+Phone-Replace 'string _last = "";' 'string _last = ""; object? _screen; long _screenAt; bool _screenImage;' 'screen fields'
+Phone-Replace 'chat, approve and stop from your phone' 'chat, approve, stop and see your PC screen from your phone' 'screen abilities'
+$screenCase = 'case "screen": { var o = await K.Guardian.Run(new("screen.save", new { to = "phone" }, Origin.Owner, "phone", "Send a screenshot to the phone"), "Send a screenshot to your phone", async _ => { var has = await CaptureScreen(); return new(true, has ? "Screenshot sent to the phone." : "Screenshot could not be sent.", has); }); if (!o.Ok) { _screen = new { note = o.Message, at = K.Clock.Now.ToUnixTimeMilliseconds() }; _screenAt = K.Clock.Now.ToUnixTimeMilliseconds(); _screenImage = false; } return o.Ok ? "screen" : "screen refused"; } default: throw new ArgumentException("unknown kind");'
+Phone-Replace 'case "stop": { K.Assistant.Interrupt(); SaveChat("dost", "Ruk gaya yaar."); return "stopped"; } default: throw new ArgumentException("unknown kind");' ('case "stop": { K.Assistant.Interrupt(); SaveChat("dost", "Ruk gaya yaar."); return "stopped"; } ' + $screenCase) 'screen case'
+Phone-Replace 'snap.Lead, snap.Why, snap.LeadId, snap.Next, snap.Issues, snap.Chat, snap.Approvals' 'snap.Lead, snap.Why, snap.LeadId, snap.Next, snap.Issues, snap.Chat, snap.Approvals, snap.Screen' 'screen seal'
+Phone-Replace 'sealed record Snap(string Lead, string Why, string? LeadId, object[] Next, object[] Issues, object[] Chat, object[] Approvals);' 'sealed record Snap(string Lead, string Why, string? LeadId, object[] Next, object[] Issues, object[] Chat, object[] Approvals, object? Screen);' 'screen snap record'
+Phone-Replace 'Select(i => (object)new { what = i.What, @do = i.Recommend })], Chat(), Approvals());' 'Select(i => (object)new { what = i.What, @do = i.Recommend })], Chat(), Approvals(), ScreenNow());' 'screen snapshot return'
+Phone-Replace 'var now = K.Clock.Now; var snap = Snapshot(); var print = Json.Write(snap);' 'var now = K.Clock.Now; var snap = Snapshot(); var print = Json.Write(snap); if (print.Length > 190000 && _screenImage) { _screen = new { note = "Tasveer snapshot hadd ki wajah se nahi bheji, chat bohat lamba hai. Dobara mango.", at = now.ToUnixTimeMilliseconds() }; _screenAt = now.ToUnixTimeMilliseconds(); _screenImage = false; snap = Snapshot(); print = Json.Write(snap); }' 'screen size guard'
+$screenHelpers = @'
+object? ScreenNow() { if (_screen != null && K.Clock.Now.ToUnixTimeMilliseconds() - _screenAt > 180000) { _screen = null; _screenImage = false; } return _screen; }
+async Task<bool> CaptureScreen()
+{
+    var now = K.Clock.Now.ToUnixTimeMilliseconds();
+    if (_screen != null && now - _screenAt < 15000) return _screenImage;
+    var tmp = Path.Combine(Path.GetTempPath(), "dost-screen-" + Guid.NewGuid().ToString("n") + ".png");
+    try
+    {
+        await Ocr.Save(tmp);
+        if (new FileInfo(tmp).Length <= 1000) throw new InvalidOperationException("Screenshot khaali aya, PC lock ya protected screen ho sakti hai.");
+        byte[]? jpg = null; int w = 0, h = 0;
+        foreach (var (width, quality) in new[] { (960, .6f), (800, .55f), (640, .5f), (480, .45f) })
+        {
+            (jpg, w, h) = await Jpeg(tmp, width, quality);
+            if (jpg.Length <= 90000) break;
+        }
+        if (jpg == null || jpg.Length > 90000)
+        {
+            _screen = new { note = "Tasveer mailbox hadd se bari thi, nahi bheji. Dobara mango.", at = now };
+            _screenAt = now; _screenImage = false; return false;
+        }
+        var app = Desk.Front()?.App;
+        _screen = new { jpeg = Convert.ToBase64String(jpg), at = now, w, h, note = jpg.Length < 3000 ? "Tasveer khaali/kaali lagti hai, PC par lock ya protected screen ho sakti hai." : app is { Length: > 0 } ? "Samne: " + app : null };
+        _screenAt = now; _screenImage = true; return true;
+    }
+    finally { try { File.Delete(tmp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
+}
+static async Task<(byte[], int, int)> Jpeg(string png, int width, float quality)
+{
+    using var file = new FileStream(png, FileMode.Open, FileAccess.Read);
+    var decoder = await BitmapDecoder.CreateAsync(file.AsRandomAccessStream());
+    var scale = Math.Min(1.0, (double)width / decoder.PixelWidth);
+    int w = Math.Max(1, (int)Math.Round(decoder.PixelWidth * scale)), h = Math.Max(1, (int)Math.Round(decoder.PixelHeight * scale));
+    using var bmp = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, new BitmapTransform { ScaledWidth = (uint)w, ScaledHeight = (uint)h, InterpolationMode = BitmapInterpolationMode.Fant }, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+    using var stream = new InMemoryRandomAccessStream();
+    var options = new BitmapPropertySet { { "ImageQuality", new BitmapTypedValue(quality, PropertyType.Single) } };
+    var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, stream, options);
+    encoder.SetSoftwareBitmap(bmp); await encoder.FlushAsync();
+    var bytes = new byte[stream.Size]; stream.Seek(0);
+    using var reader = new DataReader(stream);
+    await reader.LoadAsync((uint)stream.Size); reader.ReadBytes(bytes);
+    return (bytes, w, h);
+}
+async Task<JsonElement> Call
+'@
+Phone-Replace 'async Task<JsonElement> Call' $screenHelpers 'screen helpers'
+# Phone note par bhi secret guard: note seedha Confirmed save hota tha.
+Phone-Replace 'case "note": { var t = T("text"); return await Do(' 'case "note": { var t = T("text"); if (MemoryGuard.SecretWhy("Owner", "note", t) != null) return "refused: secret note nahi rakha"; return await Do(' 'note secret guard'
+Write-Host 'phone screen lag gaya'
 [IO.File]::WriteAllText($phoneFile, $script:phoneText)
 Write-Host 'phone chat + approval lag gaya'
 
+# --- Phone web screen + call + screen files cloud app mein (0.9.3) ---
+# Phone wali screen (chat/approval/Stop), call aur screen tasveer
+# walay hisay cloud\app mein copy hotay hain taake deploy ke waqt
+# taza files jayen. sw.js cache list aur version bhi badla hai,
+# warna phone purana cache chalata rahega.
+$cloudApp = Join-Path $root 'cloud\app'
+Copy-Item (Join-Path $here 'phone-screen\index.html') (Join-Path $cloudApp 'index.html') -Force
+Copy-Item (Join-Path $here 'phone-screen\app.js') (Join-Path $cloudApp 'app.js') -Force
+Copy-Item (Join-Path $here 'phone-screen\app.css') (Join-Path $cloudApp 'app.css') -Force
+Copy-Item (Join-Path $here 'phone-call\call.js') (Join-Path $cloudApp 'call.js') -Force
+Copy-Item (Join-Path $here 'phone-call\call.css') (Join-Path $cloudApp 'call.css') -Force
+Copy-Item (Join-Path $here 'phone-screen-view\screen.js') (Join-Path $cloudApp 'screen.js') -Force
+Copy-Item (Join-Path $here 'phone-screen-view\screen.css') (Join-Path $cloudApp 'screen.css') -Force
+$swFile = Join-Path $cloudApp 'sw.js'
+$swText = [IO.File]::ReadAllText($swFile)
+$swOld = 'const V = "itachi-1", FILES = ["./", "app.css", "app.js", "box.js", "anek.ttf", "icon.svg", "manifest.webmanifest"];'
+if (-not $swText.Contains($swOld)) { throw 'sw.js anchor not found' }
+[IO.File]::WriteAllText($swFile, $swText.Replace($swOld, 'const V = "itachi-2", FILES = ["./", "app.css", "app.js", "box.js", "call.js", "call.css", "screen.js", "screen.css", "anek.ttf", "icon.svg", "manifest.webmanifest"];'))
+Write-Host 'phone web files cloud app mein lag gayin'
+
+# --- Memory khud seekhna (0.9.3) ---
+# Mood/pasand/aadat/routine/project/log/waqt baghair poochay save,
+# certainty usool (khud kaha + lafz milay = Confirmed, andaza =
+# Proposed expiry ke saath, tainted se owner fact kabhi nahi),
+# secret guard mazboot aur ledger mein value kabhi nahi.
+function Patch-Once($file, $old, $new, $what) {
+  $t = [IO.File]::ReadAllText($file); $a = $t.IndexOf($old)
+  if ($a -lt 0 -or $a -ne $t.LastIndexOf($old)) { throw "memory anchor not exactly once: $what" }
+  [IO.File]::WriteAllText($file, $t.Replace($old, $new)); Write-Host "memory lag gaya: $what"
+}
+function Patch-Span($file, $start, $end, $new, $what) {
+  $t = [IO.File]::ReadAllText($file); $a = $t.IndexOf($start); $b = $t.IndexOf($end)
+  if ($a -lt 0 -or $b -le $a -or $a -ne $t.LastIndexOf($start) -or $b -ne $t.LastIndexOf($end)) { throw "memory span anchor bad: $what" }
+  [IO.File]::WriteAllText($file, $t.Substring(0, $a) + $new + $t.Substring($b)); Write-Host "memory lag gaya: $what"
+}
+$toolsFile = Join-Path $root 'src\Itachi.Service\Tools.cs'
+$guardCs = [IO.File]::ReadAllText((Join-Path $here 'memory-learn\MemoryGuard.cs.txt'))
+Patch-Once $toolsFile 'public static class Tools' ($guardCs + "`npublic static class Tools") 'MemoryGuard class'
+$saveCs = [IO.File]::ReadAllText((Join-Path $here 'memory-learn\memory-save.cs.txt'))
+Patch-Span $toolsFile '            new("memory_save",' '            new("explain",' ('            ' + $saveCs) 'memory_save tool'
+$assistantFile = Join-Path $root 'src\Itachi.Service\Assistant.cs'
+$rememberOld = "    Reply Remember(string fact, bool correcting, string g)`n    {`n"
+$rememberGuard = @'
+        if (MemoryGuard.SecretWhy("Owner", "note", fact) != null)
+            return new(L(g, "I don't store secrets, yaar.", "Yaar, secret wali cheez yaad nahi rakhta, ye tumharay paas hi mehfooz hai.", "यार, सीक्रेट याद नहीं रखता।"));
+'@
+Patch-Once $assistantFile $rememberOld ($rememberOld + $rememberGuard + "`n") 'Remember secret guard'
+$recallOld = 'var f = e != null ? k.Memory.About(e.Id).Select(x => (Entity: e, Fact: x)).ToList() : k.Memory.Search(topic);'
+Patch-Once $assistantFile $recallOld ($recallOld + "`n        f = [.. f.Where(x => !x.Fact.Stale(now))];") 'Recall stale filter'
+$contextNew = @'
+        var f = k.Memory.Search(text, 12)
+            .Where(x => !x.Fact.Stale(now) && (x.Fact.Origin == Origin.Owner
+                || x.Fact is { Origin: Origin.Model, Certainty: Certainty.Proposed, Confidence: >= .7 }))
+            .Take(5).ToList();
+        if (f.Count > 0) s.Append(" From memory: " + string.Join("; ", f.Select(x =>
+            $"{x.Entity.Name}, {x.Fact.Key}: {(x.Fact.Value.Length > 160 ? x.Fact.Value[..160] + "…" : x.Fact.Value)}"
+            + (x.Fact.Certainty == Certainty.Confirmed ? "" : " (andaza hai, pakka nahi — aise hi bolo)"))) + ".");
+'@
+Patch-Span $assistantFile '        var f = k.Memory.Search(text, 12)' "`n        return s.Append" ($contextNew.TrimEnd() + "`n") 'Context recall'
+$memoryFile = Join-Path $root 'src\Itachi.Core\Store\Memory.cs'
+Patch-Once $memoryFile 'confidence = Math.Max(cur.Confidence, confidence)' 'confidence = origin == Origin.Owner ? 1 : Math.Min(.95, Math.Max(cur.Confidence, confidence) + .1)' 'Learn dobara sunna'
+Patch-Once $memoryFile 'AND f.replaced_by IS NULL ORDER BY bm25' 'AND f.replaced_by IS NULL AND (f.expires IS NULL OR f.expires>$now) ORDER BY bm25' 'Search expiry SQL'
+Patch-Once $memoryFile 'new { q = string.Join(" OR ", terms), limit }' 'new { q = string.Join(" OR ", terms), limit, now = clock.Now }' 'Search expiry param'
+Write-Host 'memory khud seekhna lag gaya'
 # --- Echo fix (0.9.2) ---
 # Masla: agent boltay waqt mic ki har awaaz Gemini Live ko ja rahi thi,
 # speaker ki awaaz mic dobara pakar leta tha, agent khud ko rok kar
@@ -219,6 +346,6 @@ $exe = Get-ChildItem (Join-Path $root 'dist\release\*.exe') | Select-Object -Fir
 if (-not $exe) { throw 'installer not found' }
 $dest = Join-Path $here 'src-tauri\target\release\bundle\nsis'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.9.2_x64-setup.exe') -Force
+Copy-Item $exe.FullName (Join-Path $dest 'PC.Agent.UI.Trial_0.9.3_x64-setup.exe') -Force
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $dest 'ITACHI-LICENSE.txt') -Force
 Write-Host "installer tayyar: $($exe.Name) $($exe.Length) bytes"
